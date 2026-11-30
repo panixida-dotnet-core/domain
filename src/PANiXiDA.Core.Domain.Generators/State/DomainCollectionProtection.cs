@@ -32,6 +32,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesUnprotectedCollection(result);
         }
 
+        if (IsImmutableEmpty(operation))
+        {
+            return types.ContainsMutableCollection(operation.Type!);
+        }
+
         return operation switch
         {
             IConversionOperation conversion => ExposesThroughConversion(conversion),
@@ -101,18 +106,34 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return types.ContainsMutableCollection(method.ReturnType)
                 || (invocation.Instance is { } receiver
                     ? ExposesCopiedElements(receiver)
-                    : invocation.Arguments.Any(ExposesFactoryArgument));
+                    : invocation.Arguments.Any(ExposesCollectionArgument));
         }
 
-        if (method.Name is "SetItem" or "SetItems" or "Replace" && types.IsImmutableCollectionType(method.ContainingType))
+        if (types.IsImmutableCollectionType(method.ContainingType))
         {
-            return ExposesImmutableReplacement(invocation);
+            if (ImmutableAddingMethods.Contains(method.Name))
+            {
+                return types.ContainsMutableCollection(method.ReturnType)
+                    || (method.Name is not ("Sort" or "Reverse") && invocation.Arguments.Any(ExposesCollectionArgument))
+                    || ExposesUnprotectedCollection(invocation.Instance!);
+            }
+
+            if (method.Name is "SetItem" or "SetItems" or "Replace")
+            {
+                return ExposesImmutableReplacement(invocation);
+            }
+
+            if (ImmutableRemovingMethods.Contains(method.Name))
+            {
+                return types.ContainsMutableCollection(method.ReturnType)
+                    || (!RemovesOnlyAddedItem(invocation) && ExposesUnprotectedCollection(invocation.Instance!));
+            }
         }
 
         if (HasUnprotectedType(method.ReturnType))
         {
             return !types.IsImmutableElementFactory(method) || types.ContainsMutableCollection(method.ReturnType)
-                || invocation.Arguments.Any(ExposesFactoryArgument);
+                || invocation.Arguments.Any(ExposesCollectionArgument);
         }
 
         if (IsMemorySlice(method))
@@ -120,13 +141,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesSliceElements(invocation);
         }
 
-        if (ImmutableRemovingMethods.Contains(method.Name) && types.IsImmutableCollectionType(method.ContainingType))
-        {
-            return !RemovesOnlyAddedItem(invocation) && ExposesUnprotectedCollection(invocation.Instance!);
-        }
-
         return ExposesErasedPayload(method.ReturnType, invocation.Arguments)
-            || (RetainsReceiverPayload(method) && ExposesUnprotectedCollection(invocation.Instance!));
+            || (IsTaskForwarder(method) && ExposesUnprotectedCollection(invocation.Instance!));
     }
 
     private bool IsReadOnlyWrapperFactory(IMethodSymbol method)
@@ -220,7 +236,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return invocation.Arguments.First(argument => argument.Parameter?.Ordinal == ordinal).Value;
     }
 
-    private bool ExposesFactoryArgument(IArgumentOperation argument)
+    private bool ExposesCollectionArgument(IArgumentOperation argument)
     {
         var parameterType = argument.Parameter?.OriginalDefinition.Type;
         return parameterType is { TypeKind: not TypeKind.TypeParameter } && types.IsCollection(parameterType)
@@ -231,6 +247,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesCopiedElements(IOperation source)
     {
         source = ResolveConditionalAccess(source);
+        if (IsImmutableEmpty(source))
+        {
+            return false;
+        }
+
         return source switch
         {
             IConversionOperation { IsImplicit: true } conversion
@@ -245,7 +266,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICollectionExpressionOperation collection => collection.Elements.Any(ExposesCopiedElement),
             IObjectCreationOperation { Type: { } type } creation when types.RetainsConstructorElements(type) =>
                 ExposesCopiedConstructorElements(creation),
-            IInvocationOperation invocation when types.IsImmutableElementFactory(invocation.TargetMethod)
+            IInvocationOperation invocation when (invocation.Type is INamedTypeSymbol result
+                && types.IsImmutableCollectionType(result))
                 || IsReadOnlyWrapperFactory(invocation.TargetMethod) =>
                 ExposesInvocation(invocation),
             _ => ExposesCollectionElements(source)
@@ -284,8 +306,20 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static bool IsFrameworkEmpty(IOperation? operation, INamedTypeSymbol collectionType)
     {
-        return operation is IFieldReferenceOperation { Field: { Name: "Empty", IsStatic: true, IsReadOnly: true } empty }
-            && SymbolEqualityComparer.Default.Equals(empty.ContainingType, collectionType);
+        var declaringType = operation switch
+        {
+            IFieldReferenceOperation { Field: { Name: "Empty", IsStatic: true, IsReadOnly: true } field } => field.ContainingType,
+            IPropertyReferenceOperation { Property: { Name: "Empty", IsStatic: true, IsReadOnly: true } property } => property.ContainingType,
+            _ => null
+        };
+        return SymbolEqualityComparer.Default.Equals(declaringType, collectionType);
+    }
+
+    private bool IsImmutableEmpty(IOperation operation)
+    {
+        return operation is IFieldReferenceOperation or IPropertyReferenceOperation
+            && operation.Type is INamedTypeSymbol type && types.IsImmutableCollectionType(type)
+            && IsFrameworkEmpty(operation, type);
     }
 
     private static bool RefersToSameReadOnlyField(IOperation left, IOperation right)
@@ -305,12 +339,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             Field.IsReadOnly: true,
             Instance: null or IInstanceReferenceOperation
         } reference ? reference.Field : null;
-    }
-
-    private bool RetainsReceiverPayload(IMethodSymbol method)
-    {
-        return IsTaskForwarder(method)
-            || ImmutableAddingMethods.Contains(method.Name) && types.IsImmutableCollectionType(method.ContainingType);
     }
 
     private bool IsTaskForwarder(IMethodSymbol method)
