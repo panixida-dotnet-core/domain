@@ -69,19 +69,9 @@ With project references, also reference the generator project as an analyzer wit
 
 ## Domain State Diagnostics
 
-The package includes a C# analyzer that checks state types, encapsulation,
-collection exposure, and aggregate references for concrete classes implementing
-`IEntity` or `IAggregateRoot`. Add a direct package reference to each project
-declaring these types. The diagnostics are enabled as warnings by default.
-
-A read-only interface can hide mutable storage. For example, a property
-declared as `IReadOnlyList<T>` can return `_items.AsReadOnly()` or an immutable
-snapshot. If a helper returns a collection, its return type should reflect the
-protection it provides, such as `ReadOnlyCollection<T>`.
-
-The package reports diagnostics in the `PDomain` category. To treat domain
-state warnings as errors, add the following to the consuming project's
-`.editorconfig`.
+Reference the package directly in each project that declares `IEntity` or
+`IAggregateRoot` implementations. To treat domain state warnings as errors, set
+the `PDomain` category severity in the project's `.editorconfig`.
 
 ```ini
 [*.cs]
