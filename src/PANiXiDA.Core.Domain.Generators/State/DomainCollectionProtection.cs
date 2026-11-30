@@ -450,6 +450,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 initializer.ElementValues.ToList(),
             IInvocationOperation { TargetMethod: { Name: "Empty", ContainingType.SpecialType: SpecialType.System_Array } } =>
                 [],
+            IInvocationOperation invocation when types.IsEnumerableConcatenation(invocation.TargetMethod) =>
+                ReadConcatenatedElements(invocation),
             IInvocationOperation invocation when IsReadOnlyWrapperFactory(invocation.TargetMethod) =>
                 ReadListElements(invocation.Instance ?? invocation.Arguments[0].Value),
             IObjectCreationOperation { Type: INamedTypeSymbol type } creation
@@ -457,6 +459,35 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 ReadListConstructorElements(creation),
             _ => null
         };
+    }
+
+    private List<IOperation>? ReadConcatenatedElements(IInvocationOperation invocation)
+    {
+        if (ReadListElements(GetArgument(invocation, 0)) is not { } elements)
+        {
+            return null;
+        }
+
+        var value = GetArgument(invocation, 1);
+        switch (invocation.TargetMethod.Name)
+        {
+            case "Append":
+                elements.Add(value);
+                break;
+            case "Prepend":
+                elements.Insert(0, value);
+                break;
+            default:
+                if (ReadListElements(value) is not { } following)
+                {
+                    return null;
+                }
+
+                elements.AddRange(following);
+                break;
+        }
+
+        return elements;
     }
 
     private List<IOperation>? ReadListConstructorElements(IObjectCreationOperation creation)
@@ -911,6 +942,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
             IObjectCreationOperation { Type: { } type } creation when types.RetainsConstructorElements(type) =>
                 ExposesCopiedConstructorElements(creation),
+            IInvocationOperation { TargetMethod: { Name: "Empty", ContainingType.SpecialType: SpecialType.System_Array } } =>
+                false,
+            IInvocationOperation invocation when types.IsEnumerableConcatenation(invocation.TargetMethod) =>
+                ExposesCopiedElements(GetArgument(invocation, 0)) || (invocation.TargetMethod.Name == "Concat"
+                    ? ExposesCopiedElements(GetArgument(invocation, 1))
+                    : ExposesUnprotectedCollection(GetArgument(invocation, 1))),
             IInvocationOperation invocation when IsMemorySlice(invocation.TargetMethod) =>
                 ExposesSliceElements(invocation),
             IInvocationOperation invocation when types.IsMemoryProjection(invocation.TargetMethod) =>
@@ -1032,6 +1069,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 || IsStandardReadOnlyConversion(conversion.Type!, conversion.OperatorMethod) =>
                 ReadMemoryElements(conversion.Operand),
             IObjectCreationOperation { Type: { } type, Arguments.IsEmpty: true } when types.IsMemoryView(type) => [],
+            IObjectCreationOperation { Type: { } type, Arguments.Length: 1 } creation
+                when types.IsMemoryView(type)
+                    && creation.Constructor?.OriginalDefinition.Parameters[0] is
+                    { RefKind: not RefKind.None, Type: ITypeParameterSymbol } =>
+                [creation.Arguments[0].Value],
             IObjectCreationOperation { Type: { } type } creation when types.IsMemoryView(type) =>
                 ReadMemoryRange(ReadListElements(creation.Arguments.First(argument => argument.Parameter?.Ordinal == 0).Value),
                     creation.Arguments, offsetOrdinal: 1),

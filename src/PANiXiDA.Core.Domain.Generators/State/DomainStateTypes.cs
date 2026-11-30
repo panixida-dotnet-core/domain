@@ -255,6 +255,12 @@ internal sealed class DomainStateTypes(Compilation compilation)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 
+    internal bool IsEnumerableConcatenation(IMethodSymbol method)
+    {
+        return method.Name is "Append" or "Prepend" or "Concat"
+            && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
+    }
+
     internal bool IsMemoryProjection(IMethodSymbol method)
     {
         return method.Name is "AsMemory" or "AsSpan" && Matches(method.ContainingType, memoryExtensions);
