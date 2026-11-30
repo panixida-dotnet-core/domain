@@ -49,10 +49,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IAnonymousObjectCreationOperation anonymous => anonymous.Initializers
                 .OfType<ISimpleAssignmentOperation>().Any(initializer => ExposesUnprotectedCollection(initializer.Value)),
             IWithOperation copy => ExposesCopy(copy, NoReplacedMembers),
-            ICollectionExpressionOperation collection => HasUnprotectedType(collection.Type)
-                || collection.Elements.Any(ExposesElement),
+            ICollectionExpressionOperation collection => ExposesCollectionExpression(collection),
             _ => HasUnprotectedType(operation.Type)
         };
+    }
+
+    private bool ExposesCollectionExpression(ICollectionExpressionOperation collection)
+    {
+        return collection.Type is INamedTypeSymbol type && types.IsImmutableCollectionType(type)
+            ? types.ContainsMutableCollection(type) || collection.Elements.Any(ExposesCopiedElement)
+            : HasUnprotectedType(collection.Type) || collection.Elements.Any(ExposesElement);
     }
 
     private IOperation? GetKnownTaskResult(IOperation operation)
@@ -145,6 +151,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [];
         }
 
+        var literal = operation switch
+        {
+            ICollectionExpressionOperation expression => expression,
+            IConversionOperation { OperatorMethod: null, Operand: ICollectionExpressionOperation expression } => expression,
+            _ => null
+        };
+        if (literal is not null && SymbolEqualityComparer.Default.Equals(operation!.Type, collectionType)
+            && literal.Elements.All(element => element is not ISpreadOperation))
+        {
+            return literal.Elements.ToList();
+        }
+
         if (operation is not IInvocationOperation invocation
             || !SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.ReturnType, collectionType))
         {
@@ -194,31 +212,36 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         var parameterType = argument.Parameter?.OriginalDefinition.Type;
         return parameterType is { TypeKind: not TypeKind.TypeParameter } && types.IsCollection(parameterType)
-            ? ExposesFactorySource(argument.Value)
+            ? ExposesCopiedElements(argument.Value)
             : ExposesUnprotectedCollection(argument.Value);
     }
 
-    private bool ExposesFactorySource(IOperation source)
+    private bool ExposesCopiedElements(IOperation source)
     {
         source = ResolveConditionalAccess(source);
         return source switch
         {
             IConversionOperation { IsImplicit: true } conversion
                 when conversion.OperatorMethod is null || IsStandardReadOnlyConversion(conversion.Type!, conversion.OperatorMethod)
-                => ExposesFactorySource(conversion.Operand),
-            IConditionalOperation conditional => ExposesFactorySource(conditional.WhenTrue)
-                || ExposesFactorySource(conditional.WhenFalse!),
-            ICoalesceOperation coalesce => ExposesFactorySource(coalesce.Value) || ExposesFactorySource(coalesce.WhenNull),
-            ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesFactorySource(arm.Value)),
+                => ExposesCopiedElements(conversion.Operand),
+            IConditionalOperation conditional => ExposesCopiedElements(conditional.WhenTrue)
+                || ExposesCopiedElements(conditional.WhenFalse!),
+            ICoalesceOperation coalesce => ExposesCopiedElements(coalesce.Value) || ExposesCopiedElements(coalesce.WhenNull),
+            ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedElements(arm.Value)),
             IArrayCreationOperation { Initializer: { } initializer } =>
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
-            ICollectionExpressionOperation collection => collection.Elements.Any(element => element is ISpreadOperation spread
-                ? ExposesFactorySource(spread.Operand)
-                : ExposesUnprotectedCollection(element)),
+            ICollectionExpressionOperation collection => collection.Elements.Any(ExposesCopiedElement),
             IInvocationOperation invocation when types.IsImmutableElementFactory(invocation.TargetMethod) =>
                 ExposesInvocation(invocation),
             _ => ExposesCollectionElements(source)
         };
+    }
+
+    private bool ExposesCopiedElement(IOperation element)
+    {
+        return element is ISpreadOperation spread
+            ? ExposesCopiedElements(spread.Operand)
+            : ExposesUnprotectedCollection(element);
     }
 
     private bool RemovesOnlyAddedItem(IInvocationOperation removal)
