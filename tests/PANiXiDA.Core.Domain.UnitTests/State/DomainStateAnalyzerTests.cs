@@ -1,0 +1,354 @@
+using System.Collections.Immutable;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+using PANiXiDA.Core.Domain.Entities;
+using PANiXiDA.Core.Domain.Generators.State;
+
+namespace PANiXiDA.Core.Domain.UnitTests.State;
+
+public sealed class DomainStateAnalyzerTests
+{
+    private const string StateTypes = """
+        using System;
+        using System.Collections;
+        using System.Collections.Frozen;
+        using System.Collections.Generic;
+        using System.Collections.Immutable;
+        using System.Collections.ObjectModel;
+        using System.Threading.Tasks;
+        using PANiXiDA.Core.Domain.AggregateRoots;
+        using PANiXiDA.Core.Domain.Entities;
+        using PANiXiDA.Core.Domain.Enumerations;
+        using PANiXiDA.Core.Domain.Identifiers;
+        using PANiXiDA.Core.Domain.ValueObjects;
+
+        public readonly record struct Id(Guid Value) : IStronglyTypedId;
+        public sealed class Name : ValueObject
+        {
+            protected override IEnumerable<object?> GetEqualityComponents() => [];
+        }
+
+        public sealed class Choice() : Enumeration<Choice>(1, "choice");
+        public sealed class Child() : Entity<Id>(default);
+        public sealed class OtherRoot() : AggregateRoot<Id>(default);
+        public sealed class RootList : List<OtherRoot>;
+        public sealed class Box<T> { public T Value { get; init; } = default!; }
+
+        public interface IView
+        {
+            IReadOnlyCollection<Id> Items { get; }
+        }
+
+        public interface IWritableValue
+        {
+            Id Settable { get; set; }
+        }
+
+        public interface IWritableReference
+        {
+            ref Id Borrow();
+        }
+
+        public sealed class CustomView
+        {
+            public static implicit operator ReadOnlyMemory<Id>(CustomView value) => default;
+        }
+        """;
+
+    private static readonly MetadataReference[] References =
+    [
+        .. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Append(typeof(IEntity).Assembly.Location)
+            .Distinct(StringComparer.Ordinal)
+            .Select(path => MetadataReference.CreateFromFile(path))
+    ];
+
+    [Theory(DisplayName = "State diagnostics describe forbidden fields when aggregate and entity storage types vary")]
+    [InlineData("IAggregateRoot", "private Id? _id;", "")]
+    [InlineData("IAggregateRoot", "private Name _name = new();", "")]
+    [InlineData("IAggregateRoot", "private Choice _choice = new();", "")]
+    [InlineData("IAggregateRoot", "private Child _child = new();", "")]
+    [InlineData("IAggregateRoot", "private List<Child> _children = [];", "")]
+    [InlineData("IAggregateRoot", "private Dictionary<Id, Child> _children = [];", "")]
+    [InlineData("IAggregateRoot", "private IReadOnlyList<Child[]> _children = [];", "")]
+    [InlineData("IAggregateRoot", "private Id[,] _ids = new Id[0, 0];", "")]
+    [InlineData("IAggregateRoot", "public string Name { get; private set; } = string.Empty;", "PANDOM001")]
+    [InlineData("IAggregateRoot", "private IEnumerable _items = Array.Empty<Id>();", "PANDOM001")]
+    [InlineData("IAggregateRoot", "private List<List<int>> _values = [];", "PANDOM001")]
+    [InlineData("IAggregateRoot", "private OtherRoot _other = new();", "PANDOM006")]
+    [InlineData("IAggregateRoot", "private OtherRoot[] _others = [];", "PANDOM006")]
+    [InlineData("IAggregateRoot", "private List<OtherRoot[,]> _others = [];", "PANDOM006")]
+    [InlineData("IAggregateRoot", "private Task<OtherRoot> _other = Task.FromResult(new OtherRoot());", "PANDOM006")]
+    [InlineData("IAggregateRoot", "private Dictionary<Id, IAggregateRoot> _others = [];", "PANDOM006")]
+    [InlineData("IAggregateRoot", "private RootList _others = [];", "PANDOM006")]
+    [InlineData("IEntity", "private Name[] _names = [];", "")]
+    [InlineData("IEntity", "private Choice _choice = new();", "")]
+    [InlineData("IEntity", "private Child _child = new();", "PANDOM002")]
+    [InlineData("IEntity", "private HashSet<Child> _children = [];", "PANDOM002")]
+    [InlineData("IEntity", "private OtherRoot _other = new();", "PANDOM002")]
+    [InlineData("IEntity", "private int _count;", "PANDOM002")]
+    public async Task Analyze_Should_CheckStateTypes_When_FieldIsDeclared(string contract, string member, string expected)
+    {
+        var declaration = contract == "IAggregateRoot" ? "Model() : AggregateRoot<Id>(default)" : "Model : IEntity";
+        var source = $$"""
+            public sealed class {{declaration}}
+            {
+                {{member}}
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(CreateCompilation(source));
+
+        Assert.Equal(expected.Split(',', StringSplitOptions.RemoveEmptyEntries), diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory(DisplayName = "Writable state diagnostics identify externally writable members when accessor shapes vary")]
+    [InlineData("public Id Value { get; set; }", true)]
+    [InlineData("public Id Value { get; internal set; }", true)]
+    [InlineData("public Id Value { get; protected internal set; }", true)]
+    [InlineData("public Id Value { get; protected set; }", true)]
+    [InlineData("public Id Value { get; init; }", true)]
+    [InlineData("public Id Value { get; private init; }", true)]
+    [InlineData("internal Id Value { get; private set; }", true)]
+    [InlineData("public Id Value { get; }", true)]
+    [InlineData("private Id Value { get; }", true)]
+    [InlineData("public Id Value { get; private set; }", false)]
+    [InlineData("public Id Value { get => _id; private set => _id = value; }", false)]
+    [InlineData("protected Id Value => _id;", false)]
+    [InlineData("public Id Value { get { return _id; } }", false)]
+    [InlineData("public Id Value;", true)]
+    [InlineData("internal Id Value;", true)]
+    [InlineData("protected internal Id Value;", true)]
+    [InlineData("public readonly Id Value;", false)]
+    [InlineData("public ref Id Value => ref _id;", true)]
+    [InlineData("internal ref Id Borrow() => ref _id;", true)]
+    [InlineData("public ref readonly Id Value => ref _id;", false)]
+    [InlineData("public ref readonly Id Borrow() => ref _id;", false)]
+    [InlineData("Id IWritableValue.Settable { get => _id; set => _id = value; }", true, ", IWritableValue")]
+    [InlineData("ref Id IWritableReference.Borrow() => ref _id;", true, ", IWritableReference")]
+    public async Task Analyze_Should_ProtectWritableState_When_MemberIsExposed(string member, bool reports, string contract = "")
+    {
+        var source = $$"""
+            public sealed class Model : IEntity{{contract}}
+            {
+                private Id _id;
+                {{member}}
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(CreateCompilation(source));
+
+        Assert.Equal(reports ? ["PANDOM003"] : [], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory(DisplayName = "Public collection diagnostics identify writable collection signatures when types are nested")]
+    [InlineData("List<Id>", true)]
+    [InlineData("Dictionary<Id, Id>", true)]
+    [InlineData("HashSet<Id>", true)]
+    [InlineData("Queue<Id>", true)]
+    [InlineData("Stack<Id>", true)]
+    [InlineData("Id[]", true)]
+    [InlineData("Span<Id>", true)]
+    [InlineData("Memory<Id>", true)]
+    [InlineData("Task<IReadOnlyList<List<Id>>>", true)]
+    [InlineData("(Id Id, ImmutableList<Id[]> Items)", true)]
+    [InlineData("IEnumerable<Id>", false)]
+    [InlineData("IAsyncEnumerable<Id>", false)]
+    [InlineData("IReadOnlyDictionary<Id, Id>", false)]
+    [InlineData("IReadOnlySet<Id>", false)]
+    [InlineData("ReadOnlySpan<Id>", false)]
+    [InlineData("ReadOnlyMemory<Id>", false)]
+    [InlineData("ImmutableArray<Id>", false)]
+    [InlineData("FrozenSet<Id>", false)]
+    [InlineData("Task<ReadOnlyCollection<Id>>", false)]
+    public async Task Analyze_Should_CheckCollectionSignatures_When_MemberIsPublic(string type, bool reports)
+    {
+        var source = $$"""
+            public sealed class Model : IEntity
+            {
+                public {{type}} Get() => throw new NotSupportedException();
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(CreateCompilation(source));
+
+        Assert.Equal(reports ? ["PANDOM004"] : [], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory(DisplayName = "Exposed collection diagnostics look past the declared type when return expressions vary")]
+    [InlineData("public IReadOnlyCollection<Id> Items => _items;", true)]
+    [InlineData("public IReadOnlyCollection<Id> Items => _items.AsReadOnly();", false)]
+    [InlineData("internal IReadOnlyCollection<Id> Items => _items;", true)]
+    [InlineData("protected internal IReadOnlyCollection<Id> Items => _items;", true)]
+    [InlineData("protected IReadOnlyCollection<Id> Items => _items;", false)]
+    [InlineData("IReadOnlyCollection<Id> IView.Items => _items;", true)]
+    [InlineData("public object Items => _items;", true)]
+    [InlineData("public object Items => _items.AsReadOnly();", false)]
+    [InlineData("public object Items => Array.Empty<Id>();", true)]
+    [InlineData("public object Items => (IReadOnlyCollection<Id>)_items;", true)]
+    [InlineData("public object Items => _items.Count > 0 ? _items.AsReadOnly() : new List<Id>();", true)]
+    [InlineData("public IReadOnlyCollection<Id>? Items => _items.Count > 0 ? _items.AsReadOnly() : null;", false)]
+    [InlineData("public IReadOnlyCollection<Id> Items => _items.Count > 0 ? _items.AsReadOnly() : throw new InvalidOperationException();", false)]
+    [InlineData("public object Items => (IReadOnlyCollection<Id>?)null ?? _items;", true)]
+    [InlineData("public object Items => (IReadOnlyCollection<Id>?)null ?? _items.AsReadOnly();", false)]
+    [InlineData("public object Items => _items.Count switch { 0 => _items.AsReadOnly(), _ => _items };", true)]
+    [InlineData("public object Items => default(IReadOnlyCollection<Id>);", false)]
+    [InlineData("public object Items => new Dictionary<Id, Id>().AsReadOnly();", false)]
+    [InlineData("public object Items => new HashSet<Id>().AsReadOnly();", false)]
+    [InlineData("public object Items => Array.AsReadOnly(new Queue<Id>().ToArray());", false)]
+    [InlineData("public object Items => _items.ToFrozenSet();", false)]
+    [InlineData("public object Items => ImmutableArray<Id>.Empty.ToBuilder();", true)]
+    [InlineData("public object Items => ImmutableArray.Create<object>(_items);", true)]
+    [InlineData("public object Items => Array.AsReadOnly<object>(new object[] { 1 });", false)]
+    [InlineData("public object Items => Array.AsReadOnly<object>(new object[] { _items });", true)]
+    [InlineData("public object Items => new ReadOnlyCollection<object>(new List<object> { _items });", true)]
+    [InlineData("public object Items => new ReadOnlyCollection<object>(new List<object> { 1 });", false)]
+    [InlineData("public object Items => new Box<object> { Value = _items };", true)]
+    [InlineData("public Task<IReadOnlyCollection<Id>> Get() => Task.FromResult<IReadOnlyCollection<Id>>(_items);", true)]
+    [InlineData("public Task<ReadOnlyCollection<Id>> Get() => Task.FromResult(_items.AsReadOnly());", false)]
+    [InlineData("public Task<object> Get() => Task.FromResult<object>(_items);", true)]
+    [InlineData("public ValueTask<object> Get() => new(_items);", true)]
+    [InlineData("public IReadOnlyCollection<IReadOnlyCollection<Id>> Items => ImmutableArray.Create<IReadOnlyCollection<Id>>(_items);", true)]
+    [InlineData("public IReadOnlyCollection<ReadOnlyCollection<Id>> Items => ImmutableArray.Create(_items.AsReadOnly());", false)]
+    [InlineData("public (object Items, int Count) Get() => (_items, _items.Count);", true)]
+    [InlineData("public (object Items, int Count) Get() => (_items.AsReadOnly(), _items.Count);", false)]
+    [InlineData("public object Items => GetRaw(); private List<Id> GetRaw() => _items;", true)]
+    [InlineData("public object Items => GetUnproven(); private IEnumerable<Id> GetUnproven() => _items.AsReadOnly();", true)]
+    [InlineData("public object Items => GetProtected(); private ReadOnlyCollection<Id> GetProtected() => _items.AsReadOnly();", false)]
+    [InlineData("public ReadOnlyMemory<Id> Items => new Memory<Id>(_items.ToArray());", false)]
+    [InlineData("public ReadOnlySpan<Id> Items => _items.ToArray();", false)]
+    [InlineData("public ReadOnlySpan<Id> Items => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_items);", false)]
+    [InlineData("public ReadOnlyMemory<Id> Items => new CustomView();", true)]
+    [InlineData("public IEnumerable<object> Get() { yield return _items; }", true)]
+    [InlineData("public IEnumerable<IReadOnlyCollection<Id>> Get() { yield return _items.AsReadOnly(); }", false)]
+    [InlineData("public IEnumerable<Id> Get() { foreach (var item in _items) yield return item; }", false)]
+    [InlineData("public async IAsyncEnumerable<IReadOnlyCollection<Id>> Get() { await Task.Yield(); yield return _items; }", true)]
+    [InlineData("public async IAsyncEnumerable<IReadOnlyCollection<Id>> Get() { await Task.Yield(); yield return _items.AsReadOnly(); }", false)]
+    [InlineData("public async Task<object> Get() { await Task.Yield(); return _items; }", true)]
+    [InlineData("public IReadOnlyCollection<Id> this[int index] { get { return _items; } }", true)]
+    [InlineData("public IReadOnlyCollection<Id> this[int index] => _items.AsReadOnly();", false)]
+    [InlineData("public object Get() { object Local() => _items; return Local().GetHashCode(); }", false)]
+    [InlineData("public IReadOnlyCollection<Id> Items { get; private set; } = new List<Id>();", true)]
+    [InlineData("public IReadOnlyCollection<Id> Items { get; private set; } = Array.AsReadOnly(Array.Empty<Id>());", false)]
+    [InlineData("public IReadOnlyCollection<Id> Items { get; private set; } = Array.AsReadOnly(Array.Empty<Id>()); private void Change() => Items = _items;", true)]
+    [InlineData("public readonly IReadOnlyCollection<Id> Items = new List<Id>();", true)]
+    [InlineData("public readonly IReadOnlyCollection<Id> Items = Array.AsReadOnly(Array.Empty<Id>());", false)]
+    public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
+    {
+        var source = $$"""
+            public sealed class Model : IEntity{{(member.Contains("IView.", StringComparison.Ordinal) ? ", IView" : "")}}
+            {
+                private readonly List<Id> _items = [];
+                {{member}}
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(CreateCompilation(source));
+
+        Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PANDOM005"));
+    }
+
+    [Fact(DisplayName = "Captured primary constructor parameters are checked when the compiler stores their values")]
+    public async Task Analyze_Should_CheckCapturedState_When_EntityUsesPrimaryConstructor()
+    {
+        var compilation = CreateCompilation("""
+            public sealed class Model(int value) : IEntity
+            {
+                public int Value => value;
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal("PANDOM002", Assert.Single(diagnostics).Id);
+    }
+
+    [Fact(DisplayName = "One diagnostic uses each source location when two derived entities share an invalid base")]
+    public async Task Analyze_Should_ReportOnce_When_SourceBaseIsShared()
+    {
+        var compilation = CreateCompilation("""
+            public abstract class Base
+            {
+                public Id GetterOnly { get; }
+                protected internal Id Writable;
+                public ref Id Borrow() => ref Writable;
+                internal IReadOnlyCollection<Id> Items => new List<Id>();
+            }
+
+            public sealed class First : Base, IEntity;
+            public sealed class Second : Base, IEntity;
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(3, diagnostics.Count(diagnostic => diagnostic.Id == "PANDOM003"));
+        Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PANDOM005");
+        Assert.All(diagnostics, diagnostic => Assert.Equal("Model.cs", diagnostic.Location.SourceTree?.FilePath));
+    }
+
+    [Fact(DisplayName = "External getters are exempt when an entity inherits library state")]
+    public async Task Analyze_Should_RespectExternalGetterOnlyState_When_BaseComesFromMetadata()
+    {
+        var external = CreateCompilation("""
+            public abstract class External : IWritableReference
+            {
+                private Id _id;
+                public Id GetterOnly { get; }
+                public Id Setter { get; set; }
+                ref Id IWritableReference.Borrow() => ref _id;
+            }
+            """, assemblyName: "ExternalDomain");
+        using var stream = new MemoryStream();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.True(external.Emit(stream, cancellationToken: cancellationToken).Success);
+        var compilation = CreateCompilation("public sealed class Model() : External, IEntity;")
+            .AddReferences(MetadataReference.CreateFromImage(stream.ToArray()));
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage().Contains("External.Setter", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage().Contains("Borrow", StringComparison.Ordinal));
+        Assert.All(diagnostics, diagnostic =>
+        {
+            Assert.Equal("PANDOM003", diagnostic.Id);
+            Assert.Equal("Model.cs", diagnostic.Location.SourceTree?.FilePath);
+        });
+    }
+
+    [Fact(DisplayName = "Unrelated classes are ignored when they use mutable collections and writable properties")]
+    public async Task Analyze_Should_IgnoreUnrelatedClasses_When_SourceUsesSimilarShapes()
+    {
+        var compilation = CreateCompilation("""
+            public sealed class Model
+            {
+                public List<Id> Values { get; set; } = [];
+                public int Count;
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Empty(diagnostics);
+    }
+
+    private static CSharpCompilation CreateCompilation(string source, string assemblyName = "DomainStateAnalyzerTests")
+    {
+        var tree = CSharpSyntaxTree.ParseText(StateTypes + Environment.NewLine + source, path: "Model.cs");
+        return CSharpCompilation.Create(assemblyName, [tree], References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(CSharpCompilation compilation)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.DoesNotContain(compilation.GetDiagnostics(cancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var diagnostics = await compilation.WithAnalyzers([new DomainStateAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(cancellationToken);
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
+        return diagnostics;
+    }
+}

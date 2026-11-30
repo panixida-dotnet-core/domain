@@ -1,0 +1,236 @@
+using Microsoft.CodeAnalysis;
+
+namespace PANiXiDA.Core.Domain.Generators.State;
+
+internal sealed class DomainStateTypes(Compilation compilation)
+{
+    private static readonly string[] ProtectedCollectionNames =
+    [
+        "System.Collections.ObjectModel.ReadOnlyCollection`1",
+        "System.Collections.ObjectModel.ReadOnlyDictionary`2",
+        "System.Collections.ObjectModel.ReadOnlyObservableCollection`1",
+        "System.Collections.ObjectModel.ReadOnlySet`1",
+        "System.Collections.Immutable.ImmutableArray`1",
+        "System.Collections.Immutable.ImmutableList`1",
+        "System.Collections.Immutable.ImmutableHashSet`1",
+        "System.Collections.Immutable.ImmutableSortedSet`1",
+        "System.Collections.Immutable.ImmutableDictionary`2",
+        "System.Collections.Immutable.ImmutableSortedDictionary`2",
+        "System.Collections.Immutable.ImmutableQueue`1",
+        "System.Collections.Immutable.ImmutableStack`1",
+        "System.Collections.Frozen.FrozenSet`1",
+        "System.Collections.Frozen.FrozenDictionary`2"
+    ];
+
+    private static readonly string[] ReadOnlyInterfaceNames =
+    [
+        "System.Collections.IEnumerable",
+        "System.Collections.Generic.IEnumerable`1",
+        "System.Collections.Generic.IAsyncEnumerable`1",
+        "System.Collections.Generic.IReadOnlyCollection`1",
+        "System.Collections.Generic.IReadOnlyList`1",
+        "System.Collections.Generic.IReadOnlyDictionary`2",
+        "System.Collections.Generic.IReadOnlySet`1",
+        "System.Collections.Immutable.IImmutableList`1",
+        "System.Collections.Immutable.IImmutableSet`1",
+        "System.Collections.Immutable.IImmutableDictionary`2",
+        "System.Collections.Immutable.IImmutableQueue`1",
+        "System.Collections.Immutable.IImmutableStack`1"
+    ];
+
+    private readonly INamedTypeSymbol? aggregateRoot =
+        compilation.GetTypeByMetadataName("PANiXiDA.Core.Domain.AggregateRoots.IAggregateRoot");
+    private readonly INamedTypeSymbol? entity =
+        compilation.GetTypeByMetadataName("PANiXiDA.Core.Domain.Entities.IEntity");
+    private readonly INamedTypeSymbol? enumeration =
+        compilation.GetTypeByMetadataName("PANiXiDA.Core.Domain.Enumerations.Enumeration`1");
+    private readonly INamedTypeSymbol? identifier =
+        compilation.GetTypeByMetadataName("PANiXiDA.Core.Domain.Identifiers.IStronglyTypedId");
+    private readonly INamedTypeSymbol? valueObject =
+        compilation.GetTypeByMetadataName("PANiXiDA.Core.Domain.ValueObjects.ValueObject");
+    private readonly INamedTypeSymbol? enumerable = compilation.GetSpecialType(SpecialType.System_Collections_IEnumerable);
+    private readonly INamedTypeSymbol? genericEnumerable =
+        compilation.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T);
+    private readonly INamedTypeSymbol? asyncEnumerable =
+        compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1");
+    private readonly INamedTypeSymbol? keyValuePair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
+    private readonly HashSet<ISymbol> protectedCollections = ResolveTypes(compilation, ProtectedCollectionNames);
+    private readonly HashSet<ISymbol> readOnlyInterfaces = ResolveTypes(compilation, ReadOnlyInterfaceNames);
+    private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, ["System.ReadOnlySpan`1", "System.ReadOnlyMemory`1"]);
+    private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
+
+    internal bool HasEntityContract => entity is not null;
+
+    internal bool IsEntity(ITypeSymbol type)
+    {
+        return Implements(type, entity);
+    }
+
+    internal bool IsAggregateRoot(ITypeSymbol type)
+    {
+        return Implements(type, aggregateRoot);
+    }
+
+    internal bool ContainsAggregateRoot(ITypeSymbol type)
+    {
+        return ContainsAggregateRoot(type, new HashSet<ISymbol>(SymbolEqualityComparer.Default));
+    }
+
+    internal bool IsAllowedState(ITypeSymbol type, bool allowEntities)
+    {
+        return IsAllowedState(type, allowEntities, new HashSet<ISymbol>(SymbolEqualityComparer.Default));
+    }
+
+    internal bool IsCollection(ITypeSymbol type)
+    {
+        return type.SpecialType != SpecialType.System_String
+            && (type is IArrayTypeSymbol || IsMemoryView(type) || Implements(type, enumerable) || Implements(type, asyncEnumerable));
+    }
+
+    internal bool ContainsCollection(ITypeSymbol type)
+    {
+        return IsCollection(type) || GetTypeArguments(type).Any(ContainsCollection);
+    }
+
+    internal bool ContainsMutableCollection(ITypeSymbol type)
+    {
+        return ContainsUnprotectedCollection(type, allowReadOnlyInterfaces: true);
+    }
+
+    internal bool ContainsUnprotectedCollection(ITypeSymbol type)
+    {
+        return ContainsUnprotectedCollection(type, allowReadOnlyInterfaces: false);
+    }
+
+    internal bool IsReadOnlyView(ITypeSymbol type)
+    {
+        return readOnlyViews.Contains(type.OriginalDefinition);
+    }
+
+    internal bool IsMemoryView(ITypeSymbol type)
+    {
+        return IsReadOnlyView(type) || mutableViews.Contains(type.OriginalDefinition);
+    }
+
+    internal static IEnumerable<ITypeSymbol> GetTypeArguments(ITypeSymbol type)
+    {
+        if (type is IArrayTypeSymbol array)
+        {
+            yield return array.ElementType;
+        }
+
+        for (var namedType = type as INamedTypeSymbol; namedType is not null; namedType = namedType.ContainingType)
+        {
+            foreach (var argument in namedType.TypeArguments)
+            {
+                yield return argument;
+            }
+        }
+    }
+
+    internal IEnumerable<ITypeSymbol> GetCollectionElements(ITypeSymbol type)
+    {
+        if (type is IArrayTypeSymbol array)
+        {
+            return [array.ElementType];
+        }
+
+        return type.AllInterfaces.Append(type)
+            .OfType<INamedTypeSymbol>()
+            .Where(item => Matches(item, genericEnumerable) || Matches(item, asyncEnumerable))
+            .Select(item => item.TypeArguments[0])
+            .Distinct<ITypeSymbol>(SymbolEqualityComparer.Default);
+    }
+
+    private bool ContainsAggregateRoot(ITypeSymbol type, HashSet<ISymbol> visitedCollectionTypes)
+    {
+        if (IsAggregateRoot(type) || GetTypeArguments(type).Any(argument => ContainsAggregateRoot(argument, visitedCollectionTypes)))
+        {
+            return true;
+        }
+
+        return IsCollection(type) && visitedCollectionTypes.Add(type.OriginalDefinition)
+            && GetCollectionElements(type).Any(element => ContainsAggregateRoot(element, visitedCollectionTypes));
+    }
+
+    private bool IsAllowedState(ITypeSymbol type, bool allowEntities, HashSet<ISymbol> ancestors)
+    {
+        if (IsEntity(type))
+        {
+            return allowEntities;
+        }
+
+        if (type.TypeKind == TypeKind.Error || Implements(type, identifier)
+            || DerivesFrom(type, valueObject) || DerivesFrom(type, enumeration))
+        {
+            return true;
+        }
+
+        if (!ancestors.Add(type))
+        {
+            return false;
+        }
+
+        bool allowed;
+        if (Matches(type, keyValuePair) || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            || type is IArrayTypeSymbol || IsMemoryView(type))
+        {
+            allowed = GetTypeArguments(type).All(item => IsAllowedState(item, allowEntities, ancestors));
+        }
+        else
+        {
+            var collectionElements = GetCollectionElements(type).ToArray();
+            allowed = collectionElements.Length > 0
+                && collectionElements.All(item => IsAllowedState(item, allowEntities, ancestors));
+        }
+
+        ancestors.Remove(type);
+        return allowed;
+    }
+
+    private bool ContainsUnprotectedCollection(ITypeSymbol type, bool allowReadOnlyInterfaces)
+    {
+        if (IsCollection(type)
+            && !IsReadOnlyView(type) && !protectedCollections.Contains(type.OriginalDefinition)
+            && !(allowReadOnlyInterfaces && readOnlyInterfaces.Contains(type.OriginalDefinition)))
+        {
+            return true;
+        }
+
+        return GetTypeArguments(type).Any(item => ContainsUnprotectedCollection(item, allowReadOnlyInterfaces));
+    }
+
+    private static bool Implements(ITypeSymbol type, INamedTypeSymbol? expected)
+    {
+        return expected is not null && (Matches(type, expected) || type.AllInterfaces.Any(item => Matches(item, expected)));
+    }
+
+    private static bool DerivesFrom(ITypeSymbol type, INamedTypeSymbol? expected)
+    {
+        if (expected is null)
+        {
+            return false;
+        }
+
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            if (Matches(current, expected))
+            {
+                return true;
+            }
+        }
+
+        return type is ITypeParameterSymbol parameter
+            && parameter.ConstraintTypes.Any(constraint => DerivesFrom(constraint, expected));
+    }
+
+    private static bool Matches(ITypeSymbol type, INamedTypeSymbol? expected)
+    {
+        return SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, expected);
+    }
+
+    private static HashSet<ISymbol> ResolveTypes(Compilation compilation, IEnumerable<string> names)
+    {
+        return new HashSet<ISymbol>(names.Select(compilation.GetTypeByMetadataName).OfType<ISymbol>(), SymbolEqualityComparer.Default);
+    }
+}

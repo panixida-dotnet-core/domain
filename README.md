@@ -22,7 +22,7 @@ dotnet add package PANiXiDA.Core.Domain
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="PANiXiDA.Core.Domain" Version="4.0.*" />
+  <PackageReference Include="PANiXiDA.Core.Domain" Version="4.2.*" />
 </ItemGroup>
 ```
 
@@ -43,6 +43,7 @@ dotnet add package PANiXiDA.Core.Domain
 - `Enumeration<TEnumeration>` base class for smart enum-style domain concepts.
 - Deterministic lookup behavior for enumeration values by identifier or name.
 - Source-generated enumeration lookups, value object methods, and identifier string representations.
+- Compiler diagnostics for entity and aggregate state and collection exposure.
 
 ## Namespaces
 
@@ -65,6 +66,33 @@ validation are written manually.
 
 With project references, also reference the generator project as an analyzer with
 `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+
+## Domain State Diagnostics
+
+The package includes a C# analyzer for concrete classes implementing `IEntity`
+or `IAggregateRoot`. Add a direct package reference to each project declaring
+these types. The diagnostics are enabled as warnings by default.
+
+| ID | Rule |
+| --- | --- |
+| `PANDOM001` | Aggregate instance fields store value objects, strongly typed IDs, enumerations, entities, or collections of these types. |
+| `PANDOM002` | Entity instance fields store value objects, strongly typed IDs, enumerations, or collections of these types. |
+| `PANDOM003` | Exposed state is read-only to callers. In source, instance auto-properties and properties with setters use a public getter and a private setter. Computed properties, readonly fields, and readonly ref returns are allowed. Inherited getters from referenced assemblies do not require a new setter. |
+| `PANDOM004` | Public fields, properties, and return types declare collections through read-only interfaces or standard read-only, immutable, or frozen types. This also applies within generic return types. |
+| `PANDOM005` | Exposed collection values use a standard read-only wrapper, immutable or frozen collection, or read-only memory view. The analyzer inspects initializers, assignments to exposed storage, returns, and yielded values in source, including nested collection payloads. |
+| `PANDOM006` | Aggregate instance fields reference other aggregate roots by strongly typed ID, including when the field is an array or generic type. |
+
+A read-only interface can hide mutable storage. For example, a property
+declared as `IReadOnlyList<T>` can return `_items.AsReadOnly()` or an immutable
+snapshot. If a helper returns a collection, its return type should reflect the
+protection it provides, such as `ReadOnlyCollection<T>`.
+
+Set the diagnostic severity in `.editorconfig` to enforce these rules during builds.
+
+```ini
+[*.cs]
+dotnet_analyzer_diagnostic.category-DomainState.severity = error
+```
 
 ## Strongly Typed Identifier
 
@@ -93,14 +121,20 @@ The `IEntity` contract is intentionally non-generic and does not expose identifi
 
 ```csharp
 using PANiXiDA.Core.Domain.Entities;
+using PANiXiDA.Core.Domain.ValueObjects;
 
-public sealed class Customer(CustomerId id) : Entity<CustomerId>(id)
+public sealed partial class CustomerName(string value) : ValueObject
 {
-    public string Name { get; private set; } = string.Empty;
+    public string Value { get; } = value;
+}
 
-    public void Rename(string name)
+public sealed class Customer(CustomerId id, CustomerName name) : Entity<CustomerId>(id)
+{
+    public CustomerName Name { get; private set; } = name;
+
+    public void Rename(CustomerName name)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(name);
 
         Name = name;
     }
@@ -117,12 +151,15 @@ The `IAggregateRoot` contract is intentionally non-generic and does not expose i
 using PANiXiDA.Core.Domain.AggregateRoots;
 using PANiXiDA.Core.Domain.DomainEvents;
 using PANiXiDA.Core.Domain.Identifiers;
+using PANiXiDA.Core.Domain.ValueObjects;
 
 public readonly record struct OrderId(Guid Value) : IStronglyTypedId;
 
 public sealed class Order(OrderId id) : AggregateRoot<OrderId>(id)
 {
-    public bool IsStarted { get; private set; }
+    private OrderStartState _startState = new(false);
+
+    public bool IsStarted => _startState.Value;
 
     public void Start()
     {
@@ -131,10 +168,15 @@ public sealed class Order(OrderId id) : AggregateRoot<OrderId>(id)
             return;
         }
 
-        IsStarted = true;
+        _startState = new OrderStartState(true);
 
         AddDomainEvent(new OrderStarted(Id));
     }
+}
+
+public sealed partial class OrderStartState(bool value) : ValueObject
+{
+    public bool Value { get; } = value;
 }
 
 public sealed record OrderStarted(OrderId OrderId) : DomainEvent;
@@ -143,7 +185,7 @@ public sealed record OrderStarted(OrderId OrderId) : DomainEvent;
 Domain events are stored inside the aggregate root until the application layer reads and clears them.
 
 ```csharp
-Order order = new(Guid.NewGuid());
+Order order = new(new OrderId(Guid.CreateVersion7()));
 order.Start();
 
 IReadOnlyCollection<DomainEvent> domainEvents = order.GetDomainEvents();

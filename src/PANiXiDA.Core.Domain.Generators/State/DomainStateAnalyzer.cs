@@ -1,0 +1,351 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace PANiXiDA.Core.Domain.Generators.State;
+
+/// <summary>
+/// Checks state declarations and collection exposure in domain entities and aggregate roots.
+/// </summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
+{
+    private const string Category = "DomainState";
+
+    private static readonly DiagnosticDescriptor AggregateState = new(
+        "PANDOM001",
+        "Aggregate state must use domain types",
+        "Aggregate member '{0}' must store only value objects, strongly typed IDs, enumerations, or entities",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor EntityState = new(
+        "PANDOM002",
+        "Entity state must use domain values",
+        "Entity member '{0}' must store only value objects, strongly typed IDs, or enumerations",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor WritableState = new(
+        "PANDOM003",
+        "Domain state must be encapsulated",
+        "Domain member '{0}' {1}",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor MutableCollection = new(
+        "PANDOM004",
+        "Public domain collections must use read-only types",
+        "Public domain member '{0}' declares a mutable collection type",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor UnprotectedCollection = new(
+        "PANDOM005",
+        "Exposed domain collections must be protected",
+        "Domain member '{0}' must expose collections through a standard read-only view, immutable collection, or frozen collection",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NestedAggregate = new(
+        "PANDOM006",
+        "Aggregate roots cannot store aggregate roots",
+        "Aggregate member '{0}' must reference aggregate roots by ID",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    /// <inheritdoc />
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
+        [AggregateState, EntityState, WritableState, MutableCollection, UnprotectedCollection, NestedAggregate];
+
+    /// <inheritdoc />
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.EnableConcurrentExecution();
+        context.RegisterCompilationStartAction(static start =>
+        {
+            var types = new DomainStateTypes(start.Compilation);
+            if (!types.HasEntityContract)
+            {
+                return;
+            }
+
+            var protection = new DomainCollectionProtection(types);
+            var reported = new ConcurrentDictionary<(Location Location, string Id, string Member), byte>();
+            var sourceBases = new ConcurrentDictionary<ISymbol, byte>(SymbolEqualityComparer.Default);
+            var pendingBaseViolations = new ConcurrentQueue<(ISymbol Member, Location Location)>();
+
+            start.RegisterSymbolAction(symbol => AnalyzeType(symbol, types, sourceBases, reported), SymbolKind.NamedType);
+            start.RegisterOperationAction(operation =>
+                AnalyzeCollectionOperation(operation, types, protection, pendingBaseViolations, reported),
+                OperationKind.Return, OperationKind.YieldReturn, OperationKind.FieldInitializer, OperationKind.PropertyInitializer,
+                OperationKind.SimpleAssignment, OperationKind.CoalesceAssignment);
+            start.RegisterCompilationEndAction(end =>
+            {
+                foreach (var (member, location) in pendingBaseViolations)
+                {
+                    if (sourceBases.ContainsKey(member.ContainingType.OriginalDefinition))
+                    {
+                        ReportOnce(end.ReportDiagnostic, reported, UnprotectedCollection, location, member);
+                    }
+                }
+            });
+        });
+    }
+
+    private static void AnalyzeType(
+        SymbolAnalysisContext context,
+        DomainStateTypes types,
+        ConcurrentDictionary<ISymbol, byte> sourceBases,
+        ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported)
+    {
+        if (context.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type
+            || !types.IsEntity(type))
+        {
+            return;
+        }
+
+        var isAggregate = types.IsAggregateRoot(type);
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            var isSource = SymbolEqualityComparer.Default.Equals(current.ContainingAssembly, context.Compilation.Assembly);
+            if (isSource && !types.IsEntity(current))
+            {
+                sourceBases.TryAdd(current.OriginalDefinition, 0);
+            }
+
+            var members = current.GetMembers();
+            var backedProperties = new HashSet<ISymbol>(
+                members.OfType<IFieldSymbol>().Select(field => field.AssociatedSymbol).OfType<IPropertySymbol>(),
+                SymbolEqualityComparer.Default);
+
+            foreach (var member in members)
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                var displayMember = member is IFieldSymbol { AssociatedSymbol: IPropertySymbol property } ? property : member;
+                var location = displayMember.Locations.FirstOrDefault(item => item.IsInSource)
+                    ?? type.Locations.First(item => item.IsInSource);
+
+                if (isSource && member is IFieldSymbol { IsStatic: false, AssociatedSymbol: not IEventSymbol } field)
+                {
+                    if (isAggregate && types.ContainsAggregateRoot(field.Type))
+                    {
+                        Report(NestedAggregate, location, displayMember);
+                    }
+                    else if (!types.IsAllowedState(field.Type, isAggregate))
+                    {
+                        Report(isAggregate ? AggregateState : EntityState, location, displayMember);
+                    }
+                }
+
+                if (!member.IsImplicitlyDeclared)
+                {
+                    AnalyzeMember(member, backedProperties.Contains(member), isSource, location);
+                }
+            }
+        }
+
+        void AnalyzeMember(ISymbol member, bool hasBackingField, bool isSource, Location location)
+        {
+            switch (member)
+            {
+                case IFieldSymbol field:
+                    if (!field.IsReadOnly && !field.IsConst && IsExposed(field))
+                    {
+                        Report(WritableState, location, field, "must not expose a writable field");
+                    }
+
+                    AnalyzeCollection(field, field.Type, field, hasStorage: true, isSource, location);
+                    break;
+                case IPropertySymbol property:
+                    if (isSource && !property.IsStatic && (hasBackingField || property.SetMethod is not null)
+                        && (property.GetMethod?.DeclaredAccessibility != Accessibility.Public
+                            || property.SetMethod is not { DeclaredAccessibility: Accessibility.Private, IsInitOnly: false }
+                            || property.ExplicitInterfaceImplementations.Length > 0))
+                    {
+                        Report(WritableState, location, property, "must have a public getter and an explicit private setter");
+                    }
+                    else if (property.SetMethod is { } setter && IsExposed(setter))
+                    {
+                        Report(WritableState, location, property, "must not expose a setter or init accessor");
+                    }
+                    else if (property is { ReturnsByRef: true, GetMethod: { } getter } && IsExposed(getter))
+                    {
+                        Report(WritableState, location, property, "must not return a writable reference");
+                    }
+
+                    if (property.GetMethod is { } readAccessor)
+                    {
+                        AnalyzeCollection(property, property.Type, readAccessor, hasBackingField, isSource, location);
+                    }
+
+                    break;
+                case IMethodSymbol method when IsValueReturningMethod(method):
+                    if (method.ReturnsByRef && IsExposed(method))
+                    {
+                        Report(WritableState, location, method, "must not return a writable reference");
+                    }
+
+                    AnalyzeCollection(method, method.ReturnType, method, hasStorage: false, isSource, location);
+                    break;
+            }
+        }
+
+        void AnalyzeCollection(
+            ISymbol member, ITypeSymbol type, ISymbol access, bool hasStorage, bool isSource, Location location)
+        {
+            if (access.DeclaredAccessibility == Accessibility.Public && types.ContainsMutableCollection(type))
+            {
+                Report(MutableCollection, location, member);
+            }
+
+            if (isSource && IsExposed(access) && hasStorage && types.ContainsUnprotectedCollection(type)
+                && !member.DeclaringSyntaxReferences.Any(reference =>
+                    HasInitializerOrGetter(reference.GetSyntax(context.CancellationToken))))
+            {
+                Report(UnprotectedCollection, location, member);
+            }
+        }
+
+        void Report(DiagnosticDescriptor descriptor, Location location, ISymbol member, string? reason = null)
+        {
+            ReportOnce(context.ReportDiagnostic, reported, descriptor, location, member, reason);
+        }
+    }
+
+    private static void AnalyzeCollectionOperation(
+        OperationAnalysisContext context,
+        DomainStateTypes types,
+        DomainCollectionProtection protection,
+        ConcurrentQueue<(ISymbol Member, Location Location)> pendingBaseViolations,
+        ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported)
+    {
+        switch (context.Operation)
+        {
+            case IReturnOperation { ReturnedValue: { } value }
+                when context.ContainingSymbol is IMethodSymbol method && IsExposed(method)
+                    && (method.MethodKind == MethodKind.PropertyGet || IsValueReturningMethod(method))
+                    && !IsWithinNestedCallable(context.Operation):
+                Analyze(method.AssociatedSymbol ?? method, value);
+                break;
+            case IFieldInitializerOperation initializer:
+                foreach (var field in initializer.InitializedFields.Where(IsExposed))
+                {
+                    Analyze(field, initializer.Value);
+                }
+
+                break;
+            case IPropertyInitializerOperation initializer:
+                foreach (var property in initializer.InitializedProperties.Where(HasExposedGetter))
+                {
+                    Analyze(property, initializer.Value);
+                }
+
+                break;
+            case IAssignmentOperation assignment:
+                switch (assignment.Target)
+                {
+                    case IFieldReferenceOperation { Field: var field } when IsExposed(field):
+                        Analyze(field, assignment.Value);
+                        break;
+                    case IPropertyReferenceOperation { Property: var property } when HasExposedGetter(property) && HasBackingField(property):
+                        Analyze(property, assignment.Value);
+                        break;
+                }
+
+                break;
+        }
+
+        void Analyze(ISymbol member, IOperation value)
+        {
+            if (member.ContainingType is not { TypeKind: TypeKind.Class } owner)
+            {
+                return;
+            }
+
+            var isEntity = types.IsEntity(owner);
+            if (!isEntity && (owner.IsSealed || !SymbolEqualityComparer.Default.Equals(owner.ContainingAssembly, context.Compilation.Assembly)))
+            {
+                return;
+            }
+
+            if (!protection.ExposesUnprotectedCollection(value))
+            {
+                return;
+            }
+
+            var location = value.Syntax.GetLocation();
+            if (isEntity)
+            {
+                ReportOnce(context.ReportDiagnostic, reported, UnprotectedCollection, location, member);
+            }
+            else
+            {
+                pendingBaseViolations.Enqueue((member, location));
+            }
+        }
+    }
+
+    private static bool HasExposedGetter(IPropertySymbol property)
+    {
+        return property.GetMethod is { } getter && IsExposed(getter);
+    }
+
+    private static bool HasBackingField(IPropertySymbol property)
+    {
+        return property.ContainingType.GetMembers().OfType<IFieldSymbol>()
+            .Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property));
+    }
+
+    private static bool IsValueReturningMethod(IMethodSymbol method)
+    {
+        return !method.ReturnsVoid && method.MethodKind is MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation
+            or MethodKind.UserDefinedOperator or MethodKind.Conversion;
+    }
+
+    private static bool IsExposed(ISymbol member)
+    {
+        return member.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal
+            || member is IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+            || member is IMethodSymbol { AssociatedSymbol: IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } };
+    }
+
+    private static bool HasInitializerOrGetter(SyntaxNode declaration)
+    {
+        return declaration switch
+        {
+            VariableDeclaratorSyntax variable => variable.Initializer is not null,
+            PropertyDeclarationSyntax property => property.Initializer is not null || property.ExpressionBody is not null
+                || property.AccessorList?.Accessors.Any(accessor =>
+                    accessor.Keyword.ValueText == "get" && (accessor.Body is not null || accessor.ExpressionBody is not null)) == true,
+            _ => false
+        };
+    }
+
+    private static bool IsWithinNestedCallable(IOperation operation)
+    {
+        for (var parent = operation.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is ILocalFunctionOperation or IAnonymousFunctionOperation)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void ReportOnce(
+        Action<Diagnostic> report,
+        ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported,
+        DiagnosticDescriptor descriptor,
+        Location location,
+        ISymbol member,
+        string? reason = null)
+    {
+        var name = member.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+        if (reported.TryAdd((location, descriptor.Id, name), 0))
+        {
+            report(Diagnostic.Create(descriptor, location, name, reason));
+        }
+    }
+}
