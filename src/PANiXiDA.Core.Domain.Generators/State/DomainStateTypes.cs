@@ -86,6 +86,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
     private readonly HashSet<ISymbol> taskTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task`1", "System.Threading.Tasks.ValueTask`1"]);
     private readonly INamedTypeSymbol? listType = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
+    private readonly INamedTypeSymbol? enumerableMethods = compilation.GetTypeByMetadataName("System.Linq.Enumerable");
+    private readonly INamedTypeSymbol? immutableArrayMethods = compilation.GetTypeByMetadataName("System.Linq.ImmutableArrayExtensions");
+    private readonly INamedTypeSymbol? memoryExtensions = compilation.GetTypeByMetadataName("System.MemoryExtensions");
 
     internal bool HasEntityContract => entity is not null;
 
@@ -160,6 +163,17 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool RetainsConstructorElements(ITypeSymbol type)
     {
         return IsMemoryView(type) || copyingCollections.Contains(type.OriginalDefinition);
+    }
+
+    internal bool IsEnumerableCopy(IMethodSymbol method)
+    {
+        return method.Name is "ToArray" or "ToList"
+            && (Matches(method.ContainingType, enumerableMethods) || Matches(method.ContainingType, immutableArrayMethods));
+    }
+
+    internal bool IsMemoryProjection(IMethodSymbol method)
+    {
+        return method.Name is "AsMemory" or "AsSpan" && Matches(method.ContainingType, memoryExtensions);
     }
 
     internal bool IsListType(INamedTypeSymbol type)

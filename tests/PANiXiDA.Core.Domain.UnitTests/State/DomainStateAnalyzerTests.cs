@@ -18,6 +18,7 @@ public sealed class DomainStateAnalyzerTests
         using System.Collections.Generic;
         using System.Collections.Immutable;
         using System.Collections.ObjectModel;
+        using System.Linq;
         using System.Threading.Tasks;
         using PANiXiDA.Core.Domain.AggregateRoots;
         using PANiXiDA.Core.Domain.Entities;
@@ -57,6 +58,7 @@ public sealed class DomainStateAnalyzerTests
             public Box<object> Add(T value) => new();
             public Box<object> AsReadOnly() => new();
             public ReadOnlySpan<object> Span => [];
+            public object[] ToArray() => [];
         }
 
         public interface IView
@@ -300,6 +302,13 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableQueue<object> Items => ImmutableQueue<object>.Empty.Enqueue(_items).Enqueue(1);", true)]
     [InlineData("public ReadOnlyCollection<object> Items => Array.AsReadOnly<object>([.. ImmutableList<object>.Empty.Add(_items)]);", true)]
     [InlineData("public ReadOnlyCollection<object> Get(List<object> source) => Array.AsReadOnly(source.ToArray());", false)]
+    [InlineData("public ReadOnlyCollection<object> Items => Array.AsReadOnly(new List<object> { _items }.ToArray());", true)]
+    [InlineData("public ReadOnlyCollection<object> Items => Array.AsReadOnly(new List<object> { 1 }.ToArray());", false)]
+    [InlineData("public ReadOnlyCollection<object> Items => Array.AsReadOnly(Enumerable.ToArray(new List<object> { _items }));", true)]
+    [InlineData("public ReadOnlyCollection<object> Items => new(Enumerable.ToList(new object[] { _items }));", true)]
+    [InlineData("public ReadOnlyCollection<object> Items => Array.AsReadOnly(ImmutableArray.Create<object>(_items).ToArray());", true)]
+    [InlineData("public ReadOnlyCollection<object> Items => Array.AsReadOnly(new ReadOnlyMemory<object>(new object[] { _items }).ToArray());", true)]
+    [InlineData("public ReadOnlyCollection<object> Items => Array.AsReadOnly(new Holder<object> { Values = { _items } }.ToArray());", false)]
     [InlineData("public object Items => new Holder<object>();", false)]
     [InlineData("public IReadOnlyCollection<Id> Items => [];", true)]
     [InlineData("public ImmutableArray<Id> Items => [default];", false)]
@@ -338,6 +347,10 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ReadOnlySpan<object> Items => new Memory<object>(new object[] { _items }).Span;", true)]
     [InlineData("public ReadOnlySpan<object> Items => new Holder<object> { Values = { _items } }.Span;", false)]
     [InlineData("public object Items => new Holder<Id>().Values;", true)]
+    [InlineData("public ReadOnlyMemory<object> Items => new object[] { _items }.AsMemory();", true)]
+    [InlineData("public ReadOnlySpan<object> Items => new object[] { _items }.AsSpan(0, 1);", true)]
+    [InlineData("public ReadOnlySpan<object> Items => new object[] { _items }.AsSpan(0, 0);", false)]
+    [InlineData("public ReadOnlySpan<object> Items => MemoryExtensions.AsSpan(length: 1, start: 0, array: new object[] { _items });", true)]
     [InlineData("public ReadOnlyMemory<List<Id>> Items => new Memory<List<Id>>(new[] { _items });", true)]
     [InlineData("public object Items => (CustomResult)_items;", true)]
     [InlineData("public object Items => (CustomResult)default(Id);", false)]

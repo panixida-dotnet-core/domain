@@ -116,9 +116,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesSliceElements(IInvocationOperation invocation)
     {
-        return !invocation.Arguments.Any(argument => argument.Parameter!.Ordinal == 1
-            && argument.Value.ConstantValue is { HasValue: true, Value: var length } && Equals(length, 0))
-            && ExposesCollectionElements(invocation.Instance!);
+        return !HasEmptyLength(invocation, lengthOrdinal: 1) && ExposesCollectionElements(invocation.Instance!);
+    }
+
+    private static bool HasEmptyLength(IInvocationOperation invocation, int lengthOrdinal)
+    {
+        return invocation.Arguments.Any(argument => argument.Parameter!.Ordinal == lengthOrdinal
+            && argument.Value.ConstantValue is { HasValue: true, Value: var length } && Equals(length, 0));
     }
 
     internal bool ExposesUnprotectedProjection(ITypeSymbol source, ITypeSymbol target, IMethodSymbol? operatorMethod)
@@ -201,9 +205,33 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocationElements(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
-        return IsMemorySlice(method)
-            ? ExposesSliceElements(invocation)
-            : types.IsProtectedCollectionType(method.ReturnType) && ExposesInvocation(invocation);
+        if (IsMemorySlice(method))
+        {
+            return ExposesSliceElements(invocation);
+        }
+
+        if (method.Name == "ToArray" && types.RetainsConstructorElements(method.ContainingType))
+        {
+            return ExposesCollectionElements(invocation.Instance!);
+        }
+
+        if (types.IsEnumerableCopy(method))
+        {
+            return ExposesExtensionSource(invocation);
+        }
+
+        if (types.IsMemoryProjection(method))
+        {
+            return !HasEmptyLength(invocation, lengthOrdinal: 2) && ExposesExtensionSource(invocation);
+        }
+
+        return types.IsProtectedCollectionType(method.ReturnType) && ExposesInvocation(invocation);
+    }
+
+    private bool ExposesExtensionSource(IInvocationOperation invocation)
+    {
+        var source = invocation.Arguments.First(argument => argument.Parameter!.Ordinal == 0).Value;
+        return ExposesCollectionElements(source);
     }
 
     private bool ExposesMemorySpanElements(IPropertyReferenceOperation property)
