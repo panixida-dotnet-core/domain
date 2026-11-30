@@ -67,11 +67,10 @@ validation are written manually.
 With project references, also reference the generator project as an analyzer with
 `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
 
-## Domain State Diagnostics
+## Diagnostics
 
-Reference the package directly in each project that declares `IEntity` or
-`IAggregateRoot` implementations. To treat domain state warnings as errors, set
-the `PDomain` category severity in the project's `.editorconfig`.
+Reference the package directly in each project you want to analyze. To treat
+`PDomain` warnings as errors, add the following to the project's `.editorconfig`.
 
 ```ini
 [*.cs]
