@@ -35,7 +35,19 @@ public sealed class DomainStateAnalyzerTests
         public sealed class Child() : Entity<Id>(default);
         public sealed class OtherRoot() : AggregateRoot<Id>(default);
         public sealed class RootList : List<OtherRoot>;
-        public sealed class Box<T> { public T Value { get; init; } = default!; }
+        public sealed class RecursiveList : List<RecursiveList>;
+        public abstract class AbstractValue : ValueObject;
+
+        public sealed class Box<T>
+        {
+            public Box() { }
+            public Box(int capacity) { }
+            public T Value { get; init; } = default!;
+        }
+        public sealed class Holder<T>
+        {
+            public List<T> Values { get; } = [];
+        }
 
         public interface IView
         {
@@ -55,6 +67,17 @@ public sealed class DomainStateAnalyzerTests
         public sealed class CustomView
         {
             public static implicit operator ReadOnlyMemory<Id>(CustomView value) => default;
+        }
+
+        public sealed class CustomResult
+        {
+            public static explicit operator CustomResult(List<Id> value) => new();
+            public static explicit operator CustomResult(Id value) => new();
+        }
+
+        public static class LegacyFactory
+        {
+            public static Box<object> Create(__arglist) => new();
         }
         """;
 
@@ -84,6 +107,8 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("IAggregateRoot", "private Task<OtherRoot> _other = Task.FromResult(new OtherRoot());", "PDOMAIN006")]
     [InlineData("IAggregateRoot", "private Dictionary<Id, IAggregateRoot> _others = [];", "PDOMAIN006")]
     [InlineData("IAggregateRoot", "private RootList _others = [];", "PDOMAIN006")]
+    [InlineData("IAggregateRoot", "private RecursiveList _others = [];", "PDOMAIN001")]
+    [InlineData("IAggregateRoot", "private Memory<Id> _items;", "")]
     [InlineData("IEntity", "private Name[] _names = [];", "")]
     [InlineData("IEntity", "private Choice _choice = new();", "")]
     [InlineData("IEntity", "private Child _child = new();", "PDOMAIN002")]
@@ -116,6 +141,7 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public Id Value { get; }", true)]
     [InlineData("private Id Value { get; }", true)]
     [InlineData("public Id Value { get; private set; }", false)]
+    [InlineData("public Id Value { set { } }", true)]
     [InlineData("public Id Value { get => _id; private set => _id = value; }", false)]
     [InlineData("protected Id Value => _id;", false)]
     [InlineData("public Id Value { get { return _id; } }", false)]
@@ -190,10 +216,12 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => Array.Empty<Id>();", true)]
     [InlineData("public object Items => (IReadOnlyCollection<Id>)_items;", true)]
     [InlineData("public object Items => _items.Count > 0 ? _items.AsReadOnly() : new List<Id>();", true)]
+    [InlineData("public object Items => _items.Count > 0 ? new List<Id>() : _items.AsReadOnly();", true)]
     [InlineData("public IReadOnlyCollection<Id>? Items => _items.Count > 0 ? _items.AsReadOnly() : null;", false)]
     [InlineData("public IReadOnlyCollection<Id> Items => _items.Count > 0 ? _items.AsReadOnly() : throw new InvalidOperationException();", false)]
     [InlineData("public object Items => (IReadOnlyCollection<Id>?)null ?? _items;", true)]
     [InlineData("public object Items => (IReadOnlyCollection<Id>?)null ?? _items.AsReadOnly();", false)]
+    [InlineData("public object Items => GetItems() ?? _items.AsReadOnly(); private IReadOnlyCollection<Id>? GetItems() => _items;", true)]
     [InlineData("public object Items => _items.Count switch { 0 => _items.AsReadOnly(), _ => _items };", true)]
     [InlineData("public object Items => default(IReadOnlyCollection<Id>);", false)]
     [InlineData("public object Items => new Dictionary<Id, Id>().AsReadOnly();", false)]
@@ -204,9 +232,24 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => ImmutableArray.Create<object>(_items);", true)]
     [InlineData("public object Items => Array.AsReadOnly<object>(new object[] { 1 });", false)]
     [InlineData("public object Items => Array.AsReadOnly<object>(new object[] { _items });", true)]
+    [InlineData("public object Items => Array.AsReadOnly<object>(new List<Id>[] { _items });", true)]
+    [InlineData("public ReadOnlyCollection<object> Get(object[] source) => Array.AsReadOnly(source);", false)]
     [InlineData("public object Items => new ReadOnlyCollection<object>(new List<object> { _items });", true)]
     [InlineData("public object Items => new ReadOnlyCollection<object>(new List<object> { 1 });", false)]
     [InlineData("public object Items => new Box<object> { Value = _items };", true)]
+    [InlineData("public object Items => new Box<Box<object>> { Value = new() { Value = _items } };", true)]
+    [InlineData("public object Items => new Box<dynamic> { Value = _items };", true)]
+    [InlineData("public object Get() => BoxItems(_items); private static Box<object> BoxItems(dynamic value) => new() { Value = value };", true)]
+    [InlineData("public object Items => new Box<object>(1);", false)]
+    [InlineData("public object Items => LegacyFactory.Create(__arglist(1));", false)]
+    [InlineData("public object Items => new Holder<Id>();", false)]
+    [InlineData("public object Items => new Holder<object> { Values = { 1 } };", false)]
+    [InlineData("public object Items => new Holder<object>();", false)]
+    [InlineData("public IReadOnlyCollection<Id> Items => [];", true)]
+    [InlineData("public ImmutableArray<Id> Items => [default];", false)]
+    [InlineData("public ImmutableArray<object> Items => [_items];", true)]
+    [InlineData("public ImmutableArray<object> Items => [.. new object[] { _items }];", true)]
+    [InlineData("public object Items => Array.AsReadOnly<object>([_items]);", true)]
     [InlineData("public Task<IReadOnlyCollection<Id>> Get() => Task.FromResult<IReadOnlyCollection<Id>>(_items);", true)]
     [InlineData("public Task<ReadOnlyCollection<Id>> Get() => Task.FromResult(_items.AsReadOnly());", false)]
     [InlineData("public Task<object> Get() => Task.FromResult<object>(_items);", true)]
@@ -222,6 +265,11 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ReadOnlySpan<Id> Items => _items.ToArray();", false)]
     [InlineData("public ReadOnlySpan<Id> Items => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_items);", false)]
     [InlineData("public ReadOnlyMemory<Id> Items => new CustomView();", true)]
+    [InlineData("public ReadOnlyMemory<object> Items => new object[] { _items };", true)]
+    [InlineData("public ReadOnlyMemory<object> Items => new object[] { 1 };", false)]
+    [InlineData("public ReadOnlyMemory<List<Id>> Items => new Memory<List<Id>>(new[] { _items });", true)]
+    [InlineData("public object Items => (CustomResult)_items;", true)]
+    [InlineData("public object Items => (CustomResult)default(Id);", false)]
     [InlineData("public IEnumerable<object> Get() { yield return _items; }", true)]
     [InlineData("public IEnumerable<IReadOnlyCollection<Id>> Get() { yield return _items.AsReadOnly(); }", false)]
     [InlineData("public IEnumerable<Id> Get() { foreach (var item in _items) yield return item; }", false)]
@@ -264,6 +312,122 @@ public sealed class DomainStateAnalyzerTests
         var diagnostics = await AnalyzeAsync(compilation);
 
         Assert.Equal("PDOMAIN002", Assert.Single(diagnostics).Id);
+    }
+
+    [Theory(DisplayName = "Collection exposure is validated when stored values are assigned in a constructor")]
+    [InlineData("public readonly IReadOnlyCollection<Id> Items;", "Array.AsReadOnly(Array.Empty<Id>())", false)]
+    [InlineData("public readonly IReadOnlyCollection<Id> Items;", "new List<Id>()", true)]
+    [InlineData("public IReadOnlyCollection<Id> Items { get; private set; }", "Array.AsReadOnly(Array.Empty<Id>())", false)]
+    [InlineData("public IReadOnlyCollection<Id> Items { get; private set; }", "new List<Id>()", true)]
+    [InlineData("public IReadOnlyCollection<Id>? Items { get; private set; }", "null", false)]
+    public async Task Analyze_Should_CheckAssignedCollection_When_StorageIsInitializedInConstructor(
+        string declaration, string value, bool reports)
+    {
+        var compilation = CreateCompilation($$"""
+            public sealed class Model : IEntity
+            {
+                {{declaration}}
+                public Model() => Items = {{value}};
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(reports ? ["PDOMAIN005"] : [], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory(DisplayName = "Deconstruction checks the value reaching each exposed collection")]
+    [InlineData("(Items, _) = (_items, 0);", true)]
+    [InlineData("(Items, _) = (_items.AsReadOnly(), 0);", false)]
+    [InlineData("(_, Items) = (_items, _items.AsReadOnly());", false)]
+    [InlineData("(_, (Items, _)) = (0, (_items, 0));", true)]
+    [InlineData("var values = (_items, 0); (Items, _) = values;", true)]
+    [InlineData("var values = (_items.AsReadOnly(), 0); (Items, _) = values;", false)]
+    [InlineData("(Items, _) = _items.Count == 0 ? ((IReadOnlyCollection<Id>)_items, 0) : (_items.AsReadOnly(), 0);", true)]
+    [InlineData("(Items, _) = _items.Count switch { 0 => ((IReadOnlyCollection<Id>)_items.AsReadOnly(), 0), _ => (_items, 0) };", true)]
+    [InlineData("(Items, _) = new Source(_items, 0);", true)]
+    [InlineData("(Items, _) = (null!, 0);", false)]
+    public async Task Analyze_Should_CheckAssignedCollection_When_StorageIsUpdatedByDeconstruction(string assignment, bool reports)
+    {
+        var compilation = CreateCompilation($$"""
+            public sealed record Source(List<Id> Items, int Count);
+            public sealed class Model : IEntity
+            {
+                private readonly List<Id> _items = [];
+                public IReadOnlyCollection<Id> Items { get; private set; } = Array.AsReadOnly(Array.Empty<Id>());
+                public void Change()
+                {
+                    {{assignment}}
+                }
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"));
+    }
+
+    [Theory(DisplayName = "Deconstruction recognizes standard conversions to read-only memory")]
+    [InlineData("new Memory<Id>(new Id[1])", false)]
+    [InlineData("new Id[1]", false)]
+    [InlineData("new CustomView()", true)]
+    public async Task Analyze_Should_RespectCollectionConversions_When_StorageIsUpdatedByDeconstruction(
+        string value, bool reports)
+    {
+        var compilation = CreateCompilation($$"""
+            public sealed class Model : IEntity
+            {
+                public ReadOnlyMemory<Id> Items { get; private set; }
+                public void Change()
+                {
+                    (Items, _) = ({{value}}, 0);
+                }
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"));
+    }
+
+    [Fact(DisplayName = "Unsupported members are skipped when a model uses events, constants and write-only properties")]
+    public async Task Analyze_Should_CheckWritableState_When_OtherMembersArePresent()
+    {
+        var compilation = CreateCompilation("""
+            public sealed class Model : IEntity
+            {
+                public const int Capacity = 10;
+                public event Action? Changed;
+                public Id WriteOnly { set => Changed?.Invoke(); }
+                public void Change() => WriteOnly = default;
+                private sealed class Nested;
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal("PDOMAIN003", Assert.Single(diagnostics).Id);
+    }
+
+    [Fact(DisplayName = "Incomplete expressions do not crash the analyzer while an entity is being edited")]
+    public async Task Analyze_Should_IgnoreUnresolvedDeconstruction_When_CodeDoesNotCompile()
+    {
+        var compilation = CreateCompilation("""
+            public sealed class Model : IEntity
+            {
+                public IReadOnlyCollection<Id>? Items { get; private set; }
+                public void Update() { (Items, _) = new object(); }
+                public object Get() => Unknown;
+                public object Handler() => M;
+                private static void M() { }
+            }
+            """);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.Contains(compilation.GetDiagnostics(cancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        var diagnostics = await compilation.WithAnalyzers([new DomainStateAnalyzer()]).GetAnalyzerDiagnosticsAsync(cancellationToken);
+
+        Assert.Empty(diagnostics);
     }
 
     [Fact(DisplayName = "One diagnostic uses each source location when two derived entities share an invalid base")]
@@ -328,11 +492,72 @@ public sealed class DomainStateAnalyzerTests
                 public List<Id> Values { get; set; } = [];
                 public int Count;
             }
+
+            public class UnrelatedBase
+            {
+                public IEnumerable<Id> Items => new List<Id>();
+            }
+
+            public struct UnrelatedStruct
+            {
+                public IEnumerable<Id> Items => new List<Id>();
+            }
             """);
 
         var diagnostics = await AnalyzeAsync(compilation);
 
         Assert.Empty(diagnostics);
+    }
+
+    [Fact(DisplayName = "State types include value object constraints when a model declares generic storage")]
+    public async Task Analyze_Should_AcceptGenericValueObjectState_When_TheFieldHasADomainConstraint()
+    {
+        var compilation = CreateCompilation("""
+            public sealed class Model<T> : IEntity where T : AbstractValue
+            {
+                private T? _value;
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Empty(diagnostics);
+    }
+
+    [Fact(DisplayName = "The analyzer ignores projects without a reference to the domain contract")]
+    public async Task Analyze_Should_SkipCompilation_When_EntityContractIsMissing()
+    {
+        var compilation = CreateWithoutDomainLibrary("public sealed class Model;");
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Empty(diagnostics);
+    }
+
+    [Fact(DisplayName = "Entity diagnostics still run when only the entity contract resolves")]
+    public async Task Analyze_Should_HandleMissingOptionalSymbols_When_EntityContractResolves()
+    {
+        var compilation = CreateWithoutDomainLibrary("""
+            namespace PANiXiDA.Core.Domain.Entities
+            {
+                public interface IEntity;
+                public sealed class Model : IEntity
+                {
+                    private int _value;
+                }
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal("PDOMAIN002", Assert.Single(diagnostics).Id);
+    }
+
+    private static CSharpCompilation CreateWithoutDomainLibrary(string source)
+    {
+        return CSharpCompilation.Create("IsolatedModel", [CSharpSyntaxTree.ParseText(source, path: "IsolatedModel.cs")],
+            References.Where(reference => reference.Display != typeof(IEntity).Assembly.Location),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
     }
 
     private static CSharpCompilation CreateCompilation(string source, string assemblyName = "DomainStateAnalyzerTests")

@@ -58,6 +58,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> readOnlyInterfaces = ResolveTypes(compilation, ReadOnlyInterfaceNames);
     private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, ["System.ReadOnlySpan`1", "System.ReadOnlyMemory`1"]);
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
+    private readonly HashSet<ISymbol> erasedTypes = new(SymbolEqualityComparer.Default)
+    {
+        compilation.DynamicType,
+        compilation.GetSpecialType(SpecialType.System_Object)
+    };
 
     internal bool HasEntityContract => entity is not null;
 
@@ -110,6 +115,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsMemoryView(ITypeSymbol type)
     {
         return IsReadOnlyView(type) || mutableViews.Contains(type.OriginalDefinition);
+    }
+
+    internal bool HasErasedType(ITypeSymbol type)
+    {
+        return erasedTypes.Contains(type) || GetTypeArguments(type).Any(HasErasedType);
     }
 
     internal static IEnumerable<ITypeSymbol> GetTypeArguments(ITypeSymbol type)

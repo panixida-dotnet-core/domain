@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -78,7 +79,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(operation =>
                 AnalyzeCollectionOperation(operation, types, protection, pendingBaseViolations, reported),
                 OperationKind.Return, OperationKind.YieldReturn, OperationKind.FieldInitializer, OperationKind.PropertyInitializer,
-                OperationKind.SimpleAssignment, OperationKind.CoalesceAssignment);
+                OperationKind.SimpleAssignment, OperationKind.CoalesceAssignment, OperationKind.DeconstructionAssignment);
             start.RegisterCompilationEndAction(end =>
             {
                 foreach (var (member, location) in pendingBaseViolations)
@@ -154,13 +155,12 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                         Report(WritableState, location, field, "must not expose a writable field");
                     }
 
-                    AnalyzeCollection(field, field.Type, field, hasStorage: true, isSource, location);
+                    AnalyzeCollectionSignature(field, field.Type, field, location);
                     break;
                 case IPropertySymbol property:
                     if (isSource && !property.IsStatic && (hasBackingField || property.SetMethod is not null)
                         && (property.GetMethod?.DeclaredAccessibility != Accessibility.Public
-                            || property.SetMethod is not { DeclaredAccessibility: Accessibility.Private, IsInitOnly: false }
-                            || property.ExplicitInterfaceImplementations.Length > 0))
+                            || property.SetMethod is not { DeclaredAccessibility: Accessibility.Private, IsInitOnly: false }))
                     {
                         Report(WritableState, location, property, "must have a public getter and an explicit private setter");
                     }
@@ -175,7 +175,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
 
                     if (property.GetMethod is { } readAccessor)
                     {
-                        AnalyzeCollection(property, property.Type, readAccessor, hasBackingField, isSource, location);
+                        AnalyzeCollectionSignature(property, property.Type, readAccessor, location);
                     }
 
                     break;
@@ -185,24 +185,16 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                         Report(WritableState, location, method, "must not return a writable reference");
                     }
 
-                    AnalyzeCollection(method, method.ReturnType, method, hasStorage: false, isSource, location);
+                    AnalyzeCollectionSignature(method, method.ReturnType, method, location);
                     break;
             }
         }
 
-        void AnalyzeCollection(
-            ISymbol member, ITypeSymbol type, ISymbol access, bool hasStorage, bool isSource, Location location)
+        void AnalyzeCollectionSignature(ISymbol member, ITypeSymbol type, ISymbol access, Location location)
         {
             if (access.DeclaredAccessibility == Accessibility.Public && types.ContainsMutableCollection(type))
             {
                 Report(MutableCollection, location, member);
-            }
-
-            if (isSource && IsExposed(access) && hasStorage && types.ContainsUnprotectedCollection(type)
-                && !member.DeclaringSyntaxReferences.Any(reference =>
-                    HasInitializerOrGetter(reference.GetSyntax(context.CancellationToken))))
-            {
-                Report(UnprotectedCollection, location, member);
             }
         }
 
@@ -242,20 +234,78 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
 
                 break;
             case IAssignmentOperation assignment:
-                switch (assignment.Target)
-                {
-                    case IFieldReferenceOperation { Field: var field } when IsExposed(field):
-                        Analyze(field, assignment.Value);
-                        break;
-                    case IPropertyReferenceOperation { Property: var property } when HasExposedGetter(property) && HasBackingField(property):
-                        Analyze(property, assignment.Value);
-                        break;
-                }
-
+                var info = assignment is IDeconstructionAssignmentOperation
+                    ? assignment.SemanticModel.GetDeconstructionInfo((AssignmentExpressionSyntax)assignment.Syntax)
+                    : default;
+                AnalyzeAssignment(assignment.Target, assignment.Value, assignment.Value.Type, info, assignment.Value.Syntax.GetLocation());
                 break;
         }
 
+        void AnalyzeAssignment(IOperation target, IOperation? value, ITypeSymbol? valueType, DeconstructionInfo info, Location location)
+        {
+            if (target is not ITupleOperation targetTuple)
+            {
+                var member = GetExposedStorage(target);
+                if (member is not null && (value is not null || valueType is not null))
+                {
+                    AnalyzeCore(member, value, valueType, location);
+                }
+
+                return;
+            }
+
+            switch (value)
+            {
+                case IConversionOperation { OperatorMethod: null } conversion:
+                    AnalyzeAssignment(target, conversion.Operand, conversion.Operand.Type, info, location);
+                    return;
+                case IConditionalOperation conditional:
+                    var whenFalse = conditional.WhenFalse!;
+                    AnalyzeAssignment(target, conditional.WhenTrue, conditional.WhenTrue.Type, info, location);
+                    AnalyzeAssignment(target, whenFalse, whenFalse.Type, info, location);
+                    return;
+                case ISwitchExpressionOperation switchExpression:
+                    foreach (var arm in switchExpression.Arms)
+                    {
+                        AnalyzeAssignment(target, arm.Value, arm.Value.Type, info, location);
+                    }
+
+                    return;
+            }
+
+            if (info.Nested.IsDefaultOrEmpty)
+            {
+                return;
+            }
+
+            if (value is ITupleOperation tupleValue)
+            {
+                for (var index = 0; index < info.Nested.Length; index++)
+                {
+                    var element = tupleValue.Elements[index];
+                    AnalyzeAssignment(targetTuple.Elements[index], element, element.Type, info.Nested[index], element.Syntax.GetLocation());
+                }
+
+                return;
+            }
+
+            var elementTypes = info.Method is { } method
+                ? method.Parameters.Select(parameter => parameter.Type)
+                : ((INamedTypeSymbol)valueType!).TupleElements.Select(element => element.Type);
+            var position = 0;
+            foreach (var elementType in elementTypes)
+            {
+                AnalyzeAssignment(targetTuple.Elements[position], null, elementType, info.Nested[position], location);
+                position++;
+            }
+        }
+
         void Analyze(ISymbol member, IOperation value)
+        {
+            AnalyzeCore(member, value, value.Type, value.Syntax.GetLocation());
+        }
+
+        void AnalyzeCore(ISymbol member, IOperation? value, ITypeSymbol? valueType, Location location)
         {
             if (member.ContainingType is not { TypeKind: TypeKind.Class } owner)
             {
@@ -268,12 +318,13 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            if (!protection.ExposesUnprotectedCollection(value))
+            if (!(value is not null
+                ? protection.ExposesUnprotectedCollection(value)
+                : types.ContainsUnprotectedCollection(valueType!)))
             {
                 return;
             }
 
-            var location = value.Syntax.GetLocation();
             if (isEntity)
             {
                 ReportOnce(context.ReportDiagnostic, reported, UnprotectedCollection, location, member);
@@ -283,6 +334,16 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 pendingBaseViolations.Enqueue((member, location));
             }
         }
+    }
+
+    private static ISymbol? GetExposedStorage(IOperation target)
+    {
+        return target switch
+        {
+            IFieldReferenceOperation { Field: var field } when IsExposed(field) => field,
+            IPropertyReferenceOperation { Property: var property } when HasExposedGetter(property) && HasBackingField(property) => property,
+            _ => null
+        };
     }
 
     private static bool HasExposedGetter(IPropertySymbol property)
@@ -307,18 +368,6 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
         return member.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal
             || member is IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
             || member is IMethodSymbol { AssociatedSymbol: IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } };
-    }
-
-    private static bool HasInitializerOrGetter(SyntaxNode declaration)
-    {
-        return declaration switch
-        {
-            VariableDeclaratorSyntax variable => variable.Initializer is not null,
-            PropertyDeclarationSyntax property => property.Initializer is not null || property.ExpressionBody is not null
-                || property.AccessorList?.Accessors.Any(accessor =>
-                    accessor.Keyword.ValueText == "get" && (accessor.Body is not null || accessor.ExpressionBody is not null)) == true,
-            _ => false
-        };
     }
 
     private static bool IsWithinNestedCallable(IOperation operation)
