@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 using Microsoft.CodeAnalysis;
 
 namespace PANiXiDA.Core.Domain.Generators.State;
@@ -68,11 +66,6 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
     private readonly HashSet<ISymbol> taskTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task`1", "System.Threading.Tasks.ValueTask`1"]);
     private readonly INamedTypeSymbol? listType = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
-    private readonly HashSet<ISymbol> erasedTypes = new(SymbolEqualityComparer.Default)
-    {
-        compilation.DynamicType,
-        compilation.GetSpecialType(SpecialType.System_Object)
-    };
 
     internal bool HasEntityContract => entity is not null;
 
@@ -129,7 +122,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool HasErasedType(ITypeSymbol type)
     {
-        return erasedTypes.Contains(type) || GetTypeArguments(type).Any(HasErasedType);
+        return type.SpecialType == SpecialType.System_Object
+            || type.TypeKind is TypeKind.Dynamic or TypeKind.Interface
+            || GetTypeArguments(type).Any(HasErasedType);
     }
 
     internal bool IsTaskType(INamedTypeSymbol type)
@@ -179,7 +174,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
         {
             INamedTypeSymbol named => named.AllInterfaces.Add(named),
             ITypeParameterSymbol parameter => parameter.AllInterfaces.Concat(parameter.ConstraintTypes.OfType<INamedTypeSymbol>()),
-            _ => ImmutableArray<INamedTypeSymbol>.Empty
+            _ => []
         };
         return interfaces
             .Where(item => Matches(item, genericEnumerable) || Matches(item, asyncEnumerable))

@@ -43,6 +43,7 @@ public sealed class DomainStateAnalyzerTests
         {
             public Box() { }
             public Box(int capacity) { }
+            public T Field = default!;
             public T Value { get; init; } = default!;
         }
         public sealed class Holder<T>
@@ -239,6 +240,8 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => _items.ToFrozenSet();", false)]
     [InlineData("public object Items => ImmutableArray<Id>.Empty.ToBuilder();", true)]
     [InlineData("public object Items => ImmutableArray.Create<object>(_items);", true)]
+    [InlineData("public ImmutableArray<ICloneable> Items => ImmutableArray.Create<ICloneable>(new Id[1]);", true)]
+    [InlineData("public ImmutableArray<ICloneable> Items => ImmutableArray.Create<ICloneable>(\"value\");", false)]
     [InlineData("public object Items => Array.AsReadOnly<object>(new object[] { 1 });", false)]
     [InlineData("public object Items => Array.AsReadOnly<object>(new object[] { _items });", true)]
     [InlineData("public ReadOnlyCollection<object> Get(bool flag) => Array.AsReadOnly(flag ? new object[] { _items } : new object[] { 1 });", true)]
@@ -252,7 +255,11 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ReadOnlyCollection<object> Get(object[] source) => Array.AsReadOnly(source);", false)]
     [InlineData("public object Items => new ReadOnlyCollection<object>(new List<object> { _items });", true)]
     [InlineData("public object Items => new ReadOnlyCollection<object>(new List<object> { 1 });", false)]
+    [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object> { [_items] = 1 });", true)]
+    [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object> { [1] = _items });", true)]
+    [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object> { [1] = 2 });", false)]
     [InlineData("public object Items => new Box<object> { Value = _items };", true)]
+    [InlineData("public object Items => new Box<object> { Field = 1 };", false)]
     [InlineData("public object Items => new Box<Box<object>> { Value = new() { Value = _items } };", true)]
     [InlineData("public object Items => new Box<dynamic> { Value = _items };", true)]
     [InlineData("public object Get() => BoxItems(_items); private static Box<object> BoxItems(dynamic value) => new() { Value = value };", true)]
@@ -270,6 +277,15 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Reverse();", true)]
     [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(1).Add(2);", false)]
     [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Clear();", false)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Remove(_items);", false)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Remove(_items);", false)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Remove(1);", true)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Add(1).Remove(1);", true)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(new List<Id>()).Remove(_items);", true)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_mutable).Remove(_mutable); private List<Id> _mutable = [];", true)]
+    [InlineData("public ImmutableList<object> Get(Model other) => ImmutableList<object>.Empty.Add(other._items).Remove(_items);", true)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(Shared).Remove(Shared); private static readonly List<Id> Shared = [];", false)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).RemoveRange([1]);", true)]
     [InlineData("public ImmutableQueue<object> Items => ImmutableQueue<object>.Empty.Enqueue(_items).Enqueue(1);", true)]
     [InlineData("public ReadOnlyCollection<object> Items => Array.AsReadOnly<object>([.. ImmutableList<object>.Empty.Add(_items)]);", true)]
     [InlineData("public ReadOnlyCollection<object> Get(List<object> source) => Array.AsReadOnly(source.ToArray());", false)]

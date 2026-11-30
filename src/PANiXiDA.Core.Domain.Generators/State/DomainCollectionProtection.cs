@@ -12,6 +12,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         "Add", "AddRange", "Insert", "InsertRange", "Enqueue", "Push", "Union", "Sort", "Reverse"
     };
 
+    private static readonly HashSet<string> ImmutableRemovingMethods = new(StringComparer.Ordinal)
+    {
+        "Remove", "RemoveAll", "RemoveAt", "RemoveRange", "RemoveWhere", "Except", "Intersect", "Dequeue", "Pop"
+    };
+
     internal bool ExposesUnprotectedCollection(IOperation operation)
     {
         if (operation.ConstantValue is { HasValue: true, Value: null })
@@ -43,11 +48,53 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
-        return HasUnprotectedType(method.ReturnType)
-            || ExposesErasedPayload(method.ReturnType, invocation.Arguments)
+        if (HasUnprotectedType(method.ReturnType))
+        {
+            return true;
+        }
+
+        if (ImmutableRemovingMethods.Contains(method.Name) && types.IsImmutableCollectionType(method.ContainingType))
+        {
+            return !RemovesOnlyAddedItem(invocation) && ExposesUnprotectedCollection(invocation.Instance!);
+        }
+
+        return ExposesErasedPayload(method.ReturnType, invocation.Arguments)
             || (method.Name == "AsReadOnly" && types.IsListType(method.ContainingType)
                 && ExposesCollectionElements(invocation.Instance!))
             || (RetainsReceiverPayload(method) && ExposesUnprotectedCollection(invocation.Instance!));
+    }
+
+    private bool RemovesOnlyAddedItem(IInvocationOperation removal)
+    {
+        if (removal.TargetMethod.Name != "Remove" || removal.Arguments.Length != 1
+            || removal.Instance is not IInvocationOperation
+            {
+                TargetMethod.Name: "Add",
+                Arguments.Length: 1,
+                Instance: IFieldReferenceOperation { Field.Name: "Empty" }
+            } addition
+            || !types.IsImmutableCollectionType(addition.TargetMethod.ContainingType))
+        {
+            return false;
+        }
+
+        var addedField = GetReadOnlyField(addition.Arguments[0].Value);
+        var removedField = GetReadOnlyField(removal.Arguments[0].Value);
+        return addedField is not null && SymbolEqualityComparer.Default.Equals(addedField, removedField);
+    }
+
+    private static IFieldSymbol? GetReadOnlyField(IOperation operation)
+    {
+        while (operation is IConversionOperation { OperatorMethod: null } conversion)
+        {
+            operation = conversion.Operand;
+        }
+
+        return operation is IFieldReferenceOperation
+        {
+            Field.IsReadOnly: true,
+            Instance: null or IInstanceReferenceOperation
+        } reference ? reference.Field : null;
     }
 
     private bool RetainsReceiverPayload(IMethodSymbol method)
@@ -146,7 +193,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         return initializer?.Initializers.Any(operation => operation switch
         {
-            ISimpleAssignmentOperation assignment => ExposesUnprotectedCollection(assignment.Value),
+            ISimpleAssignmentOperation assignment => ExposesUnprotectedCollection(assignment.Value)
+                || assignment.Target is IPropertyReferenceOperation property
+                    && property.Arguments.Any(item => ExposesUnprotectedCollection(item.Value)),
             IInvocationOperation invocation => invocation.Arguments.Any(item => ExposesUnprotectedCollection(item.Value)),
             IMemberInitializerOperation member => ExposesInitializer(member.Initializer),
             _ => false
