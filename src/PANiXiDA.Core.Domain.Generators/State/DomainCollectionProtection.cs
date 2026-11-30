@@ -66,36 +66,67 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private static IOperation? ReadTupleElement(IFieldReferenceOperation reference)
     {
         var field = reference.Field;
-        if (reference.Instance is not { } instance || !field.ContainingType.IsTupleType || ReadTuple(instance) is not { } tuple)
+        if (reference.Instance is not { } instance || !field.ContainingType.IsTupleType)
         {
             return null;
         }
 
         var tupleField = field.CorrespondingTupleField ?? field;
+        if (ResolveConditionalAccess(instance) is IObjectCreationOperation { Initializer: { } initializer }
+            && initializer.Initializers.OfType<ISimpleAssignmentOperation>().LastOrDefault(assignment =>
+                assignment.Target is IFieldReferenceOperation target
+                && (target.Field.CorrespondingTupleField ?? target.Field).Name == tupleField.Name) is { } replacement)
+        {
+            return replacement.Value;
+        }
+
+        var elements = ReadTupleElements(instance);
+        if (elements.IsDefaultOrEmpty)
+        {
+            return null;
+        }
+
         var fields = field.ContainingType.TupleElements;
-        for (var position = 0; position < fields.Length && position < tuple.Elements.Length; position++)
+        for (var position = 0; position < fields.Length && position < elements.Length; position++)
         {
             var candidate = fields[position].CorrespondingTupleField ?? fields[position];
             if (candidate.Name == tupleField.Name)
             {
-                return tuple.Elements[position];
+                return elements[position];
             }
         }
 
         return null;
     }
 
-    private static ITupleOperation? ReadTuple(IOperation value)
+    private static ImmutableArray<IOperation> ReadTupleElements(IOperation value)
     {
         return ResolveConditionalAccess(value) switch
         {
-            ITupleOperation tuple => tuple,
+            ITupleOperation tuple => tuple.Elements,
+            IObjectCreationOperation { Type: INamedTypeSymbol { IsTupleType: true } } creation =>
+                ReadTupleConstructorElements(creation),
             IConversionOperation { OperatorMethod: null } conversion
                 when SymbolEqualityComparer.Default.Equals(conversion.Type, conversion.Operand.Type) =>
-                ReadTuple(conversion.Operand),
-            IFieldReferenceOperation reference when ReadTupleElement(reference) is { } element => ReadTuple(element),
-            _ => null
+                ReadTupleElements(conversion.Operand),
+            IFieldReferenceOperation reference when ReadTupleElement(reference) is { } element => ReadTupleElements(element),
+            _ => default
         };
+    }
+
+    private static ImmutableArray<IOperation> ReadTupleConstructorElements(IObjectCreationOperation creation)
+    {
+        var arguments = creation.Arguments.OrderBy(argument => argument.Parameter!.Ordinal)
+            .Select(argument => argument.Value).ToImmutableArray();
+        if (arguments.Length != 8)
+        {
+            return arguments;
+        }
+
+        // The eighth constructor argument holds the remaining tuple fields.
+        var rest = ReadTupleElements(arguments[7]);
+        var first = arguments.RemoveAt(7);
+        return rest.IsDefault ? first : first.AddRange(rest);
     }
 
     private bool ExposesProperty(IPropertyReferenceOperation property)
@@ -1007,6 +1038,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
     {
         var type = creation.Type!;
+        if (type.IsTupleType)
+        {
+            return ExposesInitializer(creation.Initializer, replaced)
+                || creation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
+        }
+
         if (types.IsReadOnlyWrapper(type) || types.IsReadOnlyView(type))
         {
             return types.ContainsMutableCollection(type) || ExposesCopiedConstructorElements(creation);
