@@ -7,6 +7,8 @@ namespace PANiXiDA.Core.Domain.Generators.State;
 
 internal sealed class DomainCollectionProtection(DomainStateTypes types)
 {
+    private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
+
     private static readonly HashSet<string> ImmutableAddingMethods = new(StringComparer.Ordinal)
     {
         "Add", "AddRange", "Insert", "InsertRange", "Enqueue", "Push", "Union", "Sort", "Reverse"
@@ -41,7 +43,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IObjectCreationOperation creation => HasUnprotectedType(creation.Type)
                 || ExposesErasedPayload(creation.Type!, creation.Arguments)
                 || ExposesInitializer(creation.Initializer),
-            IWithOperation copy => HasUnprotectedType(copy.Type) || ExposesInitializer(copy.Initializer),
+            IWithOperation copy => ExposesCopy(copy, NoReplacedMembers),
             ICollectionExpressionOperation collection => HasUnprotectedType(collection.Type)
                 || collection.Elements.Any(ExposesElement),
             _ => HasUnprotectedType(operation.Type)
@@ -269,19 +271,64 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             : ExposesUnprotectedCollection(element);
     }
 
-    private bool ExposesInitializer(IObjectOrCollectionInitializerOperation? initializer)
+    private bool ExposesCopy(IWithOperation copy, ImmutableHashSet<ISymbol> replaced)
+    {
+        if (HasUnprotectedType(copy.Type) || ExposesInitializer(copy.Initializer, replaced))
+        {
+            return true;
+        }
+
+        var assigned = copy.Initializer.Initializers.OfType<ISimpleAssignmentOperation>()
+            .Select(assignment => GetAssignedMember(assignment.Target))
+            .OfType<ISymbol>();
+        return ExposesCopiedInitializer(copy.Operand, replaced.Union(assigned));
+    }
+
+    private bool ExposesCopiedInitializer(IOperation operation, ImmutableHashSet<ISymbol> replaced)
+    {
+        return ResolveConditionalAccess(operation) switch
+        {
+            IWithOperation copy => ExposesCopy(copy, replaced),
+            IObjectCreationOperation creation => ExposesInitializer(creation.Initializer, replaced),
+            IConversionOperation { OperatorMethod: null } conversion => ExposesCopiedInitializer(conversion.Operand, replaced),
+            IConditionalOperation conditional => ExposesCopiedInitializer(conditional.WhenTrue, replaced)
+                || ExposesCopiedInitializer(conditional.WhenFalse!, replaced),
+            ICoalesceOperation coalesce => ExposesCopiedInitializer(coalesce.Value, replaced)
+                || ExposesCopiedInitializer(coalesce.WhenNull, replaced),
+            ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedInitializer(arm.Value, replaced)),
+            _ => false
+        };
+    }
+
+    private bool ExposesInitializer(IObjectOrCollectionInitializerOperation? initializer, ImmutableHashSet<ISymbol>? replaced = null)
     {
         return initializer?.Initializers.Any(operation => operation switch
         {
-            ISimpleAssignmentOperation assignment => IsReadableInitializerMember(assignment.Target)
+            ISimpleAssignmentOperation assignment => IsRetainedInitializerMember(assignment.Target, replaced)
                 && (ExposesUnprotectedCollection(assignment.Value)
                     || assignment.Target is IPropertyReferenceOperation property
                         && property.Arguments.Any(item => ExposesUnprotectedCollection(item.Value))),
             IInvocationOperation invocation => invocation.Arguments.Any(item => ExposesUnprotectedCollection(item.Value)),
-            IMemberInitializerOperation member => IsReadableInitializerMember(member.InitializedMember)
+            IMemberInitializerOperation member => IsRetainedInitializerMember(member.InitializedMember, replaced)
                 && ExposesInitializer(member.Initializer),
             _ => false
         }) == true;
+    }
+
+    private static bool IsRetainedInitializerMember(IOperation operation, ImmutableHashSet<ISymbol>? replaced)
+    {
+        return IsReadableInitializerMember(operation)
+            && (replaced is null || GetAssignedMember(operation) is not { } member || !replaced.Contains(member));
+    }
+
+    private static ISymbol? GetAssignedMember(IOperation operation)
+    {
+        return operation switch
+        {
+            IPropertyReferenceOperation { Arguments.IsEmpty: true } property => property.Property,
+            IFieldReferenceOperation field => field.Field,
+            _ => null
+        };
     }
 
     private static bool IsReadableInitializerMember(IOperation operation)

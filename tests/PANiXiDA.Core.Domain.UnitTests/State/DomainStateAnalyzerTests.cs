@@ -62,7 +62,11 @@ public sealed class DomainStateAnalyzerTests
         }
         public sealed record RecordBox(object Value)
         {
+            private object _indexed = 0;
+            public object Field = 0;
+            public object Other { get; init; } = 0;
             public object Hidden { private get; init; } = 0;
+            public object this[int index] { get => _indexed; set => _indexed = value; }
         }
         public sealed record RecordBox<T>(T Value);
         public sealed class Holder<T>
@@ -288,6 +292,21 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => new Box<object> { Value = _items };", true)]
     [InlineData("public Box Items => new() { Value = _items };", true)]
     [InlineData("public RecordBox Items => new RecordBox(1) with { Value = _items };", true)]
+    [InlineData("public RecordBox Items => new RecordBox(1) { Value = _items } with { };", true)]
+    [InlineData("public RecordBox Items => new RecordBox(1) { Value = _items } with { Other = 2 };", true)]
+    [InlineData("public RecordBox Items => new RecordBox(1) { Value = _items } with { Value = 2 };", false)]
+    [InlineData("public RecordBox Items => new RecordBox(1) { Field = _items } with { Field = 2 };", false)]
+    [InlineData("public RecordBox Items => new RecordBox(1) { [0] = _items } with { Other = 2 };", true)]
+    [InlineData("public RecordBox Items => new RecordBox(1) with { Value = _items } with { Other = 2 };", true)]
+    [InlineData("public RecordBox Items => new RecordBox(1) with { Value = _items } with { Value = 2 };", false)]
+    [InlineData("public RecordBox Items => new RecordBox(1) { Value = _items } with { Other = 2 } with { Value = 3 };", false)]
+    [InlineData("public RecordBox Get(RecordBox source) => source with { Other = 1 };", false)]
+    [InlineData("public RecordBox Get(bool flag) => (flag ? new RecordBox(1) : new RecordBox(1) { Value = _items }) with { };", true)]
+    [InlineData("public RecordBox Get(bool flag) => (flag ? new RecordBox(1) { Value = _items } : new RecordBox(1)) with { };", true)]
+    [InlineData("public RecordBox Get(RecordBox? source) => (source ?? new RecordBox(1) { Value = _items }) with { };", true)]
+    [InlineData("public RecordBox Items => ((RecordBox?)new RecordBox(1) { Value = _items } ?? new RecordBox(1)) with { };", true)]
+    [InlineData("public RecordBox Get(bool flag) => (flag switch { false => new RecordBox(1), _ => new RecordBox(1) { Value = _items } }) with { };", true)]
+    [InlineData("public RecordBox Items => ((RecordBox)(object)new RecordBox(1) { Value = _items }) with { };", true)]
     [InlineData("public RecordBox Items => new RecordBox(1) with { Value = _items.AsReadOnly() };", false)]
     [InlineData("public RecordBox Items => new RecordBox(1) with { Hidden = _items };", false)]
     [InlineData("public RecordBox<object> Items => new RecordBox<object>(1) with { Value = _items };", true)]
