@@ -107,12 +107,156 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 : HasUnprotectedType(property.Type) || ExposesCopiedElements(receiver);
         }
 
+        if (property.Arguments.Length == 1 && property.Instance is { } dictionary && property.Property.IsIndexer
+            && IsDictionaryType(property.Property.ContainingType)
+            && ReadDictionaryEntries(dictionary) is { } known)
+        {
+            return ExposesDictionaryValue(known.Entries, known.DefaultComparer, property.Arguments[0].Value);
+        }
+
         if (IsMemorySpan(property))
         {
             return types.ContainsMutableCollection(property.Type!) || ExposesMemorySpanElements(property);
         }
 
         return !types.IsDefaultComparer(property.Property) && HasUnprotectedType(property.Type);
+    }
+
+    private bool IsDictionaryType(INamedTypeSymbol type)
+    {
+        return type.Arity == 2 && (IsMutableDictionary(type) || types.IsReadOnlyWrapper(type)
+            || types.IsImmutableCollectionType(type) || types.IsReadOnlyCollectionInterface(type));
+    }
+
+    private bool IsMutableDictionary(INamedTypeSymbol type)
+    {
+        return type.Name is "Dictionary" or "SortedDictionary" or "SortedList" or "ConcurrentDictionary"
+            && types.RetainsConstructorElements(type);
+    }
+
+    private bool ExposesDictionaryValue(
+        List<(IOperation Key, IOperation Value)> entries, bool defaultComparer, IOperation key)
+    {
+        if (!defaultComparer || ReadConstantKey(key) is not { } requested)
+        {
+            return entries.Any(entry => ExposesUnprotectedCollection(entry.Value));
+        }
+
+        for (var position = entries.Count - 1; position >= 0; position--)
+        {
+            var entry = entries[position];
+            if (ReadConstantKey(entry.Key) is not { } candidate)
+            {
+                if (ExposesUnprotectedCollection(entry.Value))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (SymbolEqualityComparer.Default.Equals(candidate.Type, requested.Type) && Equals(candidate.Value, requested.Value))
+            {
+                return ExposesUnprotectedCollection(entry.Value);
+            }
+        }
+
+        return false;
+    }
+
+    private static (ITypeSymbol Type, object Value)? ReadConstantKey(IOperation key)
+    {
+        while (key is IConversionOperation { OperatorMethod: null, Type.SpecialType: SpecialType.System_Object } conversion)
+        {
+            key = conversion.Operand;
+        }
+
+        return key.Type is { } type && key.ConstantValue is { HasValue: true, Value: { } value }
+            ? (type, value)
+            : null;
+    }
+
+    private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryEntries(IOperation source)
+    {
+        source = ResolveConditionalAccess(source);
+        if (source is IConversionOperation { OperatorMethod: null } conversion)
+        {
+            return ReadDictionaryEntries(conversion.Operand);
+        }
+
+        if (source.Type is not INamedTypeSymbol type || !IsDictionaryType(type))
+        {
+            return null;
+        }
+
+        if (source is IObjectCreationOperation creation)
+        {
+            return types.IsReadOnlyWrapper(type) && creation.Arguments.Length == 1
+                ? ReadDictionaryEntries(creation.Arguments[0].Value)
+                : ReadDictionaryInitializer(creation, type);
+        }
+
+        if (!types.IsImmutableCollectionType(type))
+        {
+            return null;
+        }
+
+        if (IsFrameworkEmpty(source, type))
+        {
+            return ([], type.Name == "ImmutableDictionary");
+        }
+
+        if (source is IInvocationOperation { Instance: { } instance } invocation
+            && SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.ContainingType, type))
+        {
+            if (invocation.TargetMethod.Name == "Clear")
+            {
+                return ([], false);
+            }
+
+            if (invocation.TargetMethod.Name is "Add" or "SetItem" && invocation.Arguments.Length == 2
+                && ReadDictionaryEntries(instance) is { } known)
+            {
+                known.Entries.Add((GetArgument(invocation, 0), GetArgument(invocation, 1)));
+                return known;
+            }
+        }
+
+        return null;
+    }
+
+    private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInitializer(
+        IObjectCreationOperation creation, INamedTypeSymbol type)
+    {
+        if (!IsMutableDictionary(type)
+            || creation.Arguments.Any(argument => argument.Parameter is { Type: var parameter } && types.IsCollection(parameter)))
+        {
+            return null;
+        }
+
+        var entries = new List<(IOperation Key, IOperation Value)>();
+        if (creation.Initializer is { } initializer)
+        {
+            foreach (var item in initializer.Initializers)
+            {
+                switch (item)
+                {
+                    case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Arguments.Length: 1 } target } assignment:
+                        entries.Add((target.Arguments[0].Value, assignment.Value));
+                        break;
+                    case IInvocationOperation { TargetMethod.Name: "Add", Arguments.Length: 2 } addition
+                        when SymbolEqualityComparer.Default.Equals(addition.TargetMethod.ContainingType, type):
+                        entries.Add((GetArgument(addition, 0), GetArgument(addition, 1)));
+                        break;
+                    default:
+                        return null;
+                }
+            }
+        }
+
+        var defaultComparer = type.Name == "Dictionary"
+            && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32);
+        return (entries, defaultComparer);
     }
 
     private bool IsListIndexer(IPropertySymbol property)
