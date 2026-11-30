@@ -1309,7 +1309,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
     {
         var type = creation.Type!;
-        if (type.IsTupleType || types.IsReferenceTuple(type) || types.IsKeyValuePair(type))
+        if (type.IsTupleType)
+        {
+            return ExposesTupleCreation(creation, replaced);
+        }
+
+        if (types.IsReferenceTuple(type) || types.IsKeyValuePair(type))
         {
             return ExposesInitializer(creation.Initializer, replaced)
                 || creation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
@@ -1339,6 +1344,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var hasErasedArguments = DomainStateTypes.GetTypeArguments(type).Any(types.HasErasedType);
         return creation.Arguments.Any(argument => ExposesRecordArgument(argument, overwritten, hasErasedArguments));
+    }
+
+    private bool ExposesTupleCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
+    {
+        if (ExposesInitializer(creation.Initializer, replaced))
+        {
+            return true;
+        }
+
+        var overwritten = WithAssignedMembers(replaced, creation.Initializer);
+        return creation.Arguments.Any(argument => !overwritten.OfType<IFieldSymbol>().Any(field =>
+                string.Equals((field.CorrespondingTupleField ?? field).Name, argument.Parameter?.Name, StringComparison.OrdinalIgnoreCase))
+            && ExposesUnprotectedCollection(argument.Value));
     }
 
     private bool HasUnknownRecordMembers(
