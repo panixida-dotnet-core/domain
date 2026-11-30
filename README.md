@@ -79,11 +79,12 @@ declared as `IReadOnlyList<T>` can return `_items.AsReadOnly()` or an immutable
 snapshot. If a helper returns a collection, its return type should reflect the
 protection it provides, such as `ReadOnlyCollection<T>`.
 
-Set the diagnostic severity in `.editorconfig` to enforce these rules during builds.
+To treat all diagnostics in the `DomainState` category as errors, add the
+following to the consuming project's `.editorconfig`.
 
 ```ini
 [*.cs]
-dotnet_analyzer_diagnostic.category-DomainState.severity = error
+dotnet_analyzer_diagnostic.category-domainstate.severity = error
 ```
 
 ## Strongly Typed Identifier
