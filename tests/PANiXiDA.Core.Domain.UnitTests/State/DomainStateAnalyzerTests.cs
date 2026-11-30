@@ -35,6 +35,10 @@ public sealed class DomainStateAnalyzerTests
         public sealed class Child() : Entity<Id>(default);
         public sealed class OtherRoot() : AggregateRoot<Id>(default);
         public sealed class RootList : List<OtherRoot>;
+        public sealed class NonCopyingList : List<object>
+        {
+            public NonCopyingList(IEnumerable<object> ignored) { }
+        }
         public sealed class RecursiveList : List<RecursiveList>;
         public sealed class ExpandingList<T> : List<ExpandingList<List<T>>>;
         public abstract class AbstractValue : ValueObject;
@@ -255,6 +259,12 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ReadOnlyCollection<object> Get(object[] source) => Array.AsReadOnly(source);", false)]
     [InlineData("public object Items => new ReadOnlyCollection<object>(new List<object> { _items });", true)]
     [InlineData("public object Items => new ReadOnlyCollection<object>(new List<object> { 1 });", false)]
+    [InlineData("public ReadOnlyCollection<object> Items => new(new List<object>(new object[] { _items }));", true)]
+    [InlineData("public ReadOnlyCollection<object> Items => new(new List<object>(new object[] { 1 }));", false)]
+    [InlineData("public ReadOnlyCollection<object> Items => new(new List<object>(1));", false)]
+    [InlineData("public ReadOnlyCollection<object> Items => new(new NonCopyingList([_items]));", false)]
+    [InlineData("public ReadOnlySet<object> Items => new(new HashSet<object>(new object[] { _items }));", true)]
+    [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object>(new[] { new KeyValuePair<object, object>(_items, 1) }));", true)]
     [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object> { [_items] = 1 });", true)]
     [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object> { [1] = _items });", true)]
     [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object> { [1] = 2 });", false)]
@@ -315,6 +325,12 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ReadOnlyMemory<object> Items => new Memory<object>(new object[] { _items });", true)]
     [InlineData("public ReadOnlyMemory<object> Items => new Memory<object>(new object[] { 1 }, 0, 1);", false)]
     [InlineData("public ReadOnlyMemory<object> Items => new Memory<object>();", false)]
+    [InlineData("public ReadOnlyMemory<object> Items => new ReadOnlyMemory<object>(new object[] { _items }).Slice(0);", true)]
+    [InlineData("public ReadOnlyMemory<object> Items => new ReadOnlyMemory<object>(new object[] { 1 }).Slice(0, 1);", false)]
+    [InlineData("public ReadOnlyMemory<object> Items => new ReadOnlyMemory<object>(new object[] { _items }).Slice(length: 0, start: 0);", false)]
+    [InlineData("public ReadOnlyMemory<object> Get(int length) => new ReadOnlyMemory<object>(new object[] { _items }).Slice(0, length);", true)]
+    [InlineData("public ReadOnlyMemory<object> Items => new Memory<object>(new object[] { _items }).Slice(0);", true)]
+    [InlineData("public ReadOnlySpan<object> Items => new ReadOnlySpan<object>(new object[] { _items }).Slice(0, 1);", true)]
     [InlineData("public ReadOnlyMemory<List<Id>> Items => new Memory<List<Id>>(new[] { _items });", true)]
     [InlineData("public object Items => (CustomResult)_items;", true)]
     [InlineData("public object Items => (CustomResult)default(Id);", false)]

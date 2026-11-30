@@ -53,6 +53,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return true;
         }
 
+        if (IsMemorySlice(method))
+        {
+            return ExposesSliceElements(invocation);
+        }
+
         if (ImmutableRemovingMethods.Contains(method.Name) && types.IsImmutableCollectionType(method.ContainingType))
         {
             return !RemovesOnlyAddedItem(invocation) && ExposesUnprotectedCollection(invocation.Instance!);
@@ -101,6 +106,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         return method.Name is "ConfigureAwait" or "AsTask" && types.IsTaskType(method.ContainingType)
             || ImmutableAddingMethods.Contains(method.Name) && types.IsImmutableCollectionType(method.ContainingType);
+    }
+
+    private bool IsMemorySlice(IMethodSymbol method)
+    {
+        return method.Name == "Slice" && types.IsMemoryView(method.ContainingType);
+    }
+
+    private bool ExposesSliceElements(IInvocationOperation invocation)
+    {
+        return !invocation.Arguments.Any(argument => argument.Parameter!.Ordinal == 1
+            && argument.Value.ConstantValue is { HasValue: true, Value: var length } && Equals(length, 0))
+            && ExposesCollectionElements(invocation.Instance!);
     }
 
     internal bool ExposesUnprotectedProjection(ITypeSymbol source, ITypeSymbol target, IMethodSymbol? operatorMethod)
@@ -171,15 +188,20 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICollectionExpressionOperation collection => collection.Elements.Any(ExposesElement),
             IArrayCreationOperation { Initializer: { } initializer } =>
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
-            IInvocationOperation invocation when types.IsProtectedCollectionType(invocation.TargetMethod.ReturnType) =>
-                ExposesInvocation(invocation),
+            IInvocationOperation invocation => ExposesInvocationElements(invocation),
             IObjectCreationOperation creation => ExposesInitializer(creation.Initializer)
-                || types.IsMemoryView(creation.Type!) && creation.Arguments
-                    .Select(argument => argument.Value)
-                    .Where(value => value.Type is IArrayTypeSymbol)
-                    .Any(ExposesCollectionElements),
+                || types.RetainsConstructorElements(creation.Type!) && creation.Arguments
+                    .Any(argument => types.IsCollection(argument.Parameter!.Type) && ExposesCollectionElements(argument.Value)),
             _ => false
         };
+    }
+
+    private bool ExposesInvocationElements(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        return IsMemorySlice(method)
+            ? ExposesSliceElements(invocation)
+            : types.IsProtectedCollectionType(method.ReturnType) && ExposesInvocation(invocation);
     }
 
     private bool ExposesElement(IOperation element)

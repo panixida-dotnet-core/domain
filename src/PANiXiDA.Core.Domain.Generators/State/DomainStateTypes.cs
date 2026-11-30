@@ -27,6 +27,25 @@ internal sealed class DomainStateTypes(Compilation compilation)
         .. ImmutableCollectionNames
     ];
 
+    private static readonly string[] CopyingCollectionNames =
+    [
+        "System.Collections.Concurrent.ConcurrentBag`1",
+        "System.Collections.Concurrent.ConcurrentDictionary`2",
+        "System.Collections.Concurrent.ConcurrentQueue`1",
+        "System.Collections.Concurrent.ConcurrentStack`1",
+        "System.Collections.Generic.Dictionary`2",
+        "System.Collections.Generic.HashSet`1",
+        "System.Collections.Generic.LinkedList`1",
+        "System.Collections.Generic.List`1",
+        "System.Collections.Generic.Queue`1",
+        "System.Collections.Generic.SortedDictionary`2",
+        "System.Collections.Generic.SortedList`2",
+        "System.Collections.Generic.SortedSet`1",
+        "System.Collections.Generic.Stack`1",
+        "System.Collections.ObjectModel.Collection`1",
+        "System.Collections.ObjectModel.ObservableCollection`1"
+    ];
+
     private static readonly string[] ReadOnlyInterfaceNames =
     [
         "System.Collections.IEnumerable",
@@ -60,6 +79,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
         compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1");
     private readonly INamedTypeSymbol? keyValuePair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
     private readonly HashSet<ISymbol> protectedCollections = ResolveTypes(compilation, ProtectedCollectionNames);
+    private readonly HashSet<ISymbol> copyingCollections = ResolveTypes(compilation, CopyingCollectionNames);
     private readonly HashSet<ISymbol> immutableCollections = ResolveTypes(compilation, ImmutableCollectionNames);
     private readonly HashSet<ISymbol> readOnlyInterfaces = ResolveTypes(compilation, ReadOnlyInterfaceNames);
     private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, ["System.ReadOnlySpan`1", "System.ReadOnlyMemory`1"]);
@@ -135,6 +155,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsImmutableCollectionType(INamedTypeSymbol type)
     {
         return immutableCollections.Contains(type.OriginalDefinition);
+    }
+
+    internal bool RetainsConstructorElements(ITypeSymbol type)
+    {
+        return IsMemoryView(type) || copyingCollections.Contains(type.OriginalDefinition);
     }
 
     internal bool IsListType(INamedTypeSymbol type)
