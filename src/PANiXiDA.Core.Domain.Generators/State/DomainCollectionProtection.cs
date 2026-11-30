@@ -123,6 +123,22 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private List<IOperation>? ReadListElements(IOperation source)
     {
         source = ResolveConditionalAccess(source);
+        if (source.Type is INamedTypeSymbol immutableType && types.IsImmutableCollectionType(immutableType))
+        {
+            if (immutableType.Name is not ("ImmutableArray" or "ImmutableList" or "ImmutableQueue" or "ImmutableStack"))
+            {
+                return null;
+            }
+
+            var values = ReadIndexedElements(source, immutableType);
+            if (immutableType.Name == "ImmutableStack")
+            {
+                values?.Reverse();
+            }
+
+            return values;
+        }
+
         if (GetCollectionExpression(source) is { } literal && literal.Elements.All(element => element is not ISpreadOperation))
         {
             return literal.Elements.ToList();
@@ -138,8 +154,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IObjectCreationOperation { Type: INamedTypeSymbol type } creation
                 when type.Arity == 1 && (types.IsListType(type) || types.IsReadOnlyWrapper(type)) =>
                 ReadListConstructorElements(creation),
-            { Type: INamedTypeSymbol type } when types.IsImmutableCollectionType(type) =>
-                ReadIndexedElements(source, type),
             _ => null
         };
     }
@@ -269,6 +283,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (types.IsImmutableCollectionType(method.ContainingType))
         {
+            if (method.Name == "Clear")
+            {
+                return types.ContainsMutableCollection(method.ReturnType);
+            }
+
+            if (method.Name is "Peek" or "PeekRef" && method.ContainingType.Name is "ImmutableStack" or "ImmutableQueue")
+            {
+                return ExposesImmutablePeek(invocation);
+            }
+
             if (ImmutableMethodsRetainingElements.Contains(method.Name))
             {
                 return types.ContainsMutableCollection(method.ReturnType)
@@ -301,6 +325,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         return ExposesErasedPayload(method.ReturnType, invocation.Arguments)
             || (IsTaskForwarder(method) && ExposesUnprotectedCollection(invocation.Instance!));
+    }
+
+    private bool ExposesImmutablePeek(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        if (ReadIndexedElements(invocation.Instance, method.ContainingType) is { } elements)
+        {
+            // Stack elements are tracked in push order.
+            var position = method.ContainingType.Name == "ImmutableStack" ? elements.Count - 1 : 0;
+            return elements.Count != 0 && ExposesUnprotectedCollection(elements[position]);
+        }
+
+        return HasUnprotectedType(method.ReturnType) || ExposesCopiedElements(invocation.Instance!);
     }
 
     private bool IsReadOnlyWrapperFactory(IMethodSymbol method)
@@ -358,12 +395,24 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var method = invocation.TargetMethod;
         if (types.IsImmutableElementFactory(method))
         {
+            if (invocation.Arguments.Length == 1
+                && invocation.Arguments[0].Parameter?.OriginalDefinition.Type is { TypeKind: not TypeKind.TypeParameter } input
+                && types.IsCollection(input))
+            {
+                return ReadListElements(invocation.Arguments[0].Value);
+            }
+
             return invocation.Arguments.All(argument => argument.Parameter?.OriginalDefinition.Type is ITypeParameterSymbol)
                 ? invocation.Arguments.OrderBy(argument => argument.Parameter!.Ordinal).Select(argument => argument.Value).ToList()
                 : null;
         }
 
-        if (method.Name is not ("Add" or "SetItem" or "Replace" or "GetRange" or "Slice")
+        if (method.Name == "Clear" && SymbolEqualityComparer.Default.Equals(method.ContainingType, collectionType))
+        {
+            return [];
+        }
+
+        if (method.Name is not ("Add" or "Push" or "Enqueue" or "Pop" or "Dequeue" or "SetItem" or "Replace" or "GetRange" or "Slice")
             || !SymbolEqualityComparer.Default.Equals(method.ContainingType, collectionType)
             || ReadIndexedElements(invocation.Instance, collectionType) is not { } elements)
         {
@@ -372,8 +421,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         switch (method.Name)
         {
-            case "Add" when invocation.Arguments.Length == 1:
+            case "Add" or "Push" or "Enqueue" when invocation.Arguments.Length == 1:
                 elements.Add(invocation.Arguments[0].Value);
+                return elements;
+            case "Pop" or "Dequeue" when invocation.Arguments.IsEmpty && elements.Count != 0:
+                elements.RemoveAt(method.Name == "Pop" ? elements.Count - 1 : 0);
                 return elements;
             case "SetItem" when invocation.Arguments.Length == 2
                 && GetArgument(invocation, 0).ConstantValue is { HasValue: true, Value: int index }
