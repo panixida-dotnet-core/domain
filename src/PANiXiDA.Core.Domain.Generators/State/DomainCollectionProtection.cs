@@ -51,6 +51,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
             IArrayElementReferenceOperation element => ExposesArrayElement(element),
+            IFieldReferenceOperation field => ReadTupleElement(field) is { } value
+                ? ExposesUnprotectedCollection(value) : HasUnprotectedType(field.Type),
             IPropertyReferenceOperation property => ExposesProperty(property),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
             IAnonymousObjectCreationOperation anonymous => anonymous.Initializers
@@ -58,6 +60,41 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IWithOperation copy => ExposesCopy(copy, NoReplacedMembers),
             ICollectionExpressionOperation collection => ExposesCollectionExpression(collection),
             _ => HasUnprotectedType(operation.Type)
+        };
+    }
+
+    private static IOperation? ReadTupleElement(IFieldReferenceOperation reference)
+    {
+        var field = reference.Field;
+        if (reference.Instance is not { } instance || !field.ContainingType.IsTupleType || ReadTuple(instance) is not { } tuple)
+        {
+            return null;
+        }
+
+        var tupleField = field.CorrespondingTupleField ?? field;
+        var fields = field.ContainingType.TupleElements;
+        for (var position = 0; position < fields.Length && position < tuple.Elements.Length; position++)
+        {
+            var candidate = fields[position].CorrespondingTupleField ?? fields[position];
+            if (candidate.Name == tupleField.Name)
+            {
+                return tuple.Elements[position];
+            }
+        }
+
+        return null;
+    }
+
+    private static ITupleOperation? ReadTuple(IOperation value)
+    {
+        return ResolveConditionalAccess(value) switch
+        {
+            ITupleOperation tuple => tuple,
+            IConversionOperation { OperatorMethod: null } conversion
+                when SymbolEqualityComparer.Default.Equals(conversion.Type, conversion.Operand.Type) =>
+                ReadTuple(conversion.Operand),
+            IFieldReferenceOperation reference when ReadTupleElement(reference) is { } element => ReadTuple(element),
+            _ => null
         };
     }
 
