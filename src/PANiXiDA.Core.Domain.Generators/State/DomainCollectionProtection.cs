@@ -131,6 +131,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesProperty(IPropertyReferenceOperation property)
     {
+        if (property.Instance is { } pair && types.IsKeyValuePair(property.Property.ContainingType)
+            && ReadKeyValuePairMember(pair, property.Property.Name == "Key" ? 0 : 1) is { } member)
+        {
+            return ExposesUnprotectedCollection(member);
+        }
+
         if (ReadReferenceTupleMember(property) is { } argument)
         {
             return ExposesUnprotectedCollection(argument);
@@ -156,6 +162,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return !types.IsDefaultComparer(property.Property) && HasUnprotectedType(property.Type);
+    }
+
+    private IOperation? ReadKeyValuePairMember(IOperation receiver, int ordinal)
+    {
+        return ResolveConditionalAccess(receiver) switch
+        {
+            IObjectCreationOperation { Type: { } type } creation when types.IsKeyValuePair(type) =>
+                creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value,
+            IInvocationOperation invocation when types.IsKeyValuePairFactory(invocation.TargetMethod) =>
+                invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value,
+            IConversionOperation { OperatorMethod: null } conversion => ReadKeyValuePairMember(conversion.Operand, ordinal),
+            _ => null
+        };
     }
 
     private IOperation? ReadReferenceTupleMember(IPropertyReferenceOperation property)
@@ -515,7 +534,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
-        if (types.IsReferenceTupleFactory(method))
+        if (types.IsReferenceTupleFactory(method) || types.IsKeyValuePairFactory(method))
         {
             return invocation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
         }
@@ -1107,7 +1126,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCopy(IWithOperation copy, ImmutableHashSet<ISymbol> replaced)
     {
-        if (HasUnprotectedType(copy.Type) || ExposesInitializer(copy.Initializer, replaced))
+        if (ExposesInitializer(copy.Initializer, replaced)
+            || copy.Type is { } type && (type.IsRecord ? types.ContainsMutableCollection(type) : HasUnprotectedType(type)))
         {
             return true;
         }
@@ -1117,7 +1137,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCopiedInitializer(IOperation operation, ImmutableHashSet<ISymbol> replaced)
     {
-        return ResolveConditionalAccess(operation) switch
+        operation = ResolveConditionalAccess(operation);
+        return operation switch
         {
             IWithOperation copy => ExposesCopy(copy, replaced),
             IObjectCreationOperation creation => ExposesCreation(creation, replaced),
@@ -1127,7 +1148,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICoalesceOperation coalesce => ExposesCopiedInitializer(coalesce.Value, replaced)
                 || ExposesCopiedInitializer(coalesce.WhenNull, replaced),
             ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedInitializer(arm.Value, replaced)),
-            _ => false
+            _ => operation.Type is { IsRecord: true } type
+                && HasUnprotectedType(type) && HasUnknownRecordMembers(type, [], replaced)
         };
     }
 
@@ -1145,19 +1167,55 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return types.ContainsMutableCollection(type) || ExposesCopiedConstructorElements(creation);
         }
 
-        if (HasUnprotectedType(type) || ExposesInitializer(creation.Initializer, replaced))
+        if (ExposesInitializer(creation.Initializer, replaced))
         {
             return true;
         }
 
         if (!type.IsRecord)
         {
-            return ExposesErasedPayload(type, creation.Arguments);
+            return HasUnprotectedType(type) || ExposesErasedPayload(type, creation.Arguments);
         }
 
         var overwritten = WithAssignedMembers(replaced, creation.Initializer);
+        if (HasUnprotectedType(type)
+            && (types.ContainsMutableCollection(type) || HasUnknownRecordMembers(type, creation.Arguments, overwritten)))
+        {
+            return true;
+        }
+
         var hasErasedArguments = DomainStateTypes.GetTypeArguments(type).Any(types.HasErasedType);
         return creation.Arguments.Any(argument => ExposesRecordArgument(argument, overwritten, hasErasedArguments));
+    }
+
+    private bool HasUnknownRecordMembers(
+        ITypeSymbol type, ImmutableArray<IArgumentOperation> arguments, ImmutableHashSet<ISymbol> overwritten)
+    {
+        var known = overwritten.Union(arguments.Select(argument => GetPositionalProperty(argument.Parameter)).OfType<ISymbol>());
+        if (known.IsEmpty)
+        {
+            return true;
+        }
+
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            foreach (var member in current.GetMembers())
+            {
+                if (member is IFieldSymbol { IsStatic: false } field && HasUnprotectedType(field.Type)
+                    && !known.Contains(field.AssociatedSymbol ?? field))
+                {
+                    return true;
+                }
+
+                if (member is IPropertySymbol { IsStatic: false, GetMethod: { } getter } property
+                    && IsReadable(getter) && HasUnprotectedType(property.Type) && !known.Contains(property))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private bool ExposesRecordArgument(IArgumentOperation argument, ImmutableHashSet<ISymbol> replaced, bool hasErasedArguments)
@@ -1235,6 +1293,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IFieldReferenceOperation field => field.Field,
             _ => null
         };
+        return IsReadable(member);
+    }
+
+    private static bool IsReadable(ISymbol? member)
+    {
         return member?.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal;
     }
 

@@ -73,6 +73,10 @@ public sealed class DomainStateAnalyzerTests
         {
             public RecordBox(int _, T value) : this(value) { }
         }
+        public sealed record RecordBoxWithCollection<T>(T Value)
+        {
+            public IReadOnlyCollection<Id> Other => new List<Id>();
+        }
         public sealed record ComputedRecordBox(object Value)
         {
             public object Value { get; } = 0;
@@ -307,6 +311,14 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public RecordBox Items => new RecordBox(_items) with { Other = 1 };", true)]
     [InlineData("public RecordBox<object> Items => new RecordBox<object>(_items) { Value = 1 };", false)]
     [InlineData("public RecordBox<object> Items => new RecordBox<object>(0, _items);", true)]
+    [InlineData("public RecordBox<IReadOnlyCollection<Id>> Items => new(_items.AsReadOnly());", false)]
+    [InlineData("public RecordBox<IReadOnlyCollection<Id>> Items => new(_items);", true)]
+    [InlineData("public RecordBox<IReadOnlyCollection<Id>> Items => new(_items) { Value = _items.AsReadOnly() };", false)]
+    [InlineData("public RecordBox<IReadOnlyCollection<Id>> Items => new RecordBox<IReadOnlyCollection<Id>>(_items.AsReadOnly()) with { };", false)]
+    [InlineData("public RecordBox<IReadOnlyCollection<Id>> Items => new RecordBox<IReadOnlyCollection<Id>>(_items) with { Value = _items.AsReadOnly() };", false)]
+    [InlineData("public RecordBox<IReadOnlyCollection<Id>> Get(RecordBox<IReadOnlyCollection<Id>> source) => source with { };", true)]
+    [InlineData("public RecordBox<IReadOnlyCollection<Id>> Get(RecordBox<IReadOnlyCollection<Id>> source) => source with { Value = _items.AsReadOnly() };", false)]
+    [InlineData("public RecordBoxWithCollection<IReadOnlyCollection<Id>> Items => new(_items.AsReadOnly());", true)]
     [InlineData("public ComputedRecordBox Items => new ComputedRecordBox(_items);", false)]
     [InlineData("public RecordBox Items => new RecordBox(1, __arglist(_items));", false)]
     [InlineData("public RecordBox Items => new RecordBox(1) { Value = _items } with { };", true)]
@@ -565,6 +577,11 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public IReadOnlyCollection<ReadOnlyCollection<Id>> Items => ImmutableArray.Create(_items.AsReadOnly());", false)]
     [InlineData("public (object Items, int Count) Get() => (_items, _items.Count);", true)]
     [InlineData("public (object Items, int Count) Get() => (_items.AsReadOnly(), _items.Count);", false)]
+    [InlineData("public object Items => new KeyValuePair<int, object>(0, _items).Value;", true)]
+    [InlineData("public object Items => new KeyValuePair<object, int>(_items, 0).Key;", true)]
+    [InlineData("public object Items => new KeyValuePair<object, int>(_items, 0).Value;", false)]
+    [InlineData("public object Items => KeyValuePair.Create<int, object>(0, _items).Value;", true)]
+    [InlineData("public IReadOnlyCollection<Id> Items => KeyValuePair.Create<int, IReadOnlyCollection<Id>>(0, _items.AsReadOnly()).Value;", false)]
     [InlineData("public object Items => ((object)_items, 1).Item1;", true)]
     [InlineData("public object Items => new ValueTuple<object, int>(_items, 1).Item1;", true)]
     [InlineData("public object Items => new ValueTuple<object, object>(_items, 1).Item2;", false)]

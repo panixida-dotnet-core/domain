@@ -82,6 +82,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly INamedTypeSymbol? asyncEnumerable =
         compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1");
     private readonly INamedTypeSymbol? keyValuePair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
+    private readonly INamedTypeSymbol? keyValuePairFactory = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair");
     private readonly HashSet<ISymbol> protectedCollections = ResolveTypes(compilation, ProtectedCollectionNames);
     private readonly HashSet<ISymbol> readOnlyWrappers = ResolveTypes(compilation, ReadOnlyWrapperNames);
     private readonly HashSet<ISymbol> elementRetainingCollections = ResolveTypes(compilation, ElementRetainingCollectionNames);
@@ -228,6 +229,12 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsKeyValuePair(ITypeSymbol type)
     {
         return Matches(type, keyValuePair);
+    }
+
+    internal bool IsKeyValuePairFactory(IMethodSymbol method)
+    {
+        return method.Name == "Create" && SymbolEqualityComparer.Default.Equals(method.ContainingType, keyValuePairFactory)
+            && IsKeyValuePair(method.ReturnType);
     }
 
     internal bool RetainsConstructorElements(ITypeSymbol type)
