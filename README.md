@@ -106,14 +106,20 @@ The `IEntity` contract is intentionally non-generic and does not expose identifi
 using PANiXiDA.Core.Domain.Entities;
 using PANiXiDA.Core.Domain.ValueObjects;
 
-public sealed partial class CustomerName(string value) : ValueObject
+public sealed partial class CustomerName : ValueObject
 {
-    public string Value { get; } = value;
+    public CustomerName(string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        Value = value;
+    }
+
+    public string Value { get; }
 }
 
 public sealed class Customer(CustomerId id, CustomerName name) : Entity<CustomerId>(id)
 {
-    public CustomerName Name { get; private set; } = name;
+    public CustomerName Name { get; private set; } = name ?? throw new ArgumentNullException(nameof(name));
 
     public void Rename(CustomerName name)
     {
