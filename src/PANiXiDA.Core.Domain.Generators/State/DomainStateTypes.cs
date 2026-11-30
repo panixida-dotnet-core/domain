@@ -94,6 +94,8 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> taskTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task`1", "System.Threading.Tasks.ValueTask`1"]);
     private readonly HashSet<ISymbol> taskFactoryTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task", "System.Threading.Tasks.ValueTask"]);
     private readonly INamedTypeSymbol? valueTaskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask`1");
+    private readonly HashSet<ISymbol> comparerTypes = ResolveTypes(compilation,
+        ["System.Collections.Generic.Comparer`1", "System.Collections.Generic.EqualityComparer`1"]);
     private readonly INamedTypeSymbol? listType = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
     private readonly INamedTypeSymbol? enumerableMethods = compilation.GetTypeByMetadataName("System.Linq.Enumerable");
     private readonly INamedTypeSymbol? immutableArrayMethods = compilation.GetTypeByMetadataName("System.Linq.ImmutableArrayExtensions");
@@ -180,6 +182,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsImmutableCollectionType(INamedTypeSymbol type)
     {
         return immutableCollections.Contains(type.OriginalDefinition);
+    }
+
+    internal bool IsDefaultComparer(IPropertySymbol property)
+    {
+        return property is { Name: "Default", IsStatic: true } && comparerTypes.Contains(property.ContainingType.OriginalDefinition);
     }
 
     internal bool IsImmutableElementFactory(IMethodSymbol method)

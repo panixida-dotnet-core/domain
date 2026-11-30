@@ -9,9 +9,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 {
     private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
 
-    private static readonly HashSet<string> ImmutableAddingMethods = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> ImmutableMethodsRetainingElements = new(StringComparer.Ordinal)
     {
-        "Add", "AddRange", "Insert", "InsertRange", "Enqueue", "Push", "Union", "Sort", "Reverse"
+        "Add", "AddRange", "Insert", "InsertRange", "Enqueue", "Push", "Union", "Sort", "Reverse",
+        "WithComparer", "WithComparers"
     };
 
     private static readonly HashSet<string> ImmutableRemovingMethods = new(StringComparer.Ordinal)
@@ -49,7 +50,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ITupleOperation tuple => tuple.Elements.Any(ExposesUnprotectedCollection),
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
-            IPropertyReferenceOperation property => HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property),
+            IPropertyReferenceOperation property => !types.IsDefaultComparer(property.Property)
+                && (HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property)),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
             IAnonymousObjectCreationOperation anonymous => anonymous.Initializers
                 .OfType<ISimpleAssignmentOperation>().Any(initializer => ExposesUnprotectedCollection(initializer.Value)),
@@ -111,7 +113,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (types.IsImmutableCollectionType(method.ContainingType))
         {
-            if (ImmutableAddingMethods.Contains(method.Name))
+            if (ImmutableMethodsRetainingElements.Contains(method.Name))
             {
                 return types.ContainsMutableCollection(method.ReturnType)
                     || (method.Name is not ("Sort" or "Reverse") && invocation.Arguments.Any(ExposesCollectionArgument))
