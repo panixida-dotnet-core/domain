@@ -366,6 +366,7 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(1).Add(2);", false)]
     [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Clear();", false)]
     [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Remove(_items);", false)]
+    [InlineData("public ImmutableList<object> Items => Empty.Add(_items).Remove(_items); private static readonly ImmutableList<object> Empty = ImmutableList<object>.Empty.Add(new List<Id>());", true)]
     [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Remove(_items);", false)]
     [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Remove(1);", true)]
     [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Add(1).Remove(1);", true)]

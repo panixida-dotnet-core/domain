@@ -133,9 +133,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             {
                 TargetMethod.Name: "Add",
                 Arguments.Length: 1,
-                Instance: IFieldReferenceOperation { Field.Name: "Empty" }
+                Instance: IFieldReferenceOperation { Field: { Name: "Empty", IsStatic: true, IsReadOnly: true } empty }
             } addition
-            || !types.IsImmutableCollectionType(addition.TargetMethod.ContainingType))
+            || !types.IsImmutableCollectionType(addition.TargetMethod.ContainingType)
+            || !SymbolEqualityComparer.Default.Equals(empty.ContainingType, addition.TargetMethod.ContainingType))
         {
             return false;
         }
