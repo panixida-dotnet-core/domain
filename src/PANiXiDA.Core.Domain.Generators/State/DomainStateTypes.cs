@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 
 namespace PANiXiDA.Core.Domain.Generators.State;
@@ -83,7 +85,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool IsAllowedState(ITypeSymbol type, bool allowEntities)
     {
-        return IsAllowedState(type, allowEntities, new HashSet<ISymbol>(SymbolEqualityComparer.Default));
+        return IsAllowedState(type, allowEntities, new Dictionary<ISymbol, ITypeSymbol>(SymbolEqualityComparer.Default));
     }
 
     internal bool IsCollection(ITypeSymbol type)
@@ -138,15 +140,20 @@ internal sealed class DomainStateTypes(Compilation compilation)
         }
     }
 
-    internal IEnumerable<ITypeSymbol> GetCollectionElements(ITypeSymbol type)
+    internal IEnumerable<ITypeSymbol> GetCollectionElements(ITypeSymbol? type)
     {
         if (type is IArrayTypeSymbol array)
         {
             return [array.ElementType];
         }
 
-        return type.AllInterfaces.Append(type)
-            .OfType<INamedTypeSymbol>()
+        IEnumerable<INamedTypeSymbol> interfaces = type switch
+        {
+            INamedTypeSymbol named => named.AllInterfaces.Add(named),
+            ITypeParameterSymbol parameter => parameter.AllInterfaces.Concat(parameter.ConstraintTypes.OfType<INamedTypeSymbol>()),
+            _ => ImmutableArray<INamedTypeSymbol>.Empty
+        };
+        return interfaces
             .Where(item => Matches(item, genericEnumerable) || Matches(item, asyncEnumerable))
             .Select(item => item.TypeArguments[0])
             .Distinct<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -163,7 +170,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
             && GetCollectionElements(type).Any(element => ContainsAggregateRoot(element, visitedCollectionTypes));
     }
 
-    private bool IsAllowedState(ITypeSymbol type, bool allowEntities, HashSet<ISymbol> ancestors)
+    private bool IsAllowedState(ITypeSymbol type, bool allowEntities, Dictionary<ISymbol, ITypeSymbol> ancestors)
     {
         if (IsEntity(type))
         {
@@ -176,26 +183,40 @@ internal sealed class DomainStateTypes(Compilation compilation)
             return true;
         }
 
-        if (!ancestors.Add(type))
+        if (Matches(type, keyValuePair) || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            || type is IArrayTypeSymbol || IsMemoryView(type))
+        {
+            return GetTypeArguments(type).All(item => IsAllowedState(item, allowEntities, ancestors));
+        }
+
+        var definition = type.OriginalDefinition;
+        // Repeated definitions may only descend into a type argument that already exists in the outer collection.
+        if (ancestors.TryGetValue(definition, out var ancestor) && !ContainsTypeArgument(ancestor, type))
         {
             return false;
         }
 
-        bool allowed;
-        if (Matches(type, keyValuePair) || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
-            || type is IArrayTypeSymbol || IsMemoryView(type))
+        ancestors[definition] = type;
+        var collectionElements = GetCollectionElements(type).ToArray();
+        var allowed = collectionElements.Length > 0
+            && collectionElements.All(item => IsAllowedState(item, allowEntities, ancestors));
+
+        if (ancestor is null)
         {
-            allowed = GetTypeArguments(type).All(item => IsAllowedState(item, allowEntities, ancestors));
+            ancestors.Remove(definition);
         }
         else
         {
-            var collectionElements = GetCollectionElements(type).ToArray();
-            allowed = collectionElements.Length > 0
-                && collectionElements.All(item => IsAllowedState(item, allowEntities, ancestors));
+            ancestors[definition] = ancestor;
         }
 
-        ancestors.Remove(type);
         return allowed;
+    }
+
+    private static bool ContainsTypeArgument(ITypeSymbol container, ITypeSymbol candidate)
+    {
+        return GetTypeArguments(container).Any(argument =>
+            SymbolEqualityComparer.Default.Equals(argument, candidate) || ContainsTypeArgument(argument, candidate));
     }
 
     private bool ContainsUnprotectedCollection(ITypeSymbol type, bool allowReadOnlyInterfaces)

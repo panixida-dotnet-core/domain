@@ -106,7 +106,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
         }
 
         var isAggregate = types.IsAggregateRoot(type);
-        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        for (var current = type; current.BaseType is not null; current = current.BaseType)
         {
             var isSource = SymbolEqualityComparer.Default.Equals(current.ContainingAssembly, context.Compilation.Assembly);
             if (isSource && !types.IsEntity(current))
@@ -248,7 +248,14 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 var member = GetExposedStorage(target);
                 if (member is not null && (value is not null || valueType is not null))
                 {
-                    AnalyzeCore(member, value, valueType, location);
+                    if (value is not null)
+                    {
+                        Analyze(member, value);
+                    }
+                    else
+                    {
+                        AnalyzeCore(member, null, (valueType!, target.Type!, info.Conversion.GetValueOrDefault().MethodSymbol), location);
+                    }
                 }
 
                 return;
@@ -302,12 +309,17 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
 
         void Analyze(ISymbol member, IOperation value)
         {
-            AnalyzeCore(member, value, value.Type, value.Syntax.GetLocation());
+            AnalyzeCore(member, value, default, value.Syntax.GetLocation());
         }
 
-        void AnalyzeCore(ISymbol member, IOperation? value, ITypeSymbol? valueType, Location location)
+        void AnalyzeCore(
+            ISymbol member,
+            IOperation? value,
+            (ITypeSymbol Source, ITypeSymbol Target, IMethodSymbol? Operator) projection,
+            Location location)
         {
-            if (member.ContainingType is not { TypeKind: TypeKind.Class } owner)
+            var owner = member.ContainingType;
+            if (owner.TypeKind != TypeKind.Class)
             {
                 return;
             }
@@ -320,7 +332,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
 
             if (!(value is not null
                 ? protection.ExposesUnprotectedCollection(value)
-                : types.ContainsUnprotectedCollection(valueType!)))
+                : protection.ExposesUnprotectedProjection(projection.Source, projection.Target, projection.Operator)))
             {
                 return;
             }

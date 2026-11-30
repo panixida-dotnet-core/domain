@@ -7,9 +7,9 @@ namespace PANiXiDA.Core.Domain.Generators.State;
 
 internal sealed class DomainCollectionProtection(DomainStateTypes types)
 {
-    internal bool ExposesUnprotectedCollection(IOperation? operation)
+    internal bool ExposesUnprotectedCollection(IOperation operation)
     {
-        if (operation is null || operation.ConstantValue is { HasValue: true, Value: null })
+        if (operation.ConstantValue is { HasValue: true, Value: null })
         {
             return false;
         }
@@ -18,27 +18,39 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             IConversionOperation conversion => ExposesThroughConversion(conversion),
             IConditionalOperation conditional => ExposesUnprotectedCollection(conditional.WhenTrue)
-                || ExposesUnprotectedCollection(conditional.WhenFalse),
+                || ExposesUnprotectedCollection(conditional.WhenFalse!),
             ICoalesceOperation coalesce => ExposesUnprotectedCollection(coalesce.Value)
                 || ExposesUnprotectedCollection(coalesce.WhenNull),
             ISwitchExpressionOperation switchExpression => switchExpression.Arms.Any(arm =>
                 ExposesUnprotectedCollection(arm.Value)),
             ITupleOperation tuple => tuple.Elements.Any(ExposesUnprotectedCollection),
-            IInvocationOperation invocation => HasUnprotectedType(invocation.Type)
-                || ExposesErasedPayload(invocation.Type, invocation.Arguments),
+            IInvocationOperation invocation => HasUnprotectedType(invocation.TargetMethod.ReturnType)
+                || ExposesErasedPayload(invocation.TargetMethod.ReturnType, invocation.Arguments),
             IObjectCreationOperation creation => HasUnprotectedType(creation.Type)
-                || ExposesErasedPayload(creation.Type, creation.Arguments)
-                || creation.Type is { } type && types.HasErasedType(type) && ExposesInitializer(creation.Initializer),
+                || ExposesErasedPayload(creation.Type!, creation.Arguments)
+                || types.HasErasedType(creation.Type!) && ExposesInitializer(creation.Initializer),
             ICollectionExpressionOperation collection => HasUnprotectedType(collection.Type)
                 || collection.Elements.Any(ExposesElement),
             _ => HasUnprotectedType(operation.Type)
         };
     }
 
+    internal bool ExposesUnprotectedProjection(ITypeSymbol source, ITypeSymbol target, IMethodSymbol? operatorMethod)
+    {
+        if (IsStandardReadOnlyConversion(target, operatorMethod))
+        {
+            return types.ContainsUnprotectedCollection(target);
+        }
+
+        return operatorMethod is null
+            ? types.ContainsUnprotectedCollection(source)
+            : types.ContainsCollection(target) || types.ContainsCollection(source);
+    }
+
     private bool ExposesThroughConversion(IConversionOperation conversion)
     {
-        if (conversion.Type is { } target && types.IsReadOnlyView(target)
-            && (conversion.OperatorMethod is null || types.IsMemoryView(conversion.OperatorMethod.ContainingType)))
+        var target = conversion.Type!;
+        if (IsStandardReadOnlyConversion(target, conversion.OperatorMethod))
         {
             return types.ContainsUnprotectedCollection(target)
                 || types.HasErasedType(target) && ExposesCollectionElements(conversion.Operand);
@@ -46,7 +58,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (conversion.OperatorMethod is not null)
         {
-            return (conversion.Type is { } convertedType && types.ContainsCollection(convertedType))
+            return types.ContainsCollection(target)
                 || (conversion.Operand.Type is { } operandType && types.ContainsCollection(operandType))
                 || ExposesUnprotectedCollection(conversion.Operand);
         }
@@ -54,9 +66,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ExposesUnprotectedCollection(conversion.Operand);
     }
 
-    private bool ExposesErasedPayload(ITypeSymbol? resultType, ImmutableArray<IArgumentOperation> arguments)
+    private bool IsStandardReadOnlyConversion(ITypeSymbol target, IMethodSymbol? operatorMethod)
     {
-        if (resultType is null || !DomainStateTypes.GetTypeArguments(resultType).Any(types.HasErasedType))
+        return types.IsReadOnlyView(target)
+            && (operatorMethod is null || types.IsMemoryView(operatorMethod.ContainingType));
+    }
+
+    private bool ExposesErasedPayload(ITypeSymbol resultType, ImmutableArray<IArgumentOperation> arguments)
+    {
+        if (!DomainStateTypes.GetTypeArguments(resultType).Any(types.HasErasedType))
         {
             return false;
         }
@@ -69,7 +87,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCollectionElements(IOperation operation)
     {
-        if (operation.Type is { } type && types.GetCollectionElements(type).Any(types.ContainsUnprotectedCollection))
+        if (types.GetCollectionElements(operation.Type).Any(types.ContainsUnprotectedCollection))
         {
             return true;
         }
@@ -80,7 +98,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICollectionExpressionOperation collection => collection.Elements.Any(ExposesElement),
             IArrayCreationOperation { Initializer: { } initializer } =>
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
-            IObjectCreationOperation creation => ExposesInitializer(creation.Initializer),
+            IObjectCreationOperation creation => ExposesInitializer(creation.Initializer)
+                || types.IsMemoryView(creation.Type!) && creation.Arguments
+                    .Select(argument => argument.Value)
+                    .Where(value => value.Type is IArrayTypeSymbol)
+                    .Any(ExposesCollectionElements),
             _ => false
         };
     }

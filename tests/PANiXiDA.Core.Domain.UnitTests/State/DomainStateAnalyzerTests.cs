@@ -36,6 +36,7 @@ public sealed class DomainStateAnalyzerTests
         public sealed class OtherRoot() : AggregateRoot<Id>(default);
         public sealed class RootList : List<OtherRoot>;
         public sealed class RecursiveList : List<RecursiveList>;
+        public sealed class ExpandingList<T> : List<ExpandingList<List<T>>>;
         public abstract class AbstractValue : ValueObject;
 
         public sealed class Box<T>
@@ -71,8 +72,8 @@ public sealed class DomainStateAnalyzerTests
 
         public sealed class CustomResult
         {
-            public static explicit operator CustomResult(List<Id> value) => new();
-            public static explicit operator CustomResult(Id value) => new();
+            public static implicit operator CustomResult(List<Id> value) => new();
+            public static implicit operator CustomResult(Id value) => new();
         }
 
         public static class LegacyFactory
@@ -96,6 +97,8 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("IAggregateRoot", "private Child _child = new();", "")]
     [InlineData("IAggregateRoot", "private List<Child> _children = [];", "")]
     [InlineData("IAggregateRoot", "private Dictionary<Id, Child> _children = [];", "")]
+    [InlineData("IAggregateRoot", "private List<List<Id>> _children = [];", "")]
+    [InlineData("IAggregateRoot", "private Dictionary<Id, Queue<Dictionary<Id, Id>>> _items = [];", "")]
     [InlineData("IAggregateRoot", "private IReadOnlyList<Child[]> _children = [];", "")]
     [InlineData("IAggregateRoot", "private Id[,] _ids = new Id[0, 0];", "")]
     [InlineData("IAggregateRoot", "public string Name { get; private set; } = string.Empty;", "PDOMAIN001")]
@@ -108,6 +111,7 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("IAggregateRoot", "private Dictionary<Id, IAggregateRoot> _others = [];", "PDOMAIN006")]
     [InlineData("IAggregateRoot", "private RootList _others = [];", "PDOMAIN006")]
     [InlineData("IAggregateRoot", "private RecursiveList _others = [];", "PDOMAIN001")]
+    [InlineData("IAggregateRoot", "private ExpandingList<Id> _others = [];", "PDOMAIN001")]
     [InlineData("IAggregateRoot", "private Memory<Id> _items;", "")]
     [InlineData("IEntity", "private Name[] _names = [];", "")]
     [InlineData("IEntity", "private Choice _choice = new();", "")]
@@ -115,6 +119,8 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("IEntity", "private HashSet<Child> _children = [];", "PDOMAIN002")]
     [InlineData("IEntity", "private OtherRoot _other = new();", "PDOMAIN002")]
     [InlineData("IEntity", "private int _count;", "PDOMAIN002")]
+    [InlineData("IEntity", "private ExpandingList<Id> _items = [];", "PDOMAIN002")]
+    [InlineData("IEntity", "private dynamic _value;", "PDOMAIN002")]
     public async Task Analyze_Should_CheckStateTypes_When_FieldIsDeclared(string contract, string member, string expected)
     {
         var declaration = contract == "IAggregateRoot" ? "Model() : AggregateRoot<Id>(default)" : "Model : IEntity";
@@ -267,6 +273,9 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ReadOnlyMemory<Id> Items => new CustomView();", true)]
     [InlineData("public ReadOnlyMemory<object> Items => new object[] { _items };", true)]
     [InlineData("public ReadOnlyMemory<object> Items => new object[] { 1 };", false)]
+    [InlineData("public ReadOnlyMemory<object> Items => new Memory<object>(new object[] { _items });", true)]
+    [InlineData("public ReadOnlyMemory<object> Items => new Memory<object>(new object[] { 1 }, 0, 1);", false)]
+    [InlineData("public ReadOnlyMemory<object> Items => new Memory<object>();", false)]
     [InlineData("public ReadOnlyMemory<List<Id>> Items => new Memory<List<Id>>(new[] { _items });", true)]
     [InlineData("public object Items => (CustomResult)_items;", true)]
     [InlineData("public object Items => (CustomResult)default(Id);", false)]
@@ -381,6 +390,33 @@ public sealed class DomainStateAnalyzerTests
                 public void Change()
                 {
                     (Items, _) = ({{value}}, 0);
+                }
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"));
+    }
+
+    [Theory(DisplayName = "Tuple and Deconstruct outputs use the conversion to the target member type")]
+    [InlineData("ReadOnlyMemory<Id>", "var values = (new Memory<Id>(new Id[1]), 0); (Items, _) = values;", false)]
+    [InlineData("ReadOnlyMemory<Id>", "var values = (new Id[1], 0); (Items, _) = values;", false)]
+    [InlineData("ReadOnlyMemory<Id>", "(Items, _) = new MemoryResult(new Memory<Id>(new Id[1]), 0);", false)]
+    [InlineData("ReadOnlyMemory<Id>", "var values = (new CustomView(), 0); (Items, _) = values;", true)]
+    [InlineData("CustomResult", "var values = (new List<Id>(), 0); (Items, _) = values;", true)]
+    [InlineData("CustomResult", "var values = (default(Id), 0); (Items, _) = values;", false)]
+    public async Task Analyze_Should_RespectElementConversion_When_AnAlreadyTypedValueIsDeconstructed(
+        string targetType, string assignment, bool reports)
+    {
+        var compilation = CreateCompilation($$"""
+            public sealed record MemoryResult(Memory<Id> Items, int Count);
+            public sealed class Model : IEntity
+            {
+                public {{targetType}} Items { get; private set; }
+                public void Change()
+                {
+                    {{assignment}}
                 }
             }
             """);
@@ -509,11 +545,13 @@ public sealed class DomainStateAnalyzerTests
         Assert.Empty(diagnostics);
     }
 
-    [Fact(DisplayName = "State types include value object constraints when a model declares generic storage")]
-    public async Task Analyze_Should_AcceptGenericValueObjectState_When_TheFieldHasADomainConstraint()
+    [Theory(DisplayName = "State types include domain and collection constraints when a model declares generic storage")]
+    [InlineData("AbstractValue")]
+    [InlineData("IEnumerable<Id>")]
+    public async Task Analyze_Should_AcceptGenericState_When_TheFieldHasADomainConstraint(string constraint)
     {
-        var compilation = CreateCompilation("""
-            public sealed class Model<T> : IEntity where T : AbstractValue
+        var compilation = CreateCompilation($$"""
+            public sealed class Model<T> : IEntity where T : {{constraint}}
             {
                 private T? _value;
             }
