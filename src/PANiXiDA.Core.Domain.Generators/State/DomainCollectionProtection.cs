@@ -73,6 +73,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (method.Name is "SetItem" or "SetItems" or "Replace" && types.IsImmutableCollectionType(method.ContainingType))
+        {
+            return ExposesImmutableReplacement(invocation);
+        }
+
         if (HasUnprotectedType(method.ReturnType))
         {
             return !types.IsImmutableElementFactory(method) || types.ContainsMutableCollection(method.ReturnType)
@@ -93,6 +98,79 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             || (method.Name == "AsReadOnly" && types.IsListType(method.ContainingType)
                 && ExposesCollectionElements(invocation.Instance!))
             || (RetainsReceiverPayload(method) && ExposesUnprotectedCollection(invocation.Instance!));
+    }
+
+    private bool ExposesImmutableReplacement(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        if (method.ContainingType.Arity == 1 && ReadIndexedElements(invocation, method.ContainingType) is { } elements)
+        {
+            return types.ContainsMutableCollection(method.ReturnType) || elements.Any(ExposesUnprotectedCollection);
+        }
+
+        // Replace's old value is used for lookup only.
+        var values = method.Name == "Replace"
+            ? invocation.Arguments.Where(argument => argument.Parameter?.Ordinal == 1)
+            : invocation.Arguments;
+        return HasUnprotectedType(method.ReturnType) || values.Any(ExposesErasedArgument)
+            || ExposesUnprotectedCollection(invocation.Instance!);
+    }
+
+    private List<IOperation>? ReadIndexedElements(IOperation? operation, INamedTypeSymbol collectionType)
+    {
+        if (operation is not null)
+        {
+            operation = ResolveConditionalAccess(operation);
+        }
+
+        if (IsFrameworkEmpty(operation, collectionType))
+        {
+            return [];
+        }
+
+        if (operation is not IInvocationOperation invocation
+            || !SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.ReturnType, collectionType))
+        {
+            return null;
+        }
+
+        var method = invocation.TargetMethod;
+        if (types.IsImmutableElementFactory(method))
+        {
+            return invocation.Arguments.All(argument => argument.Parameter?.OriginalDefinition.Type is ITypeParameterSymbol)
+                ? invocation.Arguments.OrderBy(argument => argument.Parameter!.Ordinal).Select(argument => argument.Value).ToList()
+                : null;
+        }
+
+        if (method.Name is not ("Add" or "SetItem" or "Replace")
+            || !SymbolEqualityComparer.Default.Equals(method.ContainingType, collectionType)
+            || ReadIndexedElements(invocation.Instance, collectionType) is not { } elements)
+        {
+            return null;
+        }
+
+        switch (method.Name)
+        {
+            case "Add" when invocation.Arguments.Length == 1:
+                elements.Add(invocation.Arguments[0].Value);
+                return elements;
+            case "SetItem" when invocation.Arguments.Length == 2
+                && GetArgument(invocation, 0).ConstantValue is { HasValue: true, Value: int index }
+                && index >= 0 && index < elements.Count:
+                elements[index] = GetArgument(invocation, 1);
+                return elements;
+            case "Replace" when invocation.Arguments.Length == 2 && elements.Count == 1
+                && RefersToSameReadOnlyField(elements[0], GetArgument(invocation, 0)):
+                elements[0] = GetArgument(invocation, 1);
+                return elements;
+            default:
+                return null;
+        }
+    }
+
+    private static IOperation GetArgument(IInvocationOperation invocation, int ordinal)
+    {
+        return invocation.Arguments.First(argument => argument.Parameter?.Ordinal == ordinal).Value;
     }
 
     private bool ExposesFactoryArgument(IArgumentOperation argument)
@@ -132,18 +210,26 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             || removal.Instance is not IInvocationOperation
             {
                 TargetMethod.Name: "Add",
-                Arguments.Length: 1,
-                Instance: IFieldReferenceOperation { Field: { Name: "Empty", IsStatic: true, IsReadOnly: true } empty }
+                Arguments.Length: 1
             } addition
             || !types.IsImmutableCollectionType(addition.TargetMethod.ContainingType)
-            || !SymbolEqualityComparer.Default.Equals(empty.ContainingType, addition.TargetMethod.ContainingType))
+            || !IsFrameworkEmpty(addition.Instance, addition.TargetMethod.ContainingType))
         {
             return false;
         }
 
-        var addedField = GetReadOnlyField(addition.Arguments[0].Value);
-        var removedField = GetReadOnlyField(removal.Arguments[0].Value);
-        return addedField is not null && SymbolEqualityComparer.Default.Equals(addedField, removedField);
+        return RefersToSameReadOnlyField(addition.Arguments[0].Value, removal.Arguments[0].Value);
+    }
+
+    private static bool IsFrameworkEmpty(IOperation? operation, INamedTypeSymbol collectionType)
+    {
+        return operation is IFieldReferenceOperation { Field: { Name: "Empty", IsStatic: true, IsReadOnly: true } empty }
+            && SymbolEqualityComparer.Default.Equals(empty.ContainingType, collectionType);
+    }
+
+    private static bool RefersToSameReadOnlyField(IOperation left, IOperation right)
+    {
+        return GetReadOnlyField(left) is { } field && SymbolEqualityComparer.Default.Equals(field, GetReadOnlyField(right));
     }
 
     private static IFieldSymbol? GetReadOnlyField(IOperation operation)
