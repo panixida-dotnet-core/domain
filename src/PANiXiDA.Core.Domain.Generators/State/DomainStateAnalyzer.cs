@@ -81,10 +81,13 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
 
     private sealed class CompilationAnalysis(DomainStateTypes types)
     {
+        private static readonly ImmutableDictionary<string, string?> WrapReturnProperties =
+            ImmutableDictionary<string, string?>.Empty.Add(nameof(List<object>.AsReadOnly), null);
+
         private readonly DomainCollectionProtection protection = new(types);
         private readonly ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported = new();
         private readonly ConcurrentDictionary<ISymbol, byte> sourceBases = new(SymbolEqualityComparer.Default);
-        private readonly ConcurrentQueue<(ISymbol Member, Location Location)> pendingBaseViolations = new();
+        private readonly ConcurrentQueue<(ISymbol Member, Location Location, bool CanWrapReturn)> pendingBaseViolations = new();
 
         public void AnalyzeType(SymbolAnalysisContext context)
         {
@@ -108,8 +111,24 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 && (method.MethodKind == MethodKind.PropertyGet || IsValueReturningMethod(method))
                 && !IsWithinNestedCallable(operation))
             {
-                AnalyzeExpression(context, method.AssociatedSymbol ?? method, value);
+                AnalyzeExpression(context, method.AssociatedSymbol ?? method, value, isReturn: operation.Kind == OperationKind.Return);
             }
+        }
+
+        private bool CanWrapReturn(IOperation value)
+        {
+            return value is IConversionOperation
+            {
+                IsImplicit: true,
+                Conversion.IsReference: true,
+                Type: INamedTypeSymbol target,
+                Operand: { Type: INamedTypeSymbol list }
+            } conversion
+                && conversion.Operand is IFieldReferenceOperation or ILocalReferenceOperation or IParameterReferenceOperation
+                && types.IsReadOnlyCollectionInterface(target)
+                && types.IsListType(list)
+                && list.Locations.All(location => location.IsInMetadata)
+                && !types.ContainsUnprotectedCollection(list.TypeArguments[0]);
         }
 
         public void AnalyzeFieldInitializer(OperationAnalysisContext context)
@@ -142,11 +161,12 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
 
         public void ReportBaseCollectionViolations(CompilationAnalysisContext context)
         {
-            foreach (var (member, location) in pendingBaseViolations)
+            foreach (var (member, location, canWrapReturn) in pendingBaseViolations)
             {
                 if (sourceBases.ContainsKey(member.ContainingType.OriginalDefinition))
                 {
-                    Report(context.ReportDiagnostic, UnprotectedCollection, location, member);
+                    Report(context.ReportDiagnostic, UnprotectedCollection, location, member,
+                        properties: canWrapReturn ? WrapReturnProperties : null);
                 }
             }
         }
@@ -362,9 +382,9 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        private void AnalyzeExpression(OperationAnalysisContext context, ISymbol member, IOperation value)
+        private void AnalyzeExpression(OperationAnalysisContext context, ISymbol member, IOperation value, bool isReturn = false)
         {
-            AnalyzeCollectionValue(context, member, value, default, value.Syntax.GetLocation());
+            AnalyzeCollectionValue(context, member, value, default, value.Syntax.GetLocation(), isReturn);
         }
 
         private void AnalyzeCollectionValue(
@@ -372,7 +392,8 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             ISymbol member,
             IOperation? value,
             (ITypeSymbol Source, ITypeSymbol Target, IMethodSymbol? Operator) projection,
-            Location location)
+            Location location,
+            bool isReturn = false)
         {
             var owner = member.ContainingType;
             if (owner.TypeKind != TypeKind.Class)
@@ -393,23 +414,30 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
+            var canWrapReturn = isReturn && value is not null && CanWrapReturn(value);
             if (isEntity)
             {
-                Report(context.ReportDiagnostic, UnprotectedCollection, location, member);
+                Report(context.ReportDiagnostic, UnprotectedCollection, location, member,
+                    properties: canWrapReturn ? WrapReturnProperties : null);
             }
             else
             {
-                pendingBaseViolations.Enqueue((member, location));
+                pendingBaseViolations.Enqueue((member, location, canWrapReturn));
             }
         }
 
         private void Report(
-            Action<Diagnostic> report, DiagnosticDescriptor descriptor, Location location, ISymbol member, string? reason = null)
+            Action<Diagnostic> report,
+            DiagnosticDescriptor descriptor,
+            Location location,
+            ISymbol member,
+            string? reason = null,
+            ImmutableDictionary<string, string?>? properties = null)
         {
             var name = member.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
             if (reported.TryAdd((location, descriptor.Id, name), 0))
             {
-                report(Diagnostic.Create(descriptor, location, name, reason));
+                report(Diagnostic.Create(descriptor, location, properties, name, reason));
             }
         }
 

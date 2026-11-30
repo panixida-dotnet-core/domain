@@ -5,6 +5,7 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
         <PackageReference Include="FluentAssertions" />
         <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
         <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
@@ -13,6 +14,7 @@
 
     <ItemGroup>
       <ProjectReference Include="..\..\src\PANiXiDA.Core.Domain\PANiXiDA.Core.Domain.csproj" />
+      <ProjectReference Include="../../src/PANiXiDA.Core.Domain.CodeFixes/PANiXiDA.Core.Domain.CodeFixes.csproj" />
       <ProjectReference Include="../../src/PANiXiDA.Core.Domain.Generators/PANiXiDA.Core.Domain.Generators.csproj"
                         OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
     </ItemGroup>

@@ -85,6 +85,8 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, ["System.ReadOnlySpan`1", "System.ReadOnlyMemory`1"]);
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
     private readonly HashSet<ISymbol> taskTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task`1", "System.Threading.Tasks.ValueTask`1"]);
+    private readonly HashSet<ISymbol> taskFactoryTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task", "System.Threading.Tasks.ValueTask"]);
+    private readonly INamedTypeSymbol? valueTaskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask`1");
     private readonly INamedTypeSymbol? listType = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
     private readonly INamedTypeSymbol? enumerableMethods = compilation.GetTypeByMetadataName("System.Linq.Enumerable");
     private readonly INamedTypeSymbol? immutableArrayMethods = compilation.GetTypeByMetadataName("System.Linq.ImmutableArrayExtensions");
@@ -155,6 +157,19 @@ internal sealed class DomainStateTypes(Compilation compilation)
         return taskTypes.Contains(type.OriginalDefinition);
     }
 
+    internal bool IsTaskResultFactory(IMethodSymbol method)
+    {
+        return method.Name == "FromResult" && taskFactoryTypes.Contains(method.ContainingType);
+    }
+
+    internal bool IsValueTaskResultConstructor(IMethodSymbol constructor)
+    {
+        return valueTaskType is not null
+            && SymbolEqualityComparer.Default.Equals(valueTaskType, constructor.ContainingType.OriginalDefinition)
+            && constructor.Parameters.Length == 1
+            && SymbolEqualityComparer.Default.Equals(constructor.OriginalDefinition.Parameters[0].Type, valueTaskType.TypeParameters[0]);
+    }
+
     internal bool IsImmutableCollectionType(INamedTypeSymbol type)
     {
         return immutableCollections.Contains(type.OriginalDefinition);
@@ -179,6 +194,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsListType(INamedTypeSymbol type)
     {
         return Matches(type, listType);
+    }
+
+    internal bool IsReadOnlyCollectionInterface(INamedTypeSymbol type)
+    {
+        return readOnlyInterfaces.Contains(type.OriginalDefinition);
     }
 
     internal bool IsProtectedCollectionType(ITypeSymbol type)

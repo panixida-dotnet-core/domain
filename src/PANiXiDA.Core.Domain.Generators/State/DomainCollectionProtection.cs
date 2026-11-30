@@ -27,6 +27,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return false;
         }
 
+        if (GetKnownTaskResult(operation) is { } result)
+        {
+            return ExposesUnprotectedCollection(result);
+        }
+
         return operation switch
         {
             IConversionOperation conversion => ExposesThroughConversion(conversion),
@@ -45,6 +50,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICollectionExpressionOperation collection => HasUnprotectedType(collection.Type)
                 || collection.Elements.Any(ExposesElement),
             _ => HasUnprotectedType(operation.Type)
+        };
+    }
+
+    private IOperation? GetKnownTaskResult(IOperation operation)
+    {
+        return operation switch
+        {
+            IInvocationOperation { Arguments.Length: 1 } invocation when types.IsTaskResultFactory(invocation.TargetMethod)
+                => invocation.Arguments[0].Value,
+            IObjectCreationOperation { Constructor: { } constructor, Arguments.Length: 1 } creation
+                when types.IsValueTaskResultConstructor(constructor) => creation.Arguments[0].Value,
+            IInvocationOperation { Instance: { } receiver } invocation when IsTaskForwarder(invocation.TargetMethod)
+                => GetKnownTaskResult(ResolveConditionalAccess(receiver)),
+            IAwaitOperation awaited => GetKnownTaskResult(ResolveConditionalAccess(awaited.Operation)),
+            _ => null
         };
     }
 
@@ -107,8 +127,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool RetainsReceiverPayload(IMethodSymbol method)
     {
-        return method.Name is "ConfigureAwait" or "AsTask" && types.IsTaskType(method.ContainingType)
+        return IsTaskForwarder(method)
             || ImmutableAddingMethods.Contains(method.Name) && types.IsImmutableCollectionType(method.ContainingType);
+    }
+
+    private bool IsTaskForwarder(IMethodSymbol method)
+    {
+        return method.Name is "ConfigureAwait" or "AsTask" && types.IsTaskType(method.ContainingType);
     }
 
     private bool IsMemorySlice(IMethodSymbol method)

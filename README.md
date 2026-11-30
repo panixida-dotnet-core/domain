@@ -69,8 +69,11 @@ With project references, also reference the generator project as an analyzer wit
 
 ## Diagnostics
 
-Reference the package directly in each project you want to analyze. To treat
-`PDomain` warnings as errors, add the following to the project's `.editorconfig`.
+Reference the package directly in each project you want to analyze. PDOMAIN005
+offers an `AsReadOnly()` fix for direct returns of non-null `List<T>` references
+through compatible read-only interfaces, including Fix All in Solution.
+
+To treat `PDomain` warnings as errors, add this to `.editorconfig`.
 
 ```ini
 [*.cs]
@@ -117,9 +120,17 @@ public sealed partial class CustomerName : ValueObject
     public string Value { get; }
 }
 
-public sealed class Customer(CustomerId id, CustomerName name) : Entity<CustomerId>(id)
+public sealed class Customer : Entity<CustomerId>
 {
-    public CustomerName Name { get; private set; } = name ?? throw new ArgumentNullException(nameof(name));
+    public Customer(CustomerId id, CustomerName name)
+        : base(id)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+
+        Name = name;
+    }
+
+    public CustomerName Name { get; private set; }
 
     public void Rename(CustomerName name)
     {
@@ -144,9 +155,14 @@ using PANiXiDA.Core.Domain.ValueObjects;
 
 public readonly record struct OrderId(Guid Value) : IStronglyTypedId;
 
-public sealed class Order(OrderId id) : AggregateRoot<OrderId>(id)
+public sealed class Order : AggregateRoot<OrderId>
 {
     private OrderStartState _startState = new(false);
+
+    public Order(OrderId id)
+        : base(id)
+    {
+    }
 
     public bool IsStarted => _startState.Value;
 
@@ -163,9 +179,14 @@ public sealed class Order(OrderId id) : AggregateRoot<OrderId>(id)
     }
 }
 
-public sealed partial class OrderStartState(bool value) : ValueObject
+public sealed partial class OrderStartState : ValueObject
 {
-    public bool Value { get; } = value;
+    public OrderStartState(bool value)
+    {
+        Value = value;
+    }
+
+    public bool Value { get; }
 }
 
 public sealed record OrderStarted(OrderId OrderId) : DomainEvent;
