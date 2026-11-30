@@ -182,6 +182,7 @@ public sealed class ValueObjectGeneratorTests
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Subject;
         diagnostic.Id.Should().Be(id);
+        diagnostic.Descriptor.Category.Should().Be("PDomain");
         diagnostic.GetMessage().Should().Contain(typeName);
         diagnostic.Location.GetLineSpan().Path.Should().Be("Source0.cs");
         result.Results.Single().GeneratedSources.Should().BeEmpty();

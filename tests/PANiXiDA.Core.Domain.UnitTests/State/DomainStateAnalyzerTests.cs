@@ -766,6 +766,7 @@ public sealed class DomainStateAnalyzerTests
         var diagnostics = await compilation.WithAnalyzers([new DomainStateAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(cancellationToken);
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
+        Assert.All(diagnostics, diagnostic => Assert.Equal("PDomain", diagnostic.Descriptor.Category));
         return diagnostics;
     }
 }

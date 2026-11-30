@@ -17,7 +17,7 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
         "PDOMAIN301",
         "Identifier generation requires partial types",
         "Type '{0}' must be partial to generate the identifier string representation",
-        IdentifierName,
+        DomainDiagnostics.Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
@@ -25,7 +25,7 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
         "PDOMAIN302",
         "File-local types cannot contain generated identifiers",
         "Type '{0}' must not be file-local to generate the identifier string representation",
-        IdentifierName,
+        DomainDiagnostics.Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 

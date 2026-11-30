@@ -16,7 +16,7 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
         "PDOMAIN101",
         "Enumeration generation requires partial types",
         "Type '{0}' must be partial to generate enumeration values",
-        "Enumeration",
+        DomainDiagnostics.Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "The enumeration and all containing types must be partial so generated code can access their fields.");
@@ -25,7 +25,7 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
         "PDOMAIN102",
         "File-local types cannot contain generated enumerations",
         "Type '{0}' must not be file-local to generate enumeration values",
-        "Enumeration",
+        DomainDiagnostics.Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "Generated source is emitted in another file and cannot extend file-local types.");

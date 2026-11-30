@@ -19,17 +19,17 @@ public sealed class ValueObjectGenerator : IIncrementalGenerator
     private static readonly DiagnosticDescriptor PartialRequired = new(
         "PDOMAIN201", "Value object generation requires partial types",
         "Type '{0}' must be partial to generate value object methods",
-        ValueObjectName, DiagnosticSeverity.Error, isEnabledByDefault: true);
+        DomainDiagnostics.Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
         "PDOMAIN202", "File-local types cannot contain generated value objects",
         "Type '{0}' must not be file-local to generate value object methods",
-        ValueObjectName, DiagnosticSeverity.Error, isEnabledByDefault: true);
+        DomainDiagnostics.Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor ComponentsRequired = new(
         "PDOMAIN203", "Automatic equality requires stored properties",
         "Type '{0}' has no public read-only or init-only auto-properties; implement GetEqualityComponents explicitly",
-        ValueObjectName, DiagnosticSeverity.Error, isEnabledByDefault: true);
+        DomainDiagnostics.Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
