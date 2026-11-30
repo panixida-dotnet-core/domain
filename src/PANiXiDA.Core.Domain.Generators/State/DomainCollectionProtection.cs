@@ -39,7 +39,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IPropertyReferenceOperation property => HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property),
             IObjectCreationOperation creation => HasUnprotectedType(creation.Type)
                 || ExposesErasedPayload(creation.Type!, creation.Arguments)
-                || types.HasErasedType(creation.Type!) && ExposesInitializer(creation.Initializer),
+                || ExposesInitializer(creation.Initializer),
             ICollectionExpressionOperation collection => HasUnprotectedType(collection.Type)
                 || collection.Elements.Any(ExposesElement),
             _ => HasUnprotectedType(operation.Type)
@@ -251,13 +251,31 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         return initializer?.Initializers.Any(operation => operation switch
         {
-            ISimpleAssignmentOperation assignment => ExposesUnprotectedCollection(assignment.Value)
-                || assignment.Target is IPropertyReferenceOperation property
-                    && property.Arguments.Any(item => ExposesUnprotectedCollection(item.Value)),
+            ISimpleAssignmentOperation assignment => IsReadableInitializerMember(assignment.Target)
+                && (ExposesUnprotectedCollection(assignment.Value)
+                    || assignment.Target is IPropertyReferenceOperation property
+                        && property.Arguments.Any(item => ExposesUnprotectedCollection(item.Value))),
             IInvocationOperation invocation => invocation.Arguments.Any(item => ExposesUnprotectedCollection(item.Value)),
-            IMemberInitializerOperation member => ExposesInitializer(member.Initializer),
+            IMemberInitializerOperation member => IsReadableInitializerMember(member.InitializedMember)
+                && ExposesInitializer(member.Initializer),
             _ => false
         }) == true;
+    }
+
+    private static bool IsReadableInitializerMember(IOperation operation)
+    {
+        if (operation is IArrayElementReferenceOperation)
+        {
+            return true;
+        }
+
+        ISymbol? member = operation switch
+        {
+            IPropertyReferenceOperation property => property.Property.GetMethod,
+            IFieldReferenceOperation field => field.Field,
+            _ => null
+        };
+        return member?.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal;
     }
 
     private bool HasUnprotectedType(ITypeSymbol? type)

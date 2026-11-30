@@ -51,6 +51,15 @@ public sealed class DomainStateAnalyzerTests
             public T Field = default!;
             public T Value { get; init; } = default!;
         }
+        public sealed class Box
+        {
+            public object Field = 0;
+            public object Value { get; init; } = 0;
+            public object Hidden { private get; init; } = 0;
+            public object WriteOnly { init { } }
+            public List<object> Values { get; } = [];
+            public object[] Array { get; } = new object[1];
+        }
         public sealed class Holder<T>
         {
             public List<T> Values { get; } = [];
@@ -272,6 +281,15 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object> { [1] = _items });", true)]
     [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object> { [1] = 2 });", false)]
     [InlineData("public object Items => new Box<object> { Value = _items };", true)]
+    [InlineData("public Box Items => new() { Value = _items };", true)]
+    [InlineData("public Box Items => new() { Value = _items.AsReadOnly() };", false)]
+    [InlineData("public Box Items => new() { Field = _items };", true)]
+    [InlineData("public Box Items => new() { Hidden = _items };", false)]
+    [InlineData("public Box Items => new() { WriteOnly = _items };", false)]
+    [InlineData("public Box Items => new() { Values = { _items } };", true)]
+    [InlineData("public Box Items => new() { Array = { [0] = _items } };", true)]
+    [InlineData("public Model Items => new() { _hidden = _items }; private object _hidden = 0;", false)]
+    [InlineData("public Model Items => new() { Hidden = { _items } }; private List<object> Hidden { get; } = [];", false)]
     [InlineData("public object Items => new Box<object> { Field = 1 };", false)]
     [InlineData("public object Items => new Box<Box<object>> { Value = new() { Value = _items } };", true)]
     [InlineData("public object Items => new Box<dynamic> { Value = _items };", true)]
@@ -536,6 +554,7 @@ public sealed class DomainStateAnalyzerTests
                 public void Update() { (Items, _) = new object(); }
                 public object Get() => Unknown;
                 public object BrokenInitializer() => new Holder<object> { Unknown = { 0 } };
+                public object BrokenCollectionInitializer() => new ReadOnlyCollection<object>(new List<object> { { 0, 1 } });
                 public object Handler() => M;
                 private static void M() { }
             }
