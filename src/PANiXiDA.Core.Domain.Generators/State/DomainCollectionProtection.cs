@@ -107,8 +107,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 : HasUnprotectedType(property.Type) || ExposesCopiedElements(receiver);
         }
 
-        return !types.IsDefaultComparer(property.Property)
-            && (HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property));
+        if (IsMemorySpan(property))
+        {
+            return types.ContainsMutableCollection(property.Type!) || ExposesMemorySpanElements(property);
+        }
+
+        return !types.IsDefaultComparer(property.Property) && HasUnprotectedType(property.Type);
     }
 
     private bool IsListIndexer(IPropertySymbol property)
@@ -149,6 +153,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IConversionOperation { OperatorMethod: null } conversion => ReadListElements(conversion.Operand),
             IArrayCreationOperation { Type: IArrayTypeSymbol { Rank: 1 }, Initializer: { } initializer } =>
                 initializer.ElementValues.ToList(),
+            IInvocationOperation { TargetMethod: { Name: "Empty", ContainingType.SpecialType: SpecialType.System_Array } } =>
+                [],
             IInvocationOperation invocation when IsReadOnlyWrapperFactory(invocation.TargetMethod) =>
                 ReadListElements(invocation.Instance ?? invocation.Arguments[0].Value),
             IObjectCreationOperation { Type: INamedTypeSymbol type } creation
@@ -273,6 +279,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (types.IsEnumerableElementOperator(method))
+        {
+            return ExposesEnumerableElement(invocation);
+        }
+
+        if (IsMemorySlice(method))
+        {
+            return types.ContainsMutableCollection(method.ReturnType) || ExposesSliceElements(invocation);
+        }
+
         if (IsReadOnlyWrapperFactory(method))
         {
             return types.ContainsMutableCollection(method.ReturnType)
@@ -318,13 +334,44 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 || invocation.Arguments.Any(ExposesCollectionArgument);
         }
 
-        if (IsMemorySlice(method))
-        {
-            return ExposesSliceElements(invocation);
-        }
-
         return ExposesErasedPayload(method.ReturnType, invocation.Arguments)
             || (IsTaskForwarder(method) && ExposesUnprotectedCollection(invocation.Instance!));
+    }
+
+    private bool ExposesEnumerableElement(IInvocationOperation invocation)
+    {
+        var source = GetArgument(invocation, 0);
+        var fallback = invocation.Arguments.FirstOrDefault(argument =>
+            argument.Parameter is { Ordinal: > 0, OriginalDefinition.Type: ITypeParameterSymbol })?.Value;
+        if (ReadListElements(source) is not { } elements)
+        {
+            return HasUnprotectedType(invocation.Type) || ExposesCopiedElements(source)
+                || (fallback is not null && ExposesUnprotectedCollection(fallback));
+        }
+
+        var name = invocation.TargetMethod.Name;
+        if (name is "ElementAt" or "ElementAtOrDefault")
+        {
+            return SelectIndexedElements(elements, GetArgument(invocation, 1)).Any(ExposesUnprotectedCollection);
+        }
+
+        if (invocation.Arguments.Length > (fallback is null ? 1 : 2))
+        {
+            return elements.Any(ExposesUnprotectedCollection) || (fallback is not null && ExposesUnprotectedCollection(fallback));
+        }
+
+        if (elements.Count == 0)
+        {
+            return fallback is not null && ExposesUnprotectedCollection(fallback);
+        }
+
+        if (name is "Single" or "SingleOrDefault" && elements.Count != 1)
+        {
+            return false;
+        }
+
+        var position = name is "Last" or "LastOrDefault" ? elements.Count - 1 : 0;
+        return ExposesUnprotectedCollection(elements[position]);
     }
 
     private bool ExposesImmutablePeek(IInvocationOperation invocation)
@@ -477,6 +524,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return false;
         }
 
+        if (GetCollectionExpression(source) is { } literal)
+        {
+            return literal.Elements.Any(ExposesCopiedElement);
+        }
+
         return source switch
         {
             IConversionOperation { IsImplicit: true } conversion
@@ -488,9 +540,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedElements(arm.Value)),
             IArrayCreationOperation { Initializer: { } initializer } =>
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
-            ICollectionExpressionOperation collection => collection.Elements.Any(ExposesCopiedElement),
             IObjectCreationOperation { Type: { } type } creation when types.RetainsConstructorElements(type) =>
                 ExposesCopiedConstructorElements(creation),
+            IInvocationOperation invocation when IsMemorySlice(invocation.TargetMethod) =>
+                ExposesSliceElements(invocation),
+            IInvocationOperation invocation when types.IsMemoryProjection(invocation.TargetMethod) =>
+                !HasEmptyLength(invocation, lengthOrdinal: 2) && ExposesCopiedElements(GetArgument(invocation, 0)),
+            IPropertyReferenceOperation property when IsMemorySpan(property) =>
+                ExposesMemorySpanElements(property),
             IInvocationOperation invocation when (invocation.Type is INamedTypeSymbol result
                 && types.IsImmutableCollectionType(result))
                 || IsReadOnlyWrapperFactory(invocation.TargetMethod) =>
@@ -578,7 +635,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesSliceElements(IInvocationOperation invocation)
     {
-        return !HasEmptyLength(invocation, lengthOrdinal: 1) && ExposesCollectionElements(invocation.Instance!);
+        return !HasEmptyLength(invocation, lengthOrdinal: 1) && ExposesCopiedElements(invocation.Instance!);
     }
 
     private static bool HasEmptyLength(IInvocationOperation invocation, int lengthOrdinal)
@@ -604,8 +661,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var target = conversion.Type!;
         if (IsStandardReadOnlyConversion(target, conversion.OperatorMethod))
         {
-            return types.ContainsUnprotectedCollection(target)
-                || types.HasErasedType(target) && ExposesCollectionElements(conversion.Operand);
+            return types.ContainsMutableCollection(target)
+                || types.HasErasedType(target) && ExposesCopiedElements(conversion.Operand);
         }
 
         if (conversion.OperatorMethod is not null)
@@ -723,8 +780,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesMemorySpanElements(IPropertyReferenceOperation property)
     {
-        return property.Property.Name == "Span" && types.IsMemoryView(property.Property.ContainingType)
-            && ExposesCollectionElements(property.Instance!);
+        return IsMemorySpan(property) && ExposesCopiedElements(property.Instance!);
+    }
+
+    private bool IsMemorySpan(IPropertyReferenceOperation property)
+    {
+        return property.Property.Name == "Span" && types.IsMemoryView(property.Property.ContainingType);
     }
 
     private bool ExposesElement(IOperation element)
@@ -763,7 +824,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
     {
         var type = creation.Type!;
-        if (types.IsReadOnlyWrapper(type))
+        if (types.IsReadOnlyWrapper(type) || types.IsReadOnlyView(type))
         {
             return types.ContainsMutableCollection(type) || ExposesCopiedConstructorElements(creation);
         }

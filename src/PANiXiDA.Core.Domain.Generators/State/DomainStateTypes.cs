@@ -210,6 +210,13 @@ internal sealed class DomainStateTypes(Compilation compilation)
             && (Matches(method.ContainingType, enumerableMethods) || Matches(method.ContainingType, immutableArrayMethods));
     }
 
+    internal bool IsEnumerableElementOperator(IMethodSymbol method)
+    {
+        return method.Name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault"
+            or "Single" or "SingleOrDefault" or "ElementAt" or "ElementAtOrDefault"
+            && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
+    }
+
     internal bool IsMemoryProjection(IMethodSymbol method)
     {
         return method.Name is "AsMemory" or "AsSpan" && Matches(method.ContainingType, memoryExtensions);
@@ -256,6 +263,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
         if (type is IArrayTypeSymbol array)
         {
             return [array.ElementType];
+        }
+
+        if (type is INamedTypeSymbol view && IsMemoryView(view))
+        {
+            return view.TypeArguments;
         }
 
         IEnumerable<INamedTypeSymbol> interfaces = type switch
