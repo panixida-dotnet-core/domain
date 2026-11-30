@@ -16,19 +16,25 @@ internal sealed class DomainStateTypes(Compilation compilation)
         "System.Collections.Immutable.ImmutableStack`1"
     ];
 
-    private static readonly string[] ProtectedCollectionNames =
+    private static readonly string[] ReadOnlyWrapperNames =
     [
         "System.Collections.ObjectModel.ReadOnlyCollection`1",
         "System.Collections.ObjectModel.ReadOnlyDictionary`2",
         "System.Collections.ObjectModel.ReadOnlyObservableCollection`1",
-        "System.Collections.ObjectModel.ReadOnlySet`1",
+        "System.Collections.ObjectModel.ReadOnlySet`1"
+    ];
+
+    private static readonly string[] ProtectedCollectionNames =
+    [
+        .. ReadOnlyWrapperNames,
         "System.Collections.Frozen.FrozenSet`1",
         "System.Collections.Frozen.FrozenDictionary`2",
         .. ImmutableCollectionNames
     ];
 
-    private static readonly string[] CopyingCollectionNames =
+    private static readonly string[] ElementRetainingCollectionNames =
     [
+        .. ReadOnlyWrapperNames,
         "System.Collections.Concurrent.ConcurrentBag`1",
         "System.Collections.Concurrent.ConcurrentDictionary`2",
         "System.Collections.Concurrent.ConcurrentQueue`1",
@@ -79,7 +85,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
         compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1");
     private readonly INamedTypeSymbol? keyValuePair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
     private readonly HashSet<ISymbol> protectedCollections = ResolveTypes(compilation, ProtectedCollectionNames);
-    private readonly HashSet<ISymbol> copyingCollections = ResolveTypes(compilation, CopyingCollectionNames);
+    private readonly HashSet<ISymbol> elementRetainingCollections = ResolveTypes(compilation, ElementRetainingCollectionNames);
     private readonly HashSet<ISymbol> immutableCollections = ResolveTypes(compilation, ImmutableCollectionNames);
     private readonly HashSet<ISymbol> immutableFactories = ResolveTypes(compilation,
         ImmutableCollectionNames.Select(name => name.Substring(0, name.IndexOf('`'))));
@@ -189,7 +195,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool RetainsConstructorElements(ITypeSymbol type)
     {
-        return IsMemoryView(type) || copyingCollections.Contains(type.OriginalDefinition);
+        return IsMemoryView(type) || elementRetainingCollections.Contains(type.OriginalDefinition);
     }
 
     internal bool IsEnumerableCopy(IMethodSymbol method)
