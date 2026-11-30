@@ -19,6 +19,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     internal bool ExposesUnprotectedCollection(IOperation operation)
     {
+        operation = ResolveConditionalAccess(operation);
         if (operation.ConstantValue is { HasValue: true, Value: null })
         {
             return false;
@@ -177,6 +178,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCollectionElements(IOperation operation)
     {
+        operation = ResolveConditionalAccess(operation);
         if (types.GetCollectionElements(operation.Type).Any(types.ContainsUnprotectedCollection))
         {
             return true;
@@ -200,6 +202,28 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                     .Any(argument => types.IsCollection(argument.Parameter!.Type) && ExposesCollectionElements(argument.Value)),
             _ => false
         };
+    }
+
+    private static IOperation ResolveConditionalAccess(IOperation operation)
+    {
+        return operation switch
+        {
+            IConditionalAccessOperation access => ResolveConditionalAccess(access.WhenNotNull),
+            IConditionalAccessInstanceOperation instance => ResolveConditionalAccess(GetConditionalReceiver(instance)),
+            _ => operation
+        };
+    }
+
+    private static IOperation GetConditionalReceiver(IConditionalAccessInstanceOperation instance)
+    {
+        // Accesses nested in a receiver can still refer to an outer conditional access.
+        for (IOperation child = instance; ; child = child.Parent!)
+        {
+            if (child.Parent is IConditionalAccessOperation access && ReferenceEquals(access.WhenNotNull, child))
+            {
+                return access.Operation;
+            }
+        }
     }
 
     private bool ExposesInvocationElements(IInvocationOperation invocation)
