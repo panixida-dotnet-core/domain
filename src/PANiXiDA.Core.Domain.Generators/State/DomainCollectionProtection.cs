@@ -304,6 +304,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 known.Entries.Add((GetArgument(invocation, 0), GetArgument(invocation, 1)));
                 return known;
             }
+
+            if (invocation.TargetMethod.Name == "SetItems" && invocation.Arguments.Length == 1
+                && ReadDictionaryEntries(instance) is { } originalEntries
+                && ReadDictionaryEntries(invocation.Arguments[0].Value) is { } updates)
+            {
+                originalEntries.Entries.AddRange(updates.Entries);
+                return (originalEntries.Entries, originalEntries.DefaultComparer && updates.DefaultComparer);
+            }
         }
 
         return null;
@@ -535,6 +543,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                     : invocation.Arguments.Any(ExposesCollectionArgument));
         }
 
+        if (types.IsImmutableCollectionCopy(method))
+        {
+            return types.ContainsMutableCollection(method.ReturnType) || invocation.Arguments.Any(ExposesCollectionArgument);
+        }
+
         if (types.IsImmutableCollectionType(method.ContainingType))
         {
             if (method.Name == "Clear")
@@ -668,12 +681,42 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return types.ContainsMutableCollection(method.ReturnType) || elements.Any(ExposesUnprotectedCollection);
         }
 
+        if (method.ContainingType.Arity == 2 && ExposesKnownDictionaryEntries(invocation) is { } exposesEntries)
+        {
+            return types.ContainsMutableCollection(method.ReturnType) || exposesEntries;
+        }
+
         // Replace's old value is used for lookup only.
         var values = method.Name == "Replace"
             ? invocation.Arguments.Where(argument => argument.Parameter?.Ordinal == 1)
             : invocation.Arguments;
         return HasUnprotectedType(method.ReturnType) || values.Any(ExposesErasedArgument)
             || ExposesUnprotectedCollection(invocation.Instance!);
+    }
+
+    private bool? ExposesKnownDictionaryEntries(IInvocationOperation invocation)
+    {
+        if (ReadDictionaryEntries(invocation) is not { DefaultComparer: true } known)
+        {
+            return null;
+        }
+
+        var seen = new HashSet<(ITypeSymbol Type, object Value)>();
+        for (var position = known.Entries.Count - 1; position >= 0; position--)
+        {
+            var entry = known.Entries[position];
+            if (ReadConstantKey(entry.Key) is not { } key)
+            {
+                return null;
+            }
+
+            if (seen.Add(key) && ExposesUnprotectedCollection(entry.Value))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private List<IOperation>? ReadIndexedElements(IOperation? operation, INamedTypeSymbol collectionType)
@@ -707,7 +750,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ReadIndexedElements(original, collectionType);
         }
 
-        if (types.IsImmutableElementFactory(method))
+        if (types.IsImmutableElementFactory(method) || types.IsImmutableCollectionCopy(method))
         {
             if (invocation.Arguments.Length == 1
                 && invocation.Arguments[0].Parameter?.OriginalDefinition.Type is { TypeKind: not TypeKind.TypeParameter } input
@@ -817,7 +860,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 ExposesMemorySpanElements(property),
             IInvocationOperation invocation when (invocation.Type is INamedTypeSymbol result
                 && types.IsImmutableCollectionType(result))
-                || IsReadOnlyWrapperFactory(invocation.TargetMethod) =>
+                || IsReadOnlyWrapperFactory(invocation.TargetMethod) || types.IsImmutableCollectionCopy(invocation.TargetMethod) =>
                 ExposesInvocation(invocation),
             _ => ExposesCollectionElements(source)
         };
@@ -1091,7 +1134,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
     {
         var type = creation.Type!;
-        if (type.IsTupleType || types.IsReferenceTuple(type))
+        if (type.IsTupleType || types.IsReferenceTuple(type) || types.IsKeyValuePair(type))
         {
             return ExposesInitializer(creation.Initializer, replaced)
                 || creation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));

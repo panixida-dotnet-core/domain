@@ -88,6 +88,8 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> immutableCollections = ResolveTypes(compilation, ImmutableCollectionNames);
     private readonly HashSet<ISymbol> immutableFactories = ResolveTypes(compilation,
         ImmutableCollectionNames.Select(name => name.Substring(0, name.IndexOf('`'))));
+    private readonly HashSet<ISymbol> frozenFactories = ResolveTypes(compilation,
+        ["System.Collections.Frozen.FrozenSet", "System.Collections.Frozen.FrozenDictionary"]);
     private readonly HashSet<ISymbol> readOnlyInterfaces = ResolveTypes(compilation, ReadOnlyInterfaceNames);
     private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, ["System.ReadOnlySpan`1", "System.ReadOnlyMemory`1"]);
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
@@ -211,6 +213,21 @@ internal sealed class DomainStateTypes(Compilation compilation)
             && method.ReturnType is INamedTypeSymbol result
             && method.Arity == result.Arity
             && IsImmutableCollectionType(result);
+    }
+
+    internal bool IsImmutableCollectionCopy(IMethodSymbol method)
+    {
+        return method.Name is "ToImmutableArray" or "ToImmutableList" or "ToImmutableHashSet" or "ToImmutableSortedSet"
+            or "ToImmutableDictionary" or "ToImmutableSortedDictionary" or "ToFrozenSet" or "ToFrozenDictionary"
+            && (immutableFactories.Contains(method.ContainingType) || frozenFactories.Contains(method.ContainingType)
+                || SymbolEqualityComparer.Default.Equals(method.ContainingType, immutableArrayMethods))
+            && IsProtectedCollectionType(method.ReturnType)
+            && method.Parameters.All(parameter => parameter.Type.TypeKind != TypeKind.Delegate);
+    }
+
+    internal bool IsKeyValuePair(ITypeSymbol type)
+    {
+        return Matches(type, keyValuePair);
     }
 
     internal bool RetainsConstructorElements(ITypeSymbol type)
