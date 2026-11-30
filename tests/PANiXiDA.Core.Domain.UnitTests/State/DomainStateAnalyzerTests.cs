@@ -339,6 +339,10 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => new Box<object> { Field = 1 };", false)]
     [InlineData("public object Items => new Box<Box<object>> { Value = new() { Value = _items } };", true)]
     [InlineData("public object Items => new Box<dynamic> { Value = _items };", true)]
+    [InlineData("public dynamic Items => new { Value = (object)_items };", true)]
+    [InlineData("public object Items => new { Value = new { Inner = (object)_items } };", true)]
+    [InlineData("public object Items => new { Value = (object)_items.AsReadOnly(), Count = _items.Count };", false)]
+    [InlineData("public object Get() => new { _items };", true)]
     [InlineData("public object Get() => BoxItems(_items); private static Box<object> BoxItems(dynamic value) => new() { Value = value };", true)]
     [InlineData("public object Items => new Box<object>(1);", false)]
     [InlineData("public object Items => LegacyFactory.Create(__arglist(1));", false)]
@@ -468,6 +472,37 @@ public sealed class DomainStateAnalyzerTests
         var diagnostics = await AnalyzeAsync(CreateCompilation(source));
 
         Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"));
+    }
+
+    [Theory(DisplayName = "Exposed out and ref parameter assignments are checked for collection protection")]
+    [InlineData("public void Get(out IReadOnlyCollection<Id> items) => items = _items;", true)]
+    [InlineData("public void Get(out IReadOnlyCollection<Id> items) => items = _items.AsReadOnly();", false)]
+    [InlineData("internal void Get(ref object items) => items = _items;", true)]
+    [InlineData("public void Get(ref IReadOnlyCollection<Id>? items) => items ??= _items;", true)]
+    [InlineData("public void Get(out IReadOnlyCollection<Id> items) { var pair = (_items, 0); (items, _) = pair; }", true)]
+    [InlineData("void IOutputView.GetExplicit(out IReadOnlyCollection<Id> items) => items = _items;", true)]
+    [InlineData("public void Get(ref IReadOnlyCollection<Id> left, ref IReadOnlyCollection<Id> right) => left = ref right;", false)]
+    [InlineData("public void Get(IReadOnlyCollection<Id> items) => items = _items;", false)]
+    [InlineData("private void Get(out IReadOnlyCollection<Id> items) => items = _items;", false)]
+    [InlineData("public void Get() { void Local(out IReadOnlyCollection<Id> items) => items = _items; Local(out _); }", false)]
+    public async Task Analyze_Should_CheckAssignedCollection_When_ParameterExposesOutput(string member, bool reports)
+    {
+        var compilation = CreateCompilation($$"""
+            public interface IOutputView
+            {
+                void GetExplicit(out IReadOnlyCollection<Id> items) => items = Array.Empty<Id>();
+            }
+
+            public sealed class Model : IEntity, IOutputView
+            {
+                private readonly List<Id> _items = [];
+                {{member}}
+            }
+            """);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(reports ? ["PDOMAIN005"] : [], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Fact(DisplayName = "Captured primary constructor parameters are checked when the compiler stores their values")]

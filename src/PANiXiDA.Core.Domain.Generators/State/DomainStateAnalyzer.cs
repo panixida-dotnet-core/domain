@@ -447,6 +447,11 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             {
                 IFieldReferenceOperation { Field: var field } when IsExposed(field) => field,
                 IPropertyReferenceOperation { Property: var property } when HasExposedGetter(property) && HasBackingField(property) => property,
+                IParameterReferenceOperation
+                {
+                    Parameter: { RefKind: RefKind.Out or RefKind.Ref, ContainingSymbol: IMethodSymbol method },
+                    Parent: not ISimpleAssignmentOperation { IsRef: true }
+                } when IsExposed(method) => method,
                 _ => null
             };
         }

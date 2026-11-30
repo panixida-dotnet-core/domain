@@ -46,6 +46,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IInvocationOperation invocation => ExposesInvocation(invocation),
             IPropertyReferenceOperation property => HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
+            IAnonymousObjectCreationOperation anonymous => anonymous.Initializers
+                .OfType<ISimpleAssignmentOperation>().Any(initializer => ExposesUnprotectedCollection(initializer.Value)),
             IWithOperation copy => ExposesCopy(copy, NoReplacedMembers),
             ICollectionExpressionOperation collection => HasUnprotectedType(collection.Type)
                 || collection.Elements.Any(ExposesElement),
