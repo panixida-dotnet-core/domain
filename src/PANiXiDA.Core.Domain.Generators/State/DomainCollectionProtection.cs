@@ -55,8 +55,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 ? ExposesUnprotectedCollection(value) : HasUnprotectedType(field.Type),
             IPropertyReferenceOperation property => ExposesProperty(property),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
-            IAnonymousObjectCreationOperation anonymous => anonymous.Initializers
-                .OfType<ISimpleAssignmentOperation>().Any(initializer => ExposesUnprotectedCollection(initializer.Value)),
+            IAnonymousObjectCreationOperation anonymous => ExposesAnonymousInitializer(anonymous, NoReplacedMembers),
             IWithOperation copy => ExposesCopy(copy, NoReplacedMembers),
             ICollectionExpressionOperation collection => ExposesCollectionExpression(collection),
             _ => HasUnprotectedType(operation.Type)
@@ -131,6 +130,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesProperty(IPropertyReferenceOperation property)
     {
+        if (ReadAnonymousProperty(property) is { } assigned)
+        {
+            return ExposesUnprotectedCollection(assigned);
+        }
+
         if (property.Instance is { } pair && types.IsKeyValuePair(property.Property.ContainingType)
             && ReadKeyValuePairMember(pair, property.Property.Name == "Key" ? 0 : 1) is { } member)
         {
@@ -142,9 +146,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesUnprotectedCollection(argument);
         }
 
-        if (property.Arguments.Length == 1 && property.Instance is { } receiver && IsListIndexer(property.Property))
+        var isMemoryIndexer = property.Property.IsIndexer && types.IsMemoryView(property.Property.ContainingType);
+        if (property.Arguments.Length == 1 && property.Instance is { } receiver
+            && (isMemoryIndexer || IsListIndexer(property.Property)))
         {
-            return ReadListElements(receiver) is { } elements
+            var elements = isMemoryIndexer ? ReadMemoryElements(receiver) : ReadListElements(receiver);
+            return elements is not null
                 ? SelectIndexedElements(elements, property.Arguments[0].Value).Any(ExposesUnprotectedCollection)
                 : HasUnprotectedType(property.Type) || ExposesCopiedElements(receiver);
         }
@@ -162,6 +169,39 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return !types.IsDefaultComparer(property.Property) && HasUnprotectedType(property.Type);
+    }
+
+    private static IOperation? ReadAnonymousProperty(IPropertyReferenceOperation property)
+    {
+        return property.Instance is { } receiver && property.Property.ContainingType.IsAnonymousType
+            ? ReadAnonymousMember(receiver, property.Property.Name)
+            : null;
+    }
+
+    private static IOperation? ReadAnonymousMember(IOperation receiver, string name)
+    {
+        return ResolveConditionalAccess(receiver) switch
+        {
+            IAnonymousObjectCreationOperation creation => ReadAssignedMember(creation.Initializers, name),
+            IWithOperation copy => ReadAssignedMember(copy.Initializer.Initializers, name)
+                ?? ReadAnonymousMember(copy.Operand, name),
+            IConversionOperation { OperatorMethod: null } conversion => ReadAnonymousMember(conversion.Operand, name),
+            IPropertyReferenceOperation property when ReadAnonymousProperty(property) is { } value =>
+                ReadAnonymousMember(value, name),
+            _ => null
+        };
+    }
+
+    private static IOperation? ReadAssignedMember(ImmutableArray<IOperation> initializers, string name)
+    {
+        return initializers.OfType<ISimpleAssignmentOperation>()
+            .LastOrDefault(assignment => GetAssignedMember(assignment.Target)?.Name == name)?.Value;
+    }
+
+    private bool ExposesAnonymousInitializer(IAnonymousObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
+    {
+        return creation.Initializers.OfType<ISimpleAssignmentOperation>().Any(assignment =>
+            IsRetainedInitializerMember(assignment.Target, replaced) && ExposesUnprotectedCollection(assignment.Value));
     }
 
     private IOperation? ReadKeyValuePairMember(IOperation receiver, int ordinal)
@@ -874,7 +914,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IInvocationOperation invocation when IsMemorySlice(invocation.TargetMethod) =>
                 ExposesSliceElements(invocation),
             IInvocationOperation invocation when types.IsMemoryProjection(invocation.TargetMethod) =>
-                !HasEmptyLength(invocation, lengthOrdinal: 2) && ExposesCopiedElements(GetArgument(invocation, 0)),
+                ExposesMemoryProjectionElements(invocation),
             IPropertyReferenceOperation property when IsMemorySpan(property) =>
                 ExposesMemorySpanElements(property),
             IInvocationOperation invocation when (invocation.Type is INamedTypeSymbol result
@@ -887,8 +927,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCopiedConstructorElements(IObjectCreationOperation creation)
     {
+        if (creation.Type is { } type && types.IsMemoryView(type) && ReadMemoryElements(creation) is { } elements)
+        {
+            return elements.Any(ExposesUnprotectedCollection);
+        }
+
         return ExposesInitializer(creation.Initializer) || creation.Arguments.Any(argument =>
-            argument.Parameter is { Type: var type } && types.IsCollection(type) && ExposesCopiedElements(argument.Value));
+            argument.Parameter is { Type: var parameter } && types.IsCollection(parameter) && ExposesCopiedElements(argument.Value));
     }
 
     private bool ExposesCopiedElement(IOperation element)
@@ -964,7 +1009,72 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesSliceElements(IInvocationOperation invocation)
     {
-        return !HasEmptyLength(invocation, lengthOrdinal: 1) && ExposesCopiedElements(invocation.Instance!);
+        return !HasEmptyLength(invocation, lengthOrdinal: 1)
+            && (ReadMemoryElements(invocation) is { } elements
+                ? elements.Any(ExposesUnprotectedCollection)
+                : ExposesCopiedElements(invocation.Instance!));
+    }
+
+    private bool ExposesMemoryProjectionElements(IInvocationOperation invocation)
+    {
+        return !HasEmptyLength(invocation, lengthOrdinal: 2)
+            && (ReadMemoryElements(invocation) is { } elements
+                ? elements.Any(ExposesUnprotectedCollection)
+                : ExposesCopiedElements(GetArgument(invocation, 0)));
+    }
+
+    private List<IOperation>? ReadMemoryElements(IOperation operation)
+    {
+        operation = ResolveConditionalAccess(operation);
+        return operation switch
+        {
+            IConversionOperation conversion when conversion.OperatorMethod is null
+                || IsStandardReadOnlyConversion(conversion.Type!, conversion.OperatorMethod) =>
+                ReadMemoryElements(conversion.Operand),
+            IObjectCreationOperation { Type: { } type, Arguments.IsEmpty: true } when types.IsMemoryView(type) => [],
+            IObjectCreationOperation { Type: { } type } creation when types.IsMemoryView(type) =>
+                ReadMemoryRange(ReadListElements(creation.Arguments.First(argument => argument.Parameter?.Ordinal == 0).Value),
+                    creation.Arguments, offsetOrdinal: 1),
+            IInvocationOperation { Instance: { } receiver } invocation when IsMemorySlice(invocation.TargetMethod) =>
+                ReadMemoryRange(ReadMemoryElements(receiver), invocation.Arguments, offsetOrdinal: 0),
+            IInvocationOperation invocation when types.IsMemoryProjection(invocation.TargetMethod) =>
+                ReadMemoryRange(ReadListElements(GetArgument(invocation, 0)), invocation.Arguments, offsetOrdinal: 1),
+            IPropertyReferenceOperation { Instance: { } receiver } property when IsMemorySpan(property) =>
+                ReadMemoryElements(receiver),
+            _ => ReadListElements(operation)
+        };
+    }
+
+    private static List<IOperation>? ReadMemoryRange(
+        List<IOperation>? elements, ImmutableArray<IArgumentOperation> arguments, int offsetOrdinal)
+    {
+        if (elements is null || ReadRangeBound(arguments, offsetOrdinal, 0) is not int offset)
+        {
+            return null;
+        }
+
+        if (offset < 0 || offset > elements.Count)
+        {
+            return [];
+        }
+
+        var remaining = elements.Count - offset;
+        if (ReadRangeBound(arguments, offsetOrdinal + 1, remaining) is not int count)
+        {
+            return null;
+        }
+
+        return count >= 0 && count <= remaining ? elements.GetRange(offset, count) : [];
+    }
+
+    private static int? ReadRangeBound(ImmutableArray<IArgumentOperation> arguments, int ordinal, int defaultValue)
+    {
+        if (arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal) is not { } argument)
+        {
+            return defaultValue;
+        }
+
+        return argument.Value.ConstantValue is { HasValue: true, Value: int value } ? value : null;
     }
 
     private static bool HasEmptyLength(IInvocationOperation invocation, int lengthOrdinal)
@@ -1095,7 +1205,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (types.IsMemoryProjection(method))
         {
-            return !HasEmptyLength(invocation, lengthOrdinal: 2) && ExposesExtensionSource(invocation);
+            return ExposesMemoryProjectionElements(invocation);
         }
 
         return types.IsProtectedCollectionType(method.ReturnType) && ExposesInvocation(invocation);
@@ -1141,6 +1251,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return operation switch
         {
             IWithOperation copy => ExposesCopy(copy, replaced),
+            IAnonymousObjectCreationOperation anonymous => ExposesAnonymousInitializer(anonymous, replaced),
             IObjectCreationOperation creation => ExposesCreation(creation, replaced),
             IConversionOperation { OperatorMethod: null } conversion => ExposesCopiedInitializer(conversion.Operand, replaced),
             IConditionalOperation conditional => ExposesCopiedInitializer(conditional.WhenTrue, replaced)
