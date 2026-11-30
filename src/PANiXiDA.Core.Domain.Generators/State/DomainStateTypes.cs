@@ -94,6 +94,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> taskTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task`1", "System.Threading.Tasks.ValueTask`1"]);
     private readonly HashSet<ISymbol> taskFactoryTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task", "System.Threading.Tasks.ValueTask"]);
     private readonly INamedTypeSymbol? valueTaskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask`1");
+    private readonly INamedTypeSymbol? tupleFactory = compilation.GetTypeByMetadataName("System.Tuple");
+    private readonly HashSet<ISymbol> referenceTupleTypes = ResolveTypes(compilation,
+        Enumerable.Range(1, 8).Select(arity => $"System.Tuple`{arity}"));
     private readonly HashSet<ISymbol> comparerTypes = ResolveTypes(compilation,
         ["System.Collections.Generic.Comparer`1", "System.Collections.Generic.EqualityComparer`1"]);
     private readonly INamedTypeSymbol? listType = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
@@ -187,6 +190,17 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsDefaultComparer(IPropertySymbol property)
     {
         return property is { Name: "Default", IsStatic: true } && comparerTypes.Contains(property.ContainingType.OriginalDefinition);
+    }
+
+    internal bool IsReferenceTuple(ITypeSymbol type)
+    {
+        return referenceTupleTypes.Contains(type.OriginalDefinition);
+    }
+
+    internal bool IsReferenceTupleFactory(IMethodSymbol method)
+    {
+        return method.Name == "Create" && SymbolEqualityComparer.Default.Equals(method.ContainingType, tupleFactory)
+            && IsReferenceTuple(method.ReturnType);
     }
 
     internal bool IsImmutableElementFactory(IMethodSymbol method)

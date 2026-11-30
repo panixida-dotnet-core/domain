@@ -131,6 +131,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesProperty(IPropertyReferenceOperation property)
     {
+        if (ReadReferenceTupleMember(property) is { } argument)
+        {
+            return ExposesUnprotectedCollection(argument);
+        }
+
         if (property.Arguments.Length == 1 && property.Instance is { } receiver && IsListIndexer(property.Property))
         {
             return ReadListElements(receiver) is { } elements
@@ -151,6 +156,49 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return !types.IsDefaultComparer(property.Property) && HasUnprotectedType(property.Type);
+    }
+
+    private IOperation? ReadReferenceTupleMember(IPropertyReferenceOperation property)
+    {
+        if (property.Instance is not { } receiver || !types.IsReferenceTuple(property.Property.ContainingType))
+        {
+            return null;
+        }
+
+        var name = property.Property.Name;
+        if (name == "Rest")
+        {
+            return ReadReferenceTupleArgument(receiver, 7);
+        }
+
+        return name.Length == 5 && name.StartsWith("Item", StringComparison.Ordinal) && name[4] is >= '1' and <= '7'
+            ? ReadReferenceTupleArgument(receiver, name[4] - '1')
+            : null;
+    }
+
+    private IOperation? ReadReferenceTupleArgument(IOperation receiver, int ordinal)
+    {
+        receiver = ResolveConditionalAccess(receiver);
+        if (ordinal == 0 && receiver is IPropertyReferenceOperation { Property.Name: "Rest", Instance: { } outer } rest
+            && types.IsReferenceTuple(rest.Property.ContainingType)
+            && ResolveConditionalAccess(outer) is IInvocationOperation { Arguments.Length: 8 } factory
+            && types.IsReferenceTupleFactory(factory.TargetMethod))
+        {
+            // Tuple.Create wraps its eighth argument in a one-item tuple.
+            return GetArgument(factory, 7);
+        }
+
+        return receiver switch
+        {
+            IObjectCreationOperation { Type: { } type } creation when types.IsReferenceTuple(type) =>
+                creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value,
+            IInvocationOperation invocation when types.IsReferenceTupleFactory(invocation.TargetMethod) =>
+                invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value,
+            IConversionOperation { OperatorMethod: null } conversion => ReadReferenceTupleArgument(conversion.Operand, ordinal),
+            IPropertyReferenceOperation property when ReadReferenceTupleMember(property) is { } value =>
+                ReadReferenceTupleArgument(value, ordinal),
+            _ => null
+        };
     }
 
     private bool IsDictionaryType(INamedTypeSymbol type)
@@ -459,6 +507,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (types.IsReferenceTupleFactory(method))
+        {
+            return invocation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
+        }
+
         if (ReadBuilderSource(invocation) is { } original)
         {
             return types.ContainsMutableCollection(method.ReturnType) || ExposesUnprotectedCollection(original);
@@ -1038,7 +1091,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
     {
         var type = creation.Type!;
-        if (type.IsTupleType)
+        if (type.IsTupleType || types.IsReferenceTuple(type))
         {
             return ExposesInitializer(creation.Initializer, replaced)
                 || creation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
