@@ -36,6 +36,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ITupleOperation tuple => tuple.Elements.Any(ExposesUnprotectedCollection),
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
+            IPropertyReferenceOperation property => HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property),
             IObjectCreationOperation creation => HasUnprotectedType(creation.Type)
                 || ExposesErasedPayload(creation.Type!, creation.Arguments)
                 || types.HasErasedType(creation.Type!) && ExposesInitializer(creation.Initializer),
@@ -189,6 +190,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IArrayCreationOperation { Initializer: { } initializer } =>
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
             IInvocationOperation invocation => ExposesInvocationElements(invocation),
+            IPropertyReferenceOperation property => ExposesMemorySpanElements(property),
             IObjectCreationOperation creation => ExposesInitializer(creation.Initializer)
                 || types.RetainsConstructorElements(creation.Type!) && creation.Arguments
                     .Any(argument => types.IsCollection(argument.Parameter!.Type) && ExposesCollectionElements(argument.Value)),
@@ -202,6 +204,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return IsMemorySlice(method)
             ? ExposesSliceElements(invocation)
             : types.IsProtectedCollectionType(method.ReturnType) && ExposesInvocation(invocation);
+    }
+
+    private bool ExposesMemorySpanElements(IPropertyReferenceOperation property)
+    {
+        return property.Property.Name == "Span" && types.IsMemoryView(property.Property.ContainingType)
+            && ExposesCollectionElements(property.Instance!);
     }
 
     private bool ExposesElement(IOperation element)

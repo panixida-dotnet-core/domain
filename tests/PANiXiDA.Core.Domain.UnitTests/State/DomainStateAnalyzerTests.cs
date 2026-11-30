@@ -56,6 +56,7 @@ public sealed class DomainStateAnalyzerTests
             public Box<object> ConfigureAwait() => new();
             public Box<object> Add(T value) => new();
             public Box<object> AsReadOnly() => new();
+            public ReadOnlySpan<object> Span => [];
         }
 
         public interface IView
@@ -331,6 +332,12 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ReadOnlyMemory<object> Get(int length) => new ReadOnlyMemory<object>(new object[] { _items }).Slice(0, length);", true)]
     [InlineData("public ReadOnlyMemory<object> Items => new Memory<object>(new object[] { _items }).Slice(0);", true)]
     [InlineData("public ReadOnlySpan<object> Items => new ReadOnlySpan<object>(new object[] { _items }).Slice(0, 1);", true)]
+    [InlineData("public ReadOnlySpan<object> Items => new ReadOnlyMemory<object>(new object[] { _items }).Span;", true)]
+    [InlineData("public ReadOnlySpan<object> Items => new ReadOnlyMemory<object>(new object[] { 1 }).Span;", false)]
+    [InlineData("public ReadOnlySpan<object> Items => new ReadOnlyMemory<object>(new object[] { _items }).Span.Slice(0);", true)]
+    [InlineData("public ReadOnlySpan<object> Items => new Memory<object>(new object[] { _items }).Span;", true)]
+    [InlineData("public ReadOnlySpan<object> Items => new Holder<object> { Values = { _items } }.Span;", false)]
+    [InlineData("public object Items => new Holder<Id>().Values;", true)]
     [InlineData("public ReadOnlyMemory<List<Id>> Items => new Memory<List<Id>>(new[] { _items });", true)]
     [InlineData("public object Items => (CustomResult)_items;", true)]
     [InlineData("public object Items => (CustomResult)default(Id);", false)]
