@@ -65,9 +65,26 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 when types.IsValueTaskResultConstructor(constructor) => creation.Arguments[0].Value,
             IInvocationOperation { Instance: { } receiver } invocation when IsTaskForwarder(invocation.TargetMethod)
                 => GetKnownTaskResult(ResolveConditionalAccess(receiver)),
+            IPropertyReferenceOperation { Property.Name: "Result", Instance: { } receiver } property
+                when types.IsTaskType(property.Property.ContainingType)
+                => GetKnownTaskResult(ResolveConditionalAccess(receiver)),
+            IInvocationOperation
+            {
+                TargetMethod.Name: "GetResult",
+                Instance: IInvocationOperation { TargetMethod.Name: "GetAwaiter", Instance: { } receiver } awaiter
+            } completion when IsTaskAwaiter(awaiter)
+                && SymbolEqualityComparer.Default.Equals(completion.TargetMethod.ContainingType, awaiter.TargetMethod.ReturnType)
+                => GetKnownTaskResult(ResolveConditionalAccess(receiver)),
             IAwaitOperation awaited => GetKnownTaskResult(ResolveConditionalAccess(awaited.Operation)),
             _ => null
         };
+    }
+
+    private bool IsTaskAwaiter(IInvocationOperation awaiter)
+    {
+        return types.IsTaskType(awaiter.TargetMethod.ContainingType)
+            || awaiter.Instance is IInvocationOperation { TargetMethod.Name: "ConfigureAwait" } configured
+                && types.IsTaskType(configured.TargetMethod.ContainingType);
     }
 
     private bool ExposesInvocation(IInvocationOperation invocation)
