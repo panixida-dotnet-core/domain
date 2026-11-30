@@ -266,6 +266,13 @@ internal sealed class DomainStateTypes(Compilation compilation)
         return method.Name == "Where" && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 
+    internal bool IsEnumerableReordering(IMethodSymbol method)
+    {
+        return method.Name is "AsEnumerable" or "Reverse" or "Order" or "OrderDescending"
+            or "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending"
+            && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
+    }
+
     internal bool IsMemoryProjection(IMethodSymbol method)
     {
         return method.Name is "AsMemory" or "AsSpan" && Matches(method.ContainingType, memoryExtensions);

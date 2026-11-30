@@ -493,6 +493,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 [],
             IInvocationOperation invocation when types.IsEnumerableConcatenation(invocation.TargetMethod) =>
                 ReadConcatenatedElements(invocation),
+            IInvocationOperation invocation when types.IsEnumerableReordering(invocation.TargetMethod) =>
+                ReadReorderedElements(invocation),
             IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) =>
                 ReadConstantPredicate(GetArgument(invocation, 1)) switch
                 {
@@ -507,6 +509,22 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 ReadListConstructorElements(creation),
             _ => null
         };
+    }
+
+    private List<IOperation>? ReadReorderedElements(IInvocationOperation invocation)
+    {
+        if (invocation.TargetMethod.Name is not ("AsEnumerable" or "Reverse"))
+        {
+            return null;
+        }
+
+        var elements = ReadListElements(GetArgument(invocation, 0));
+        if (invocation.TargetMethod.Name == "Reverse")
+        {
+            elements?.Reverse();
+        }
+
+        return elements;
     }
 
     private static bool? ReadConstantPredicate(IOperation predicate)
@@ -1009,6 +1027,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                     : ExposesUnprotectedCollection(GetArgument(invocation, 1))),
             IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) =>
                 ReadConstantPredicate(GetArgument(invocation, 1)) != false && ExposesCopiedElements(GetArgument(invocation, 0)),
+            IInvocationOperation invocation when types.IsEnumerableReordering(invocation.TargetMethod) =>
+                ExposesCopiedElements(GetArgument(invocation, 0)),
             IInvocationOperation invocation when IsMemorySlice(invocation.TargetMethod) =>
                 ExposesSliceElements(invocation),
             IInvocationOperation invocation when types.IsMemoryProjection(invocation.TargetMethod) =>
