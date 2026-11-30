@@ -62,13 +62,21 @@ public sealed class DomainStateAnalyzerTests
         }
         public sealed record RecordBox(object Value)
         {
+            public RecordBox(int number, __arglist) : this(number) { }
             private object _indexed = 0;
             public object Field = 0;
             public object Other { get; init; } = 0;
             public object Hidden { private get; init; } = 0;
             public object this[int index] { get => _indexed; set => _indexed = value; }
         }
-        public sealed record RecordBox<T>(T Value);
+        public sealed record RecordBox<T>(T Value)
+        {
+            public RecordBox(int _, T value) : this(value) { }
+        }
+        public sealed record ComputedRecordBox(object Value)
+        {
+            public object Value { get; } = 0;
+        }
         public sealed class Holder<T>
         {
             public List<T> Values { get; } = [];
@@ -292,6 +300,15 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => new Box<object> { Value = _items };", true)]
     [InlineData("public Box Items => new() { Value = _items };", true)]
     [InlineData("public RecordBox Items => new RecordBox(1) with { Value = _items };", true)]
+    [InlineData("public RecordBox Items => new RecordBox(_items);", true)]
+    [InlineData("public RecordBox Items => new RecordBox(_items.AsReadOnly());", false)]
+    [InlineData("public RecordBox Items => new RecordBox(_items) { Value = 1 };", false)]
+    [InlineData("public RecordBox Items => new RecordBox(_items) with { Value = 1 };", false)]
+    [InlineData("public RecordBox Items => new RecordBox(_items) with { Other = 1 };", true)]
+    [InlineData("public RecordBox<object> Items => new RecordBox<object>(_items) { Value = 1 };", false)]
+    [InlineData("public RecordBox<object> Items => new RecordBox<object>(0, _items);", true)]
+    [InlineData("public ComputedRecordBox Items => new ComputedRecordBox(_items);", false)]
+    [InlineData("public RecordBox Items => new RecordBox(1, __arglist(_items));", false)]
     [InlineData("public RecordBox Items => new RecordBox(1) { Value = _items } with { };", true)]
     [InlineData("public RecordBox Items => new RecordBox(1) { Value = _items } with { Other = 2 };", true)]
     [InlineData("public RecordBox Items => new RecordBox(1) { Value = _items } with { Value = 2 };", false)]

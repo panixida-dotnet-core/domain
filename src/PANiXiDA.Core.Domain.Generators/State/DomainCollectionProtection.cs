@@ -40,9 +40,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
             IPropertyReferenceOperation property => HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property),
-            IObjectCreationOperation creation => HasUnprotectedType(creation.Type)
-                || ExposesErasedPayload(creation.Type!, creation.Arguments)
-                || ExposesInitializer(creation.Initializer),
+            IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
             IWithOperation copy => ExposesCopy(copy, NoReplacedMembers),
             ICollectionExpressionOperation collection => HasUnprotectedType(collection.Type)
                 || collection.Elements.Any(ExposesElement),
@@ -173,10 +171,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return false;
         }
 
-        return arguments.Any(argument => argument.Parameter is { Type: var parameterType } && types.HasErasedType(parameterType)
+        return arguments.Any(ExposesErasedArgument);
+    }
+
+    private bool ExposesErasedArgument(IArgumentOperation argument)
+    {
+        return argument.Parameter is { Type: var parameterType } && types.HasErasedType(parameterType)
             && (types.IsCollection(parameterType)
                 ? ExposesCollectionElements(argument.Value)
-                : ExposesUnprotectedCollection(argument.Value)));
+                : ExposesUnprotectedCollection(argument.Value));
     }
 
     private bool ExposesCollectionElements(IOperation operation)
@@ -278,10 +281,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return true;
         }
 
-        var assigned = copy.Initializer.Initializers.OfType<ISimpleAssignmentOperation>()
-            .Select(assignment => GetAssignedMember(assignment.Target))
-            .OfType<ISymbol>();
-        return ExposesCopiedInitializer(copy.Operand, replaced.Union(assigned));
+        return ExposesCopiedInitializer(copy.Operand, WithAssignedMembers(replaced, copy.Initializer));
     }
 
     private bool ExposesCopiedInitializer(IOperation operation, ImmutableHashSet<ISymbol> replaced)
@@ -289,7 +289,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ResolveConditionalAccess(operation) switch
         {
             IWithOperation copy => ExposesCopy(copy, replaced),
-            IObjectCreationOperation creation => ExposesInitializer(creation.Initializer, replaced),
+            IObjectCreationOperation creation => ExposesCreation(creation, replaced),
             IConversionOperation { OperatorMethod: null } conversion => ExposesCopiedInitializer(conversion.Operand, replaced),
             IConditionalOperation conditional => ExposesCopiedInitializer(conditional.WhenTrue, replaced)
                 || ExposesCopiedInitializer(conditional.WhenFalse!, replaced),
@@ -298,6 +298,55 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedInitializer(arm.Value, replaced)),
             _ => false
         };
+    }
+
+    private bool ExposesCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
+    {
+        var type = creation.Type!;
+        if (HasUnprotectedType(type) || ExposesInitializer(creation.Initializer, replaced))
+        {
+            return true;
+        }
+
+        if (!type.IsRecord)
+        {
+            return ExposesErasedPayload(type, creation.Arguments);
+        }
+
+        var overwritten = WithAssignedMembers(replaced, creation.Initializer);
+        var hasErasedArguments = DomainStateTypes.GetTypeArguments(type).Any(types.HasErasedType);
+        return creation.Arguments.Any(argument => ExposesRecordArgument(argument, overwritten, hasErasedArguments));
+    }
+
+    private bool ExposesRecordArgument(IArgumentOperation argument, ImmutableHashSet<ISymbol> replaced, bool hasErasedArguments)
+    {
+        var property = GetPositionalProperty(argument.Parameter);
+        return property is null
+            ? hasErasedArguments && ExposesErasedArgument(argument)
+            : !replaced.Contains(property) && ExposesUnprotectedCollection(argument.Value);
+    }
+
+    private static IPropertySymbol? GetPositionalProperty(IParameterSymbol? parameter)
+    {
+        if (parameter is null)
+        {
+            return null;
+        }
+
+        // A synthesized positional property and its constructor parameter have the same source declaration.
+        var declarations = parameter.DeclaringSyntaxReferences.Select(reference => (reference.SyntaxTree, reference.Span)).ToArray();
+        return parameter.ContainingType.GetMembers(parameter.Name).OfType<IPropertySymbol>()
+            .FirstOrDefault(property => property.DeclaringSyntaxReferences.Any(reference =>
+                declarations.Contains((reference.SyntaxTree, reference.Span))));
+    }
+
+    private static ImmutableHashSet<ISymbol> WithAssignedMembers(
+        ImmutableHashSet<ISymbol> replaced, IObjectOrCollectionInitializerOperation? initializer)
+    {
+        return initializer is null
+            ? replaced
+            : replaced.Union(initializer.Initializers.OfType<ISimpleAssignmentOperation>()
+                .Select(assignment => GetAssignedMember(assignment.Target)).OfType<ISymbol>());
     }
 
     private bool ExposesInitializer(IObjectOrCollectionInitializerOperation? initializer, ImmutableHashSet<ISymbol>? replaced = null)
