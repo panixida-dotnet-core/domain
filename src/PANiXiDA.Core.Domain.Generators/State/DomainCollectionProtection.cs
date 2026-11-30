@@ -24,8 +24,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ISwitchExpressionOperation switchExpression => switchExpression.Arms.Any(arm =>
                 ExposesUnprotectedCollection(arm.Value)),
             ITupleOperation tuple => tuple.Elements.Any(ExposesUnprotectedCollection),
-            IInvocationOperation invocation => HasUnprotectedType(invocation.TargetMethod.ReturnType)
-                || ExposesErasedPayload(invocation.TargetMethod.ReturnType, invocation.Arguments),
+            IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
+            IInvocationOperation invocation => ExposesInvocation(invocation),
             IObjectCreationOperation creation => HasUnprotectedType(creation.Type)
                 || ExposesErasedPayload(creation.Type!, creation.Arguments)
                 || types.HasErasedType(creation.Type!) && ExposesInitializer(creation.Initializer),
@@ -33,6 +33,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 || collection.Elements.Any(ExposesElement),
             _ => HasUnprotectedType(operation.Type)
         };
+    }
+
+    private bool ExposesInvocation(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        return HasUnprotectedType(method.ReturnType)
+            || ExposesErasedPayload(method.ReturnType, invocation.Arguments)
+            || (method.Name is "ConfigureAwait" or "AsTask" && types.IsTaskType(method.ContainingType)
+                && ExposesUnprotectedCollection(invocation.Instance!));
     }
 
     internal bool ExposesUnprotectedProjection(ITypeSymbol source, ITypeSymbol target, IMethodSymbol? operatorMethod)
@@ -120,6 +129,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             ISimpleAssignmentOperation assignment => ExposesUnprotectedCollection(assignment.Value),
             IInvocationOperation invocation => invocation.Arguments.Any(item => ExposesUnprotectedCollection(item.Value)),
+            IMemberInitializerOperation member => ExposesInitializer(member.Initializer),
             _ => false
         }) == true;
     }

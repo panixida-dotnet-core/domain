@@ -70,51 +70,99 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            var protection = new DomainCollectionProtection(types);
-            var reported = new ConcurrentDictionary<(Location Location, string Id, string Member), byte>();
-            var sourceBases = new ConcurrentDictionary<ISymbol, byte>(SymbolEqualityComparer.Default);
-            var pendingBaseViolations = new ConcurrentQueue<(ISymbol Member, Location Location)>();
-
-            start.RegisterSymbolAction(symbol => AnalyzeType(symbol, types, sourceBases, reported), SymbolKind.NamedType);
-            start.RegisterOperationAction(operation =>
-                AnalyzeCollectionOperation(operation, types, protection, pendingBaseViolations, reported),
-                OperationKind.Return, OperationKind.YieldReturn, OperationKind.FieldInitializer, OperationKind.PropertyInitializer,
+            var analysis = new CompilationAnalysis(types);
+            start.RegisterSymbolAction(analysis.AnalyzeType, SymbolKind.NamedType);
+            start.RegisterOperationAction(analysis.AnalyzeReturn, OperationKind.Return, OperationKind.YieldReturn);
+            start.RegisterOperationAction(analysis.AnalyzeFieldInitializer, OperationKind.FieldInitializer);
+            start.RegisterOperationAction(analysis.AnalyzePropertyInitializer, OperationKind.PropertyInitializer);
+            start.RegisterOperationAction(analysis.AnalyzeAssignmentOperation,
                 OperationKind.SimpleAssignment, OperationKind.CoalesceAssignment, OperationKind.DeconstructionAssignment);
-            start.RegisterCompilationEndAction(end =>
-            {
-                foreach (var (member, location) in pendingBaseViolations)
-                {
-                    if (sourceBases.ContainsKey(member.ContainingType.OriginalDefinition))
-                    {
-                        ReportOnce(end.ReportDiagnostic, reported, UnprotectedCollection, location, member);
-                    }
-                }
-            });
+            start.RegisterCompilationEndAction(analysis.ReportBaseCollectionViolations);
         });
     }
 
-    private static void AnalyzeType(
-        SymbolAnalysisContext context,
-        DomainStateTypes types,
-        ConcurrentDictionary<ISymbol, byte> sourceBases,
-        ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported)
+    private sealed class CompilationAnalysis(DomainStateTypes types)
     {
-        if (context.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type
-            || !types.IsEntity(type))
-        {
-            return;
-        }
+        private readonly DomainCollectionProtection protection = new(types);
+        private readonly ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported = new();
+        private readonly ConcurrentDictionary<ISymbol, byte> sourceBases = new(SymbolEqualityComparer.Default);
+        private readonly ConcurrentQueue<(ISymbol Member, Location Location)> pendingBaseViolations = new();
 
-        var isAggregate = types.IsAggregateRoot(type);
-        for (var current = type; current.BaseType is not null; current = current.BaseType)
+        public void AnalyzeType(SymbolAnalysisContext context)
         {
-            var isSource = SymbolEqualityComparer.Default.Equals(current.ContainingAssembly, context.Compilation.Assembly);
-            if (isSource && !types.IsEntity(current))
+            if (context.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type
+                || !types.IsEntity(type))
             {
-                sourceBases.TryAdd(current.OriginalDefinition, 0);
+                return;
             }
 
-            var members = current.GetMembers();
+            var isAggregate = types.IsAggregateRoot(type);
+            for (var current = type; current.BaseType is not null; current = current.BaseType)
+            {
+                AnalyzeDeclaredMembers(context, current, type, isAggregate);
+            }
+        }
+
+        public void AnalyzeReturn(OperationAnalysisContext context)
+        {
+            var operation = (IReturnOperation)context.Operation;
+            if (operation.ReturnedValue is { } value && context.ContainingSymbol is IMethodSymbol method && IsExposed(method)
+                && (method.MethodKind == MethodKind.PropertyGet || IsValueReturningMethod(method))
+                && !IsWithinNestedCallable(operation))
+            {
+                AnalyzeExpression(context, method.AssociatedSymbol ?? method, value);
+            }
+        }
+
+        public void AnalyzeFieldInitializer(OperationAnalysisContext context)
+        {
+            var initializer = (IFieldInitializerOperation)context.Operation;
+            foreach (var field in initializer.InitializedFields.Where(IsExposed))
+            {
+                AnalyzeExpression(context, field, initializer.Value);
+            }
+        }
+
+        public void AnalyzePropertyInitializer(OperationAnalysisContext context)
+        {
+            var initializer = (IPropertyInitializerOperation)context.Operation;
+            foreach (var property in initializer.InitializedProperties.Where(HasExposedGetter))
+            {
+                AnalyzeExpression(context, property, initializer.Value);
+            }
+        }
+
+        public void AnalyzeAssignmentOperation(OperationAnalysisContext context)
+        {
+            var assignment = (IAssignmentOperation)context.Operation;
+            var info = assignment is IDeconstructionAssignmentOperation
+                ? assignment.SemanticModel.GetDeconstructionInfo((AssignmentExpressionSyntax)assignment.Syntax)
+                : default;
+            AnalyzeAssignment(context, assignment.Target, assignment.Value, assignment.Value.Type, info,
+                assignment.Value.Syntax.GetLocation());
+        }
+
+        public void ReportBaseCollectionViolations(CompilationAnalysisContext context)
+        {
+            foreach (var (member, location) in pendingBaseViolations)
+            {
+                if (sourceBases.ContainsKey(member.ContainingType.OriginalDefinition))
+                {
+                    Report(context.ReportDiagnostic, UnprotectedCollection, location, member);
+                }
+            }
+        }
+
+        private void AnalyzeDeclaredMembers(
+            SymbolAnalysisContext context, INamedTypeSymbol declaration, INamedTypeSymbol entity, bool isAggregate)
+        {
+            var isSource = SymbolEqualityComparer.Default.Equals(declaration.ContainingAssembly, context.Compilation.Assembly);
+            if (isSource && !types.IsEntity(declaration))
+            {
+                sourceBases.TryAdd(declaration.OriginalDefinition, 0);
+            }
+
+            var members = declaration.GetMembers();
             var backedProperties = new HashSet<ISymbol>(
                 members.OfType<IFieldSymbol>().Select(field => field.AssociatedSymbol).OfType<IPropertySymbol>(),
                 SymbolEqualityComparer.Default);
@@ -124,162 +172,171 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 context.CancellationToken.ThrowIfCancellationRequested();
                 var displayMember = member is IFieldSymbol { AssociatedSymbol: IPropertySymbol property } ? property : member;
                 var location = displayMember.Locations.FirstOrDefault(item => item.IsInSource)
-                    ?? type.Locations.First(item => item.IsInSource);
+                    ?? entity.Locations.First(item => item.IsInSource);
 
                 if (isSource && member is IFieldSymbol { IsStatic: false, AssociatedSymbol: not IEventSymbol } field)
                 {
-                    if (isAggregate && types.ContainsAggregateRoot(field.Type))
-                    {
-                        Report(NestedAggregate, location, displayMember);
-                    }
-                    else if (!types.IsAllowedState(field.Type, isAggregate))
-                    {
-                        Report(isAggregate ? AggregateState : EntityState, location, displayMember);
-                    }
+                    AnalyzeStateField(context, field, displayMember, location, isAggregate);
                 }
 
                 if (!member.IsImplicitlyDeclared)
                 {
-                    AnalyzeMember(member, backedProperties.Contains(member), isSource, location);
+                    AnalyzeMember(context, member, backedProperties.Contains(member), isSource, location);
                 }
             }
         }
 
-        void AnalyzeMember(ISymbol member, bool hasBackingField, bool isSource, Location location)
+        private void AnalyzeStateField(
+            SymbolAnalysisContext context, IFieldSymbol field, ISymbol displayMember, Location location, bool isAggregate)
+        {
+            if (isAggregate && types.ContainsAggregateRoot(field.Type))
+            {
+                Report(context.ReportDiagnostic, NestedAggregate, location, displayMember);
+            }
+            else if (!types.IsAllowedState(field.Type, isAggregate))
+            {
+                Report(context.ReportDiagnostic, isAggregate ? AggregateState : EntityState, location, displayMember);
+            }
+        }
+
+        private void AnalyzeMember(
+            SymbolAnalysisContext context, ISymbol member, bool hasBackingField, bool isSource, Location location)
         {
             switch (member)
             {
                 case IFieldSymbol field:
-                    if (!field.IsReadOnly && !field.IsConst && IsExposed(field))
-                    {
-                        Report(WritableState, location, field, "must not expose a writable field");
-                    }
-
-                    AnalyzeCollectionSignature(field, field.Type, field, location);
+                    AnalyzeField(context, field, location);
                     break;
                 case IPropertySymbol property:
-                    if (isSource && !property.IsStatic && (hasBackingField || property.SetMethod is not null)
-                        && (property.GetMethod?.DeclaredAccessibility != Accessibility.Public
-                            || property.SetMethod is not { DeclaredAccessibility: Accessibility.Private, IsInitOnly: false }))
-                    {
-                        Report(WritableState, location, property, "must have a public getter and an explicit private setter");
-                    }
-                    else if (property.SetMethod is { } setter && IsExposed(setter))
-                    {
-                        Report(WritableState, location, property, "must not expose a setter or init accessor");
-                    }
-                    else if (property is { ReturnsByRef: true, GetMethod: { } getter } && IsExposed(getter))
-                    {
-                        Report(WritableState, location, property, "must not return a writable reference");
-                    }
-
-                    if (property.GetMethod is { } readAccessor)
-                    {
-                        AnalyzeCollectionSignature(property, property.Type, readAccessor, location);
-                    }
-
+                    AnalyzeProperty(context, property, hasBackingField, isSource, location);
                     break;
                 case IMethodSymbol method when IsValueReturningMethod(method):
-                    if (method.ReturnsByRef && IsExposed(method))
-                    {
-                        Report(WritableState, location, method, "must not return a writable reference");
-                    }
-
-                    AnalyzeCollectionSignature(method, method.ReturnType, method, location);
+                    AnalyzeMethod(context, method, location);
                     break;
             }
         }
 
-        void AnalyzeCollectionSignature(ISymbol member, ITypeSymbol type, ISymbol access, Location location)
+        private void AnalyzeField(SymbolAnalysisContext context, IFieldSymbol field, Location location)
         {
-            if (access.DeclaredAccessibility == Accessibility.Public && types.ContainsMutableCollection(type))
+            if (!field.IsReadOnly && !field.IsConst && IsExposed(field))
             {
-                Report(MutableCollection, location, member);
+                Report(context.ReportDiagnostic, WritableState, location, field, "must not expose a writable field");
+            }
+
+            AnalyzeCollectionSignature(context, field, field.Type, field, location);
+        }
+
+        private void AnalyzeProperty(
+            SymbolAnalysisContext context, IPropertySymbol property, bool hasBackingField, bool isSource, Location location)
+        {
+            if (isSource && !property.IsStatic && (hasBackingField || property.SetMethod is not null)
+                && (property.GetMethod?.DeclaredAccessibility != Accessibility.Public
+                    || property.SetMethod is not { DeclaredAccessibility: Accessibility.Private, IsInitOnly: false }))
+            {
+                Report(context.ReportDiagnostic, WritableState, location, property, "must have a public getter and an explicit private setter");
+            }
+            else if (property.SetMethod is { } setter && IsExposed(setter))
+            {
+                Report(context.ReportDiagnostic, WritableState, location, property, "must not expose a setter or init accessor");
+            }
+            else if (property is { ReturnsByRef: true, GetMethod: { } getter } && IsExposed(getter))
+            {
+                Report(context.ReportDiagnostic, WritableState, location, property, "must not return a writable reference");
+            }
+
+            if (property.GetMethod is { } readAccessor)
+            {
+                AnalyzeCollectionSignature(context, property, property.Type, readAccessor, location);
             }
         }
 
-        void Report(DiagnosticDescriptor descriptor, Location location, ISymbol member, string? reason = null)
+        private void AnalyzeMethod(SymbolAnalysisContext context, IMethodSymbol method, Location location)
         {
-            ReportOnce(context.ReportDiagnostic, reported, descriptor, location, member, reason);
-        }
-    }
-
-    private static void AnalyzeCollectionOperation(
-        OperationAnalysisContext context,
-        DomainStateTypes types,
-        DomainCollectionProtection protection,
-        ConcurrentQueue<(ISymbol Member, Location Location)> pendingBaseViolations,
-        ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported)
-    {
-        switch (context.Operation)
-        {
-            case IReturnOperation { ReturnedValue: { } value }
-                when context.ContainingSymbol is IMethodSymbol method && IsExposed(method)
-                    && (method.MethodKind == MethodKind.PropertyGet || IsValueReturningMethod(method))
-                    && !IsWithinNestedCallable(context.Operation):
-                Analyze(method.AssociatedSymbol ?? method, value);
-                break;
-            case IFieldInitializerOperation initializer:
-                foreach (var field in initializer.InitializedFields.Where(IsExposed))
-                {
-                    Analyze(field, initializer.Value);
-                }
-
-                break;
-            case IPropertyInitializerOperation initializer:
-                foreach (var property in initializer.InitializedProperties.Where(HasExposedGetter))
-                {
-                    Analyze(property, initializer.Value);
-                }
-
-                break;
-            case IAssignmentOperation assignment:
-                var info = assignment is IDeconstructionAssignmentOperation
-                    ? assignment.SemanticModel.GetDeconstructionInfo((AssignmentExpressionSyntax)assignment.Syntax)
-                    : default;
-                AnalyzeAssignment(assignment.Target, assignment.Value, assignment.Value.Type, info, assignment.Value.Syntax.GetLocation());
-                break;
-        }
-
-        void AnalyzeAssignment(IOperation target, IOperation? value, ITypeSymbol? valueType, DeconstructionInfo info, Location location)
-        {
-            if (target is not ITupleOperation targetTuple)
+            if (method.ReturnsByRef && IsExposed(method))
             {
-                var member = GetExposedStorage(target);
-                if (member is not null && (value is not null || valueType is not null))
-                {
-                    if (value is not null)
-                    {
-                        Analyze(member, value);
-                    }
-                    else
-                    {
-                        AnalyzeCore(member, null, (valueType!, target.Type!, info.Conversion.GetValueOrDefault().MethodSymbol), location);
-                    }
-                }
+                Report(context.ReportDiagnostic, WritableState, location, method, "must not return a writable reference");
+            }
 
+            AnalyzeCollectionSignature(context, method, method.ReturnType, method, location);
+        }
+
+        private void AnalyzeCollectionSignature(
+            SymbolAnalysisContext context, ISymbol member, ITypeSymbol declaredType, ISymbol access, Location location)
+        {
+            if (access.DeclaredAccessibility == Accessibility.Public && types.ContainsMutableCollection(declaredType))
+            {
+                Report(context.ReportDiagnostic, MutableCollection, location, member);
+            }
+        }
+
+        private void AnalyzeAssignment(
+            OperationAnalysisContext context,
+            IOperation target,
+            IOperation? value,
+            ITypeSymbol? valueType,
+            DeconstructionInfo info,
+            Location location)
+        {
+            if (target is ITupleOperation tuple)
+            {
+                AnalyzeDeconstruction(context, tuple, value, valueType, info, location);
                 return;
             }
 
+            var member = GetExposedStorage(target);
+            if (member is not null && (value is not null || valueType is not null))
+            {
+                if (value is not null)
+                {
+                    AnalyzeExpression(context, member, value);
+                }
+                else
+                {
+                    var projection = (valueType!, target.Type!, info.Conversion.GetValueOrDefault().MethodSymbol);
+                    AnalyzeCollectionValue(context, member, null, projection, location);
+                }
+            }
+        }
+
+        private void AnalyzeDeconstruction(
+            OperationAnalysisContext context,
+            ITupleOperation target,
+            IOperation? value,
+            ITypeSymbol? valueType,
+            DeconstructionInfo info,
+            Location location)
+        {
             switch (value)
             {
                 case IConversionOperation { OperatorMethod: null } conversion:
-                    AnalyzeAssignment(target, conversion.Operand, conversion.Operand.Type, info, location);
-                    return;
+                    AnalyzeDeconstruction(context, target, conversion.Operand, conversion.Operand.Type, info, location);
+                    break;
                 case IConditionalOperation conditional:
                     var whenFalse = conditional.WhenFalse!;
-                    AnalyzeAssignment(target, conditional.WhenTrue, conditional.WhenTrue.Type, info, location);
-                    AnalyzeAssignment(target, whenFalse, whenFalse.Type, info, location);
-                    return;
+                    AnalyzeDeconstruction(context, target, conditional.WhenTrue, conditional.WhenTrue.Type, info, location);
+                    AnalyzeDeconstruction(context, target, whenFalse, whenFalse.Type, info, location);
+                    break;
                 case ISwitchExpressionOperation switchExpression:
-                    foreach (var arm in switchExpression.Arms)
+                    foreach (var armValue in switchExpression.Arms.Select(arm => arm.Value))
                     {
-                        AnalyzeAssignment(target, arm.Value, arm.Value.Type, info, location);
+                        AnalyzeDeconstruction(context, target, armValue, armValue.Type, info, location);
                     }
 
-                    return;
+                    break;
+                default:
+                    AnalyzeDeconstructedElements(context, target, value, valueType, info, location);
+                    break;
             }
+        }
 
+        private void AnalyzeDeconstructedElements(
+            OperationAnalysisContext context,
+            ITupleOperation target,
+            IOperation? value,
+            ITypeSymbol? valueType,
+            DeconstructionInfo info,
+            Location location)
+        {
             if (info.Nested.IsDefaultOrEmpty)
             {
                 return;
@@ -290,7 +347,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 for (var index = 0; index < info.Nested.Length; index++)
                 {
                     var element = tupleValue.Elements[index];
-                    AnalyzeAssignment(targetTuple.Elements[index], element, element.Type, info.Nested[index], element.Syntax.GetLocation());
+                    AnalyzeAssignment(context, target.Elements[index], element, element.Type, info.Nested[index], element.Syntax.GetLocation());
                 }
 
                 return;
@@ -302,17 +359,18 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             var position = 0;
             foreach (var elementType in elementTypes)
             {
-                AnalyzeAssignment(targetTuple.Elements[position], null, elementType, info.Nested[position], location);
+                AnalyzeAssignment(context, target.Elements[position], null, elementType, info.Nested[position], location);
                 position++;
             }
         }
 
-        void Analyze(ISymbol member, IOperation value)
+        private void AnalyzeExpression(OperationAnalysisContext context, ISymbol member, IOperation value)
         {
-            AnalyzeCore(member, value, default, value.Syntax.GetLocation());
+            AnalyzeCollectionValue(context, member, value, default, value.Syntax.GetLocation());
         }
 
-        void AnalyzeCore(
+        private void AnalyzeCollectionValue(
+            OperationAnalysisContext context,
             ISymbol member,
             IOperation? value,
             (ITypeSymbol Source, ITypeSymbol Target, IMethodSymbol? Operator) projection,
@@ -339,11 +397,21 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
 
             if (isEntity)
             {
-                ReportOnce(context.ReportDiagnostic, reported, UnprotectedCollection, location, member);
+                Report(context.ReportDiagnostic, UnprotectedCollection, location, member);
             }
             else
             {
                 pendingBaseViolations.Enqueue((member, location));
+            }
+        }
+
+        private void Report(
+            Action<Diagnostic> report, DiagnosticDescriptor descriptor, Location location, ISymbol member, string? reason = null)
+        {
+            var name = member.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+            if (reported.TryAdd((location, descriptor.Id, name), 0))
+            {
+                report(Diagnostic.Create(descriptor, location, name, reason));
             }
         }
     }
@@ -393,20 +461,5 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
         }
 
         return false;
-    }
-
-    private static void ReportOnce(
-        Action<Diagnostic> report,
-        ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported,
-        DiagnosticDescriptor descriptor,
-        Location location,
-        ISymbol member,
-        string? reason = null)
-    {
-        var name = member.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
-        if (reported.TryAdd((location, descriptor.Id, name), 0))
-        {
-            report(Diagnostic.Create(descriptor, location, name, reason));
-        }
     }
 }

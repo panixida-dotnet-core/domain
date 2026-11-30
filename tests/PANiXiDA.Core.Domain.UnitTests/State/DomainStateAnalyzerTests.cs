@@ -48,6 +48,7 @@ public sealed class DomainStateAnalyzerTests
         public sealed class Holder<T>
         {
             public List<T> Values { get; } = [];
+            public Box<object> ConfigureAwait() => new();
         }
 
         public interface IView
@@ -250,6 +251,8 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => LegacyFactory.Create(__arglist(1));", false)]
     [InlineData("public object Items => new Holder<Id>();", false)]
     [InlineData("public object Items => new Holder<object> { Values = { 1 } };", false)]
+    [InlineData("public object Items => new Holder<object> { Values = { _items } };", true)]
+    [InlineData("public object Items => new Holder<object> { Values = { _items } }.ConfigureAwait();", false)]
     [InlineData("public object Items => new Holder<object>();", false)]
     [InlineData("public IReadOnlyCollection<Id> Items => [];", true)]
     [InlineData("public ImmutableArray<Id> Items => [default];", false)]
@@ -285,6 +288,12 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public async IAsyncEnumerable<IReadOnlyCollection<Id>> Get() { await Task.Yield(); yield return _items; }", true)]
     [InlineData("public async IAsyncEnumerable<IReadOnlyCollection<Id>> Get() { await Task.Yield(); yield return _items.AsReadOnly(); }", false)]
     [InlineData("public async Task<object> Get() { await Task.Yield(); return _items; }", true)]
+    [InlineData("public async Task<object> Get() => await Task.FromResult<object>(_items);", true)]
+    [InlineData("public async Task<object> Get() => await Task.FromResult<object>(_items.AsReadOnly());", false)]
+    [InlineData("public async Task<object> Get() => await Task.FromResult<object>(_items).ConfigureAwait(false);", true)]
+    [InlineData("public async Task<object> Get() => await new ValueTask<object>(_items.AsReadOnly()).ConfigureAwait(false);", false)]
+    [InlineData("public async Task<List<Id>> Get() => await Task.FromResult(_items);", true)]
+    [InlineData("public Task<object> Get() => new ValueTask<object>(_items).AsTask();", true)]
     [InlineData("public IReadOnlyCollection<Id> this[int index] { get { return _items; } }", true)]
     [InlineData("public IReadOnlyCollection<Id> this[int index] => _items.AsReadOnly();", false)]
     [InlineData("public object Get() { object Local() => _items; return Local().GetHashCode(); }", false)]
@@ -454,6 +463,7 @@ public sealed class DomainStateAnalyzerTests
                 public IReadOnlyCollection<Id>? Items { get; private set; }
                 public void Update() { (Items, _) = new object(); }
                 public object Get() => Unknown;
+                public object BrokenInitializer() => new Holder<object> { Unknown = { 0 } };
                 public object Handler() => M;
                 private static void M() { }
             }

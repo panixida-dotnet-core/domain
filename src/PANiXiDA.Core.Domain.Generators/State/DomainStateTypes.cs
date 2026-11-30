@@ -60,6 +60,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> readOnlyInterfaces = ResolveTypes(compilation, ReadOnlyInterfaceNames);
     private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, ["System.ReadOnlySpan`1", "System.ReadOnlyMemory`1"]);
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
+    private readonly HashSet<ISymbol> taskTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task`1", "System.Threading.Tasks.ValueTask`1"]);
     private readonly HashSet<ISymbol> erasedTypes = new(SymbolEqualityComparer.Default)
     {
         compilation.DynamicType,
@@ -122,6 +123,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool HasErasedType(ITypeSymbol type)
     {
         return erasedTypes.Contains(type) || GetTypeArguments(type).Any(HasErasedType);
+    }
+
+    internal bool IsTaskType(INamedTypeSymbol type)
+    {
+        return taskTypes.Contains(type.OriginalDefinition);
     }
 
     internal static IEnumerable<ITypeSymbol> GetTypeArguments(ITypeSymbol type)
