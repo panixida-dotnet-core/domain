@@ -17,37 +17,37 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
     private const string Category = "DomainState";
 
     private static readonly DiagnosticDescriptor AggregateState = new(
-        "PANDOM001",
+        "PDOMAIN001",
         "Aggregate state must use domain types",
         "Aggregate member '{0}' must store only value objects, strongly typed IDs, enumerations, or entities",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor EntityState = new(
-        "PANDOM002",
+        "PDOMAIN002",
         "Entity state must use domain values",
         "Entity member '{0}' must store only value objects, strongly typed IDs, or enumerations",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor WritableState = new(
-        "PANDOM003",
+        "PDOMAIN003",
         "Domain state must be encapsulated",
         "Domain member '{0}' {1}",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor MutableCollection = new(
-        "PANDOM004",
+        "PDOMAIN004",
         "Public domain collections must use read-only types",
         "Public domain member '{0}' declares a mutable collection type",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor UnprotectedCollection = new(
-        "PANDOM005",
+        "PDOMAIN005",
         "Exposed domain collections must be protected",
         "Domain member '{0}' must expose collections through a standard read-only view, immutable collection, or frozen collection",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NestedAggregate = new(
-        "PANDOM006",
+        "PDOMAIN006",
         "Aggregate roots cannot store aggregate roots",
         "Aggregate member '{0}' must reference aggregate roots by ID",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);

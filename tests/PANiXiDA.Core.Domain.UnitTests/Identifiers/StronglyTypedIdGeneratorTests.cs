@@ -64,9 +64,9 @@ public sealed class StronglyTypedIdGeneratorTests
     }
 
     [Theory(DisplayName = "Identifier generation reports types that cannot be extended from another file")]
-    [InlineData("public class Container", "public readonly partial record struct Id", "PANID001", "Container")]
-    [InlineData("file partial class Container", "public readonly partial record struct Id", "PANID002", "Container")]
-    [InlineData("", "file readonly partial record struct Id", "PANID002", "Id")]
+    [InlineData("public class Container", "public readonly partial record struct Id", "PDOMAIN301", "Container")]
+    [InlineData("file partial class Container", "public readonly partial record struct Id", "PDOMAIN302", "Container")]
+    [InlineData("", "file readonly partial record struct Id", "PDOMAIN302", "Id")]
     public void Generate_WithInvalidDeclaration_ReportsDiagnostic(
         string container,
         string declaration,

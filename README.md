@@ -22,7 +22,7 @@ dotnet add package PANiXiDA.Core.Domain
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="PANiXiDA.Core.Domain" Version="4.2.*" />
+  <PackageReference Include="PANiXiDA.Core.Domain" Version="5.0.*" />
 </ItemGroup>
 ```
 
@@ -67,6 +67,21 @@ validation are written manually.
 With project references, also reference the generator project as an analyzer with
 `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
 
+### Diagnostic IDs in 5.0
+
+The generators use the `PDOMAIN` prefix in version 5.0. Replace the old IDs in
+`.editorconfig`, `NoWarn`, and source suppressions when upgrading.
+
+| ID in 4.x | ID in 5.0 |
+| --- | --- |
+| `PANENUM001` | `PDOMAIN101` |
+| `PANENUM002` | `PDOMAIN102` |
+| `PANVO001` | `PDOMAIN201` |
+| `PANVO002` | `PDOMAIN202` |
+| `PANVO003` | `PDOMAIN203` |
+| `PANID001` | `PDOMAIN301` |
+| `PANID002` | `PDOMAIN302` |
+
 ## Domain State Diagnostics
 
 The package includes a C# analyzer for concrete classes implementing `IEntity`
@@ -75,12 +90,12 @@ these types. The diagnostics are enabled as warnings by default.
 
 | ID | Rule |
 | --- | --- |
-| `PANDOM001` | Aggregate instance fields store value objects, strongly typed IDs, enumerations, entities, or collections of these types. |
-| `PANDOM002` | Entity instance fields store value objects, strongly typed IDs, enumerations, or collections of these types. |
-| `PANDOM003` | Exposed state is read-only to callers. In source, instance auto-properties and properties with setters use a public getter and a private setter. Computed properties, readonly fields, and readonly ref returns are allowed. Inherited getters from referenced assemblies do not require a new setter. |
-| `PANDOM004` | Public fields, properties, and return types declare collections through read-only interfaces or standard read-only, immutable, or frozen types. This also applies within generic return types. |
-| `PANDOM005` | Exposed collection values use a standard read-only wrapper, immutable or frozen collection, or read-only memory view. The analyzer inspects initializers, assignments to exposed storage, returns, and yielded values in source, including nested collection payloads. |
-| `PANDOM006` | Aggregate instance fields reference other aggregate roots by strongly typed ID, including when the field is an array or generic type. |
+| `PDOMAIN001` | Aggregate instance fields store value objects, strongly typed IDs, enumerations, entities, or collections of these types. |
+| `PDOMAIN002` | Entity instance fields store value objects, strongly typed IDs, enumerations, or collections of these types. |
+| `PDOMAIN003` | Exposed state is read-only to callers. In source, instance auto-properties and properties with setters use a public getter and a private setter. Computed properties, readonly fields, and readonly ref returns are allowed. Inherited getters from referenced assemblies do not require a new setter. |
+| `PDOMAIN004` | Public fields, properties, and return types declare collections through read-only interfaces or standard read-only, immutable, or frozen types. This also applies within generic return types. |
+| `PDOMAIN005` | Exposed collection values use a standard read-only wrapper, immutable or frozen collection, or read-only memory view. The analyzer inspects initializers, assignments to exposed storage, returns, and yielded values in source, including nested collection payloads. |
+| `PDOMAIN006` | Aggregate instance fields reference other aggregate roots by strongly typed ID, including when the field is an array or generic type. |
 
 A read-only interface can hide mutable storage. For example, a property
 declared as `IReadOnlyList<T>` can return `_items.AsReadOnly()` or an immutable

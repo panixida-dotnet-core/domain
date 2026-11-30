@@ -13,7 +13,7 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
     private const string EnumerationMetadataName = "PANiXiDA.Core.Domain.Enumerations.Enumeration`1";
 
     private static readonly DiagnosticDescriptor PartialRequired = new(
-        "PANENUM001",
+        "PDOMAIN101",
         "Enumeration generation requires partial types",
         "Type '{0}' must be partial to generate enumeration values",
         "Enumeration",
@@ -22,7 +22,7 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
         description: "The enumeration and all containing types must be partial so generated code can access their fields.");
 
     private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
-        "PANENUM002",
+        "PDOMAIN102",
         "File-local types cannot contain generated enumerations",
         "Type '{0}' must not be file-local to generate enumeration values",
         "Enumeration",

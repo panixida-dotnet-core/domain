@@ -14,7 +14,7 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
     private const string IdentifierMetadataName = "PANiXiDA.Core.Domain.Identifiers.IStronglyTypedId";
 
     private static readonly DiagnosticDescriptor PartialRequired = new(
-        "PANID001",
+        "PDOMAIN301",
         "Identifier generation requires partial types",
         "Type '{0}' must be partial to generate the identifier string representation",
         IdentifierName,
@@ -22,7 +22,7 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
         isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
-        "PANID002",
+        "PDOMAIN302",
         "File-local types cannot contain generated identifiers",
         "Type '{0}' must not be file-local to generate the identifier string representation",
         IdentifierName,

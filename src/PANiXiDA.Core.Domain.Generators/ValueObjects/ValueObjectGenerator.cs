@@ -17,17 +17,17 @@ public sealed class ValueObjectGenerator : IIncrementalGenerator
     private const string ValueObjectMetadataName = "PANiXiDA.Core.Domain.ValueObjects.ValueObject";
 
     private static readonly DiagnosticDescriptor PartialRequired = new(
-        "PANVO001", "Value object generation requires partial types",
+        "PDOMAIN201", "Value object generation requires partial types",
         "Type '{0}' must be partial to generate value object methods",
         ValueObjectName, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
-        "PANVO002", "File-local types cannot contain generated value objects",
+        "PDOMAIN202", "File-local types cannot contain generated value objects",
         "Type '{0}' must not be file-local to generate value object methods",
         ValueObjectName, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor ComponentsRequired = new(
-        "PANVO003", "Automatic equality requires stored properties",
+        "PDOMAIN203", "Automatic equality requires stored properties",
         "Type '{0}' has no public read-only or init-only auto-properties; implement GetEqualityComponents explicitly",
         ValueObjectName, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -44,8 +44,8 @@ public sealed class ValueObjectGenerator : IIncrementalGenerator
         {
             var descriptor = generation.DiagnosticId switch
             {
-                "PANVO002" => FileLocalUnsupported,
-                "PANVO003" => ComponentsRequired,
+                "PDOMAIN202" => FileLocalUnsupported,
+                "PDOMAIN203" => ComponentsRequired,
                 _ => PartialRequired
             };
             generation.Emit(productionContext, descriptor);

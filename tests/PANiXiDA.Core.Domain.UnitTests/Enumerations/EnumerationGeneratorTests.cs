@@ -228,9 +228,9 @@ public sealed class EnumerationGeneratorTests
     }
 
     [Theory(DisplayName = "Generator reports actionable diagnostics for unsupported declarations")]
-    [InlineData("public class Status", "PANENUM001", "Status")]
-    [InlineData("file partial class Status", "PANENUM002", "Status")]
-    [InlineData("public class Container { public partial class Status", "PANENUM001", "Container")]
+    [InlineData("public class Status", "PDOMAIN101", "Status")]
+    [InlineData("file partial class Status", "PDOMAIN102", "Status")]
+    [InlineData("public class Container { public partial class Status", "PDOMAIN101", "Container")]
     public void Generate_WithUnsupportedDeclaration_ReportsDiagnostic(string declaration, string id, string typeName)
     {
         string source = declaration + "(int id, string name) : PANiXiDA.Core.Domain.Enumerations.Enumeration<Status>(id, name) { }"
@@ -423,7 +423,7 @@ public sealed class EnumerationGeneratorTests
         const string original = "public class Status(int id, string name) : PANiXiDA.Core.Domain.Enumerations.Enumeration<Status>(id, name) { }";
         var compilation = CreateCompilation(original);
         GeneratorDriver driver = CreateDriver().RunGenerators(compilation, TestContext.Current.CancellationToken);
-        driver.GetRunResult().Diagnostics.Should().ContainSingle().Which.Id.Should().Be("PANENUM001");
+        driver.GetRunResult().Diagnostics.Should().ContainSingle().Which.Id.Should().Be("PDOMAIN101");
         var corrected = CSharpSyntaxTree.ParseText(original.Replace("public class", "public partial class", StringComparison.Ordinal),
             ParseOptions, "Source0.cs", cancellationToken: TestContext.Current.CancellationToken);
         var updated = compilation.ReplaceSyntaxTree(compilation.SyntaxTrees.Single(), corrected);

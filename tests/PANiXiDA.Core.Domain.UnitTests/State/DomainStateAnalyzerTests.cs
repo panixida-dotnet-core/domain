@@ -75,21 +75,21 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("IAggregateRoot", "private Dictionary<Id, Child> _children = [];", "")]
     [InlineData("IAggregateRoot", "private IReadOnlyList<Child[]> _children = [];", "")]
     [InlineData("IAggregateRoot", "private Id[,] _ids = new Id[0, 0];", "")]
-    [InlineData("IAggregateRoot", "public string Name { get; private set; } = string.Empty;", "PANDOM001")]
-    [InlineData("IAggregateRoot", "private IEnumerable _items = Array.Empty<Id>();", "PANDOM001")]
-    [InlineData("IAggregateRoot", "private List<List<int>> _values = [];", "PANDOM001")]
-    [InlineData("IAggregateRoot", "private OtherRoot _other = new();", "PANDOM006")]
-    [InlineData("IAggregateRoot", "private OtherRoot[] _others = [];", "PANDOM006")]
-    [InlineData("IAggregateRoot", "private List<OtherRoot[,]> _others = [];", "PANDOM006")]
-    [InlineData("IAggregateRoot", "private Task<OtherRoot> _other = Task.FromResult(new OtherRoot());", "PANDOM006")]
-    [InlineData("IAggregateRoot", "private Dictionary<Id, IAggregateRoot> _others = [];", "PANDOM006")]
-    [InlineData("IAggregateRoot", "private RootList _others = [];", "PANDOM006")]
+    [InlineData("IAggregateRoot", "public string Name { get; private set; } = string.Empty;", "PDOMAIN001")]
+    [InlineData("IAggregateRoot", "private IEnumerable _items = Array.Empty<Id>();", "PDOMAIN001")]
+    [InlineData("IAggregateRoot", "private List<List<int>> _values = [];", "PDOMAIN001")]
+    [InlineData("IAggregateRoot", "private OtherRoot _other = new();", "PDOMAIN006")]
+    [InlineData("IAggregateRoot", "private OtherRoot[] _others = [];", "PDOMAIN006")]
+    [InlineData("IAggregateRoot", "private List<OtherRoot[,]> _others = [];", "PDOMAIN006")]
+    [InlineData("IAggregateRoot", "private Task<OtherRoot> _other = Task.FromResult(new OtherRoot());", "PDOMAIN006")]
+    [InlineData("IAggregateRoot", "private Dictionary<Id, IAggregateRoot> _others = [];", "PDOMAIN006")]
+    [InlineData("IAggregateRoot", "private RootList _others = [];", "PDOMAIN006")]
     [InlineData("IEntity", "private Name[] _names = [];", "")]
     [InlineData("IEntity", "private Choice _choice = new();", "")]
-    [InlineData("IEntity", "private Child _child = new();", "PANDOM002")]
-    [InlineData("IEntity", "private HashSet<Child> _children = [];", "PANDOM002")]
-    [InlineData("IEntity", "private OtherRoot _other = new();", "PANDOM002")]
-    [InlineData("IEntity", "private int _count;", "PANDOM002")]
+    [InlineData("IEntity", "private Child _child = new();", "PDOMAIN002")]
+    [InlineData("IEntity", "private HashSet<Child> _children = [];", "PDOMAIN002")]
+    [InlineData("IEntity", "private OtherRoot _other = new();", "PDOMAIN002")]
+    [InlineData("IEntity", "private int _count;", "PDOMAIN002")]
     public async Task Analyze_Should_CheckStateTypes_When_FieldIsDeclared(string contract, string member, string expected)
     {
         var declaration = contract == "IAggregateRoot" ? "Model() : AggregateRoot<Id>(default)" : "Model : IEntity";
@@ -141,7 +141,7 @@ public sealed class DomainStateAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(CreateCompilation(source));
 
-        Assert.Equal(reports ? ["PANDOM003"] : [], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(reports ? ["PDOMAIN003"] : [], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "Public collection diagnostics identify writable collection signatures when types are nested")]
@@ -175,7 +175,7 @@ public sealed class DomainStateAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(CreateCompilation(source));
 
-        Assert.Equal(reports ? ["PANDOM004"] : [], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(reports ? ["PDOMAIN004"] : [], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "Exposed collection diagnostics look past the declared type when return expressions vary")]
@@ -248,7 +248,7 @@ public sealed class DomainStateAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(CreateCompilation(source));
 
-        Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PANDOM005"));
+        Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"));
     }
 
     [Fact(DisplayName = "Captured primary constructor parameters are checked when the compiler stores their values")]
@@ -263,7 +263,7 @@ public sealed class DomainStateAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(compilation);
 
-        Assert.Equal("PANDOM002", Assert.Single(diagnostics).Id);
+        Assert.Equal("PDOMAIN002", Assert.Single(diagnostics).Id);
     }
 
     [Fact(DisplayName = "One diagnostic uses each source location when two derived entities share an invalid base")]
@@ -284,8 +284,8 @@ public sealed class DomainStateAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(compilation);
 
-        Assert.Equal(3, diagnostics.Count(diagnostic => diagnostic.Id == "PANDOM003"));
-        Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PANDOM005");
+        Assert.Equal(3, diagnostics.Count(diagnostic => diagnostic.Id == "PDOMAIN003"));
+        Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PDOMAIN005");
         Assert.All(diagnostics, diagnostic => Assert.Equal("Model.cs", diagnostic.Location.SourceTree?.FilePath));
     }
 
@@ -314,7 +314,7 @@ public sealed class DomainStateAnalyzerTests
         Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage().Contains("Borrow", StringComparison.Ordinal));
         Assert.All(diagnostics, diagnostic =>
         {
-            Assert.Equal("PANDOM003", diagnostic.Id);
+            Assert.Equal("PDOMAIN003", diagnostic.Id);
             Assert.Equal("Model.cs", diagnostic.Location.SourceTree?.FilePath);
         });
     }
