@@ -50,6 +50,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ITupleOperation tuple => tuple.Elements.Any(ExposesUnprotectedCollection),
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
+            IArrayElementReferenceOperation element => ExposesArrayElement(element),
             IPropertyReferenceOperation property => !types.IsDefaultComparer(property.Property)
                 && (HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property)),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
@@ -59,6 +60,56 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICollectionExpressionOperation collection => ExposesCollectionExpression(collection),
             _ => HasUnprotectedType(operation.Type)
         };
+    }
+
+    private bool ExposesArrayElement(IArrayElementReferenceOperation access)
+    {
+        var source = ResolveConditionalAccess(access.ArrayReference);
+        if (access.Indices.IsEmpty)
+        {
+            return HasUnprotectedType(access.Type);
+        }
+
+        if (source is IArrayCreationOperation creation)
+        {
+            return creation.Initializer is { } initializer && ExposesArrayInitializer(initializer, access.Indices, 0);
+        }
+
+        if (GetCollectionExpression(source) is { } literal)
+        {
+            return literal.Elements.Any(element => element is ISpreadOperation)
+                ? literal.Elements.Any(ExposesCopiedElement)
+                : SelectArrayElements(literal.Elements, access.Indices[0]).Any(ExposesUnprotectedCollection);
+        }
+
+        return HasUnprotectedType(access.Type);
+    }
+
+    private bool ExposesArrayInitializer(
+        IArrayInitializerOperation initializer, ImmutableArray<IOperation> indices, int dimension)
+    {
+        return SelectArrayElements(initializer.ElementValues, indices[dimension]).Any(element =>
+            element is IArrayInitializerOperation nested && dimension + 1 < indices.Length
+                ? ExposesArrayInitializer(nested, indices, dimension + 1)
+                : ExposesUnprotectedCollection(element));
+    }
+
+    private static IEnumerable<IOperation> SelectArrayElements(ImmutableArray<IOperation> values, IOperation index)
+    {
+        if (!index.ConstantValue.HasValue)
+        {
+            return values;
+        }
+
+        var position = index.ConstantValue.Value switch
+        {
+            int value => (long)value,
+            uint value => value,
+            long value => value,
+            ulong value when value <= long.MaxValue => (long)value,
+            _ => -1
+        };
+        return position >= 0 && position < values.Length ? [values[(int)position]] : [];
     }
 
     private bool ExposesCollectionExpression(ICollectionExpressionOperation collection)
@@ -186,12 +237,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [];
         }
 
-        var literal = operation switch
-        {
-            ICollectionExpressionOperation expression => expression,
-            IConversionOperation { OperatorMethod: null, Operand: ICollectionExpressionOperation expression } => expression,
-            _ => null
-        };
+        var literal = GetCollectionExpression(operation);
         if (literal is not null && SymbolEqualityComparer.Default.Equals(operation!.Type, collectionType)
             && literal.Elements.All(element => element is not ISpreadOperation))
         {
@@ -241,6 +287,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             default:
                 return null;
         }
+    }
+
+    private static ICollectionExpressionOperation? GetCollectionExpression(IOperation? operation)
+    {
+        return operation switch
+        {
+            ICollectionExpressionOperation expression => expression,
+            IConversionOperation { OperatorMethod: null, Operand: ICollectionExpressionOperation expression } => expression,
+            _ => null
+        };
     }
 
     private static IOperation GetArgument(IInvocationOperation invocation, int ordinal)
