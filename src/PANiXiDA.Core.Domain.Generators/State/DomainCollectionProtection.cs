@@ -51,8 +51,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
             IArrayElementReferenceOperation element => ExposesArrayElement(element),
-            IPropertyReferenceOperation property => !types.IsDefaultComparer(property.Property)
-                && (HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property)),
+            IPropertyReferenceOperation property => ExposesProperty(property),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
             IAnonymousObjectCreationOperation anonymous => anonymous.Initializers
                 .OfType<ISimpleAssignmentOperation>().Any(initializer => ExposesUnprotectedCollection(initializer.Value)),
@@ -60,6 +59,75 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICollectionExpressionOperation collection => ExposesCollectionExpression(collection),
             _ => HasUnprotectedType(operation.Type)
         };
+    }
+
+    private bool ExposesProperty(IPropertyReferenceOperation property)
+    {
+        if (property.Arguments.Length == 1 && property.Instance is { } receiver && IsListIndexer(property.Property))
+        {
+            return ReadListElements(receiver) is { } elements
+                ? SelectIndexedElements(elements, property.Arguments[0].Value).Any(ExposesUnprotectedCollection)
+                : HasUnprotectedType(property.Type) || ExposesCopiedElements(receiver);
+        }
+
+        return !types.IsDefaultComparer(property.Property)
+            && (HasUnprotectedType(property.Type) || ExposesMemorySpanElements(property));
+    }
+
+    private bool IsListIndexer(IPropertySymbol property)
+    {
+        var type = property.ContainingType;
+        return property.IsIndexer && type.Arity == 1 && property.Parameters.Length == 1
+            && property.OriginalDefinition.Parameters[0].Type.SpecialType == SpecialType.System_Int32
+            && (types.IsImmutableCollectionType(type) || types.IsListType(type)
+                || types.IsReadOnlyWrapper(type) || types.IsReadOnlyCollectionInterface(type));
+    }
+
+    private List<IOperation>? ReadListElements(IOperation source)
+    {
+        source = ResolveConditionalAccess(source);
+        if (GetCollectionExpression(source) is { } literal && literal.Elements.All(element => element is not ISpreadOperation))
+        {
+            return literal.Elements.ToList();
+        }
+
+        return source switch
+        {
+            IConversionOperation { OperatorMethod: null } conversion => ReadListElements(conversion.Operand),
+            IArrayCreationOperation { Type: IArrayTypeSymbol { Rank: 1 }, Initializer: { } initializer } =>
+                initializer.ElementValues.ToList(),
+            IInvocationOperation invocation when IsReadOnlyWrapperFactory(invocation.TargetMethod) =>
+                ReadListElements(invocation.Instance ?? invocation.Arguments[0].Value),
+            IObjectCreationOperation { Type: INamedTypeSymbol type } creation
+                when type.Arity == 1 && (types.IsListType(type) || types.IsReadOnlyWrapper(type)) =>
+                ReadListConstructorElements(creation),
+            { Type: INamedTypeSymbol type } when types.IsImmutableCollectionType(type) =>
+                ReadIndexedElements(source, type),
+            _ => null
+        };
+    }
+
+    private List<IOperation>? ReadListConstructorElements(IObjectCreationOperation creation)
+    {
+        var source = creation.Arguments.FirstOrDefault(argument => argument.Parameter is { Type: var type } && types.IsCollection(type));
+        var elements = source is null ? [] : ReadListElements(source.Value);
+        if (elements is null || creation.Initializer is null)
+        {
+            return elements;
+        }
+
+        foreach (var initializer in creation.Initializer.Initializers)
+        {
+            if (initializer is not IInvocationOperation { TargetMethod.Name: "Add", Arguments.Length: 1 } addition
+                || !types.IsListType(addition.TargetMethod.ContainingType))
+            {
+                return null;
+            }
+
+            elements.Add(addition.Arguments[0].Value);
+        }
+
+        return elements;
     }
 
     private bool ExposesArrayElement(IArrayElementReferenceOperation access)
@@ -79,7 +147,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             return literal.Elements.Any(element => element is ISpreadOperation)
                 ? literal.Elements.Any(ExposesCopiedElement)
-                : SelectArrayElements(literal.Elements, access.Indices[0]).Any(ExposesUnprotectedCollection);
+                : SelectIndexedElements(literal.Elements, access.Indices[0]).Any(ExposesUnprotectedCollection);
         }
 
         return HasUnprotectedType(access.Type);
@@ -88,13 +156,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesArrayInitializer(
         IArrayInitializerOperation initializer, ImmutableArray<IOperation> indices, int dimension)
     {
-        return SelectArrayElements(initializer.ElementValues, indices[dimension]).Any(element =>
+        return SelectIndexedElements(initializer.ElementValues, indices[dimension]).Any(element =>
             element is IArrayInitializerOperation nested && dimension + 1 < indices.Length
                 ? ExposesArrayInitializer(nested, indices, dimension + 1)
                 : ExposesUnprotectedCollection(element));
     }
 
-    private static IEnumerable<IOperation> SelectArrayElements(ImmutableArray<IOperation> values, IOperation index)
+    private static IEnumerable<IOperation> SelectIndexedElements(IReadOnlyList<IOperation> values, IOperation index)
     {
         if (!index.ConstantValue.HasValue)
         {
@@ -109,7 +177,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ulong value when value <= long.MaxValue => (long)value,
             _ => -1
         };
-        return position >= 0 && position < values.Length ? [values[(int)position]] : [];
+        return position >= 0 && position < values.Count ? [values[(int)position]] : [];
     }
 
     private bool ExposesCollectionExpression(ICollectionExpressionOperation collection)
