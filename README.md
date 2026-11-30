@@ -67,20 +67,17 @@ validation are written manually.
 With project references, also reference the generator project as an analyzer with
 `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
 
-### Diagnostic IDs in 5.0
+### Source Generator Diagnostics
 
-The generators use the `PDOMAIN` prefix in version 5.0. Replace the old IDs in
-`.editorconfig`, `NoWarn`, and source suppressions when upgrading.
-
-| ID in 4.x | ID in 5.0 |
+| ID | How to address it |
 | --- | --- |
-| `PANENUM001` | `PDOMAIN101` |
-| `PANENUM002` | `PDOMAIN102` |
-| `PANVO001` | `PDOMAIN201` |
-| `PANVO002` | `PDOMAIN202` |
-| `PANVO003` | `PDOMAIN203` |
-| `PANID001` | `PDOMAIN301` |
-| `PANID002` | `PDOMAIN302` |
+| `PDOMAIN101` | Declare the enumeration and all containing types as `partial`. |
+| `PDOMAIN102` | Remove the `file` modifier from the enumeration or its containing type. |
+| `PDOMAIN201` | Declare the generated value object and all containing types as `partial`. |
+| `PDOMAIN202` | Remove the `file` modifier from the generated value object or its containing type. |
+| `PDOMAIN203` | Use public read-only or init-only auto-properties for automatic equality, or implement `GetEqualityComponents()` explicitly. |
+| `PDOMAIN301` | Declare the generated identifier struct and all containing types as `partial`. |
+| `PDOMAIN302` | Remove the `file` modifier from the generated identifier struct or its containing type. |
 
 ## Domain State Diagnostics
 
