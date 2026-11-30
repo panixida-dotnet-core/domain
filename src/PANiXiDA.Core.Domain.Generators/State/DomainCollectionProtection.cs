@@ -120,9 +120,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                     || ExposesUnprotectedCollection(invocation.Instance!);
             }
 
-            if (method.Name is "SetItem" or "SetItems" or "Replace")
+            if (method.Name is "SetItem" or "SetItems" or "Replace" or "GetRange" or "Slice")
             {
-                return ExposesImmutableReplacement(invocation);
+                return ExposesImmutableUpdate(invocation);
             }
 
             if (ImmutableRemovingMethods.Contains(method.Name))
@@ -153,9 +153,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && (types.IsListType(method.ContainingType) || method.ContainingType.SpecialType == SpecialType.System_Array);
     }
 
-    private bool ExposesImmutableReplacement(IInvocationOperation invocation)
+    private bool ExposesImmutableUpdate(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (method.Name is "GetRange" or "Slice" && HasEmptyLength(invocation, lengthOrdinal: 1))
+        {
+            return types.ContainsMutableCollection(method.ReturnType);
+        }
+
         if (method.ContainingType.Arity == 1 && ReadIndexedElements(invocation, method.ContainingType) is { } elements)
         {
             return types.ContainsMutableCollection(method.ReturnType) || elements.Any(ExposesUnprotectedCollection);
@@ -207,7 +212,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 : null;
         }
 
-        if (method.Name is not ("Add" or "SetItem" or "Replace")
+        if (method.Name is not ("Add" or "SetItem" or "Replace" or "GetRange" or "Slice")
             || !SymbolEqualityComparer.Default.Equals(method.ContainingType, collectionType)
             || ReadIndexedElements(invocation.Instance, collectionType) is not { } elements)
         {
@@ -228,6 +233,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 && RefersToSameReadOnlyField(elements[0], GetArgument(invocation, 0)):
                 elements[0] = GetArgument(invocation, 1);
                 return elements;
+            case "GetRange" or "Slice" when invocation.Arguments.Length == 2
+                && GetArgument(invocation, 0).ConstantValue is { HasValue: true, Value: int start }
+                && GetArgument(invocation, 1).ConstantValue is { HasValue: true, Value: int length }
+                && start >= 0 && length >= 0 && start <= elements.Count - length:
+                return elements.GetRange(start, length);
             default:
                 return null;
         }
