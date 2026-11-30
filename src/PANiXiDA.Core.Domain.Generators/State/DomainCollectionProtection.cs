@@ -96,6 +96,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (IsReadOnlyWrapperFactory(method))
+        {
+            return types.ContainsMutableCollection(method.ReturnType)
+                || (invocation.Instance is { } receiver
+                    ? ExposesCopiedElements(receiver)
+                    : invocation.Arguments.Any(ExposesFactoryArgument));
+        }
+
         if (method.Name is "SetItem" or "SetItems" or "Replace" && types.IsImmutableCollectionType(method.ContainingType))
         {
             return ExposesImmutableReplacement(invocation);
@@ -118,9 +126,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return ExposesErasedPayload(method.ReturnType, invocation.Arguments)
-            || (method.Name == "AsReadOnly" && types.IsListType(method.ContainingType)
-                && ExposesCollectionElements(invocation.Instance!))
             || (RetainsReceiverPayload(method) && ExposesUnprotectedCollection(invocation.Instance!));
+    }
+
+    private bool IsReadOnlyWrapperFactory(IMethodSymbol method)
+    {
+        return method.Name == "AsReadOnly" && types.IsReadOnlyWrapper(method.ReturnType)
+            && (types.IsListType(method.ContainingType) || method.ContainingType.SpecialType == SpecialType.System_Array);
     }
 
     private bool ExposesImmutableReplacement(IInvocationOperation invocation)
@@ -231,10 +243,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IArrayCreationOperation { Initializer: { } initializer } =>
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
             ICollectionExpressionOperation collection => collection.Elements.Any(ExposesCopiedElement),
-            IInvocationOperation invocation when types.IsImmutableElementFactory(invocation.TargetMethod) =>
+            IObjectCreationOperation { Type: { } type } creation when types.RetainsConstructorElements(type) =>
+                ExposesCopiedConstructorElements(creation),
+            IInvocationOperation invocation when types.IsImmutableElementFactory(invocation.TargetMethod)
+                || IsReadOnlyWrapperFactory(invocation.TargetMethod) =>
                 ExposesInvocation(invocation),
             _ => ExposesCollectionElements(source)
         };
+    }
+
+    private bool ExposesCopiedConstructorElements(IObjectCreationOperation creation)
+    {
+        return ExposesInitializer(creation.Initializer) || creation.Arguments.Any(argument =>
+            argument.Parameter is { Type: var type } && types.IsCollection(type) && ExposesCopiedElements(argument.Value));
     }
 
     private bool ExposesCopiedElement(IOperation element)
@@ -489,6 +510,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
     {
         var type = creation.Type!;
+        if (types.IsReadOnlyWrapper(type))
+        {
+            return types.ContainsMutableCollection(type) || ExposesCopiedConstructorElements(creation);
+        }
+
         if (HasUnprotectedType(type) || ExposesInitializer(creation.Initializer, replaced))
         {
             return true;

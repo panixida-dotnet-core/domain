@@ -26,7 +26,6 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     private static readonly string[] ProtectedCollectionNames =
     [
-        .. ReadOnlyWrapperNames,
         "System.Collections.Frozen.FrozenSet`1",
         "System.Collections.Frozen.FrozenDictionary`2",
         .. ImmutableCollectionNames
@@ -34,7 +33,6 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     private static readonly string[] ElementRetainingCollectionNames =
     [
-        .. ReadOnlyWrapperNames,
         "System.Collections.Concurrent.ConcurrentBag`1",
         "System.Collections.Concurrent.ConcurrentDictionary`2",
         "System.Collections.Concurrent.ConcurrentQueue`1",
@@ -85,6 +83,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
         compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1");
     private readonly INamedTypeSymbol? keyValuePair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
     private readonly HashSet<ISymbol> protectedCollections = ResolveTypes(compilation, ProtectedCollectionNames);
+    private readonly HashSet<ISymbol> readOnlyWrappers = ResolveTypes(compilation, ReadOnlyWrapperNames);
     private readonly HashSet<ISymbol> elementRetainingCollections = ResolveTypes(compilation, ElementRetainingCollectionNames);
     private readonly HashSet<ISymbol> immutableCollections = ResolveTypes(compilation, ImmutableCollectionNames);
     private readonly HashSet<ISymbol> immutableFactories = ResolveTypes(compilation,
@@ -195,7 +194,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool RetainsConstructorElements(ITypeSymbol type)
     {
-        return IsMemoryView(type) || elementRetainingCollections.Contains(type.OriginalDefinition);
+        return IsMemoryView(type) || IsReadOnlyWrapper(type) || elementRetainingCollections.Contains(type.OriginalDefinition);
     }
 
     internal bool IsEnumerableCopy(IMethodSymbol method)
@@ -221,7 +220,12 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool IsProtectedCollectionType(ITypeSymbol type)
     {
-        return IsReadOnlyView(type) || protectedCollections.Contains(type.OriginalDefinition);
+        return IsReadOnlyView(type) || IsReadOnlyWrapper(type) || protectedCollections.Contains(type.OriginalDefinition);
+    }
+
+    internal bool IsReadOnlyWrapper(ITypeSymbol type)
+    {
+        return readOnlyWrappers.Contains(type.OriginalDefinition);
     }
 
     internal static IEnumerable<ITypeSymbol> GetTypeArguments(ITypeSymbol type)
