@@ -41,6 +41,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IObjectCreationOperation creation => HasUnprotectedType(creation.Type)
                 || ExposesErasedPayload(creation.Type!, creation.Arguments)
                 || ExposesInitializer(creation.Initializer),
+            IWithOperation copy => HasUnprotectedType(copy.Type) || ExposesInitializer(copy.Initializer),
             ICollectionExpressionOperation collection => HasUnprotectedType(collection.Type)
                 || collection.Elements.Any(ExposesElement),
             _ => HasUnprotectedType(operation.Type)
@@ -214,16 +215,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         };
     }
 
-    private static IOperation GetConditionalReceiver(IConditionalAccessInstanceOperation instance)
+    private static IOperation GetConditionalReceiver(IOperation child)
     {
         // Accesses nested in a receiver can still refer to an outer conditional access.
-        for (IOperation child = instance; ; child = child.Parent!)
-        {
-            if (child.Parent is IConditionalAccessOperation access && ReferenceEquals(access.WhenNotNull, child))
-            {
-                return access.Operation;
-            }
-        }
+        var parent = child.Parent!;
+        return parent is IConditionalAccessOperation access && ReferenceEquals(access.WhenNotNull, child)
+            ? access.Operation
+            : GetConditionalReceiver(parent);
     }
 
     private bool ExposesInvocationElements(IInvocationOperation invocation)

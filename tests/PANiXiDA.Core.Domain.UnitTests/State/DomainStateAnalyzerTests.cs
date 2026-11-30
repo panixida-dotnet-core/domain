@@ -60,6 +60,11 @@ public sealed class DomainStateAnalyzerTests
             public List<object> Values { get; } = [];
             public object[] Array { get; } = new object[1];
         }
+        public sealed record RecordBox(object Value)
+        {
+            public object Hidden { private get; init; } = 0;
+        }
+        public sealed record RecordBox<T>(T Value);
         public sealed class Holder<T>
         {
             public List<T> Values { get; } = [];
@@ -282,6 +287,11 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object> { [1] = 2 });", false)]
     [InlineData("public object Items => new Box<object> { Value = _items };", true)]
     [InlineData("public Box Items => new() { Value = _items };", true)]
+    [InlineData("public RecordBox Items => new RecordBox(1) with { Value = _items };", true)]
+    [InlineData("public RecordBox Items => new RecordBox(1) with { Value = _items.AsReadOnly() };", false)]
+    [InlineData("public RecordBox Items => new RecordBox(1) with { Hidden = _items };", false)]
+    [InlineData("public RecordBox<object> Items => new RecordBox<object>(1) with { Value = _items };", true)]
+    [InlineData("public RecordBox<List<Id>> Items => new RecordBox<List<Id>>(_items) with { };", true)]
     [InlineData("public Box Items => new() { Value = _items.AsReadOnly() };", false)]
     [InlineData("public Box Items => new() { Field = _items };", true)]
     [InlineData("public Box Items => new() { Hidden = _items };", false)]
