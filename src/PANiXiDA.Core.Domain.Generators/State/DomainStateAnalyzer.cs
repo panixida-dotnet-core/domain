@@ -414,52 +414,52 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 report(Diagnostic.Create(descriptor, location, name, reason));
             }
         }
-    }
 
-    private static ISymbol? GetExposedStorage(IOperation target)
-    {
-        return target switch
+        private static ISymbol? GetExposedStorage(IOperation target)
         {
-            IFieldReferenceOperation { Field: var field } when IsExposed(field) => field,
-            IPropertyReferenceOperation { Property: var property } when HasExposedGetter(property) && HasBackingField(property) => property,
-            _ => null
-        };
-    }
-
-    private static bool HasExposedGetter(IPropertySymbol property)
-    {
-        return property.GetMethod is { } getter && IsExposed(getter);
-    }
-
-    private static bool HasBackingField(IPropertySymbol property)
-    {
-        return property.ContainingType.GetMembers().OfType<IFieldSymbol>()
-            .Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property));
-    }
-
-    private static bool IsValueReturningMethod(IMethodSymbol method)
-    {
-        return !method.ReturnsVoid && method.MethodKind is MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation
-            or MethodKind.UserDefinedOperator or MethodKind.Conversion;
-    }
-
-    private static bool IsExposed(ISymbol member)
-    {
-        return member.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal
-            || member is IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
-            || member is IMethodSymbol { AssociatedSymbol: IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } };
-    }
-
-    private static bool IsWithinNestedCallable(IOperation operation)
-    {
-        for (var parent = operation.Parent; parent is not null; parent = parent.Parent)
-        {
-            if (parent is ILocalFunctionOperation or IAnonymousFunctionOperation)
+            return target switch
             {
-                return true;
-            }
+                IFieldReferenceOperation { Field: var field } when IsExposed(field) => field,
+                IPropertyReferenceOperation { Property: var property } when HasExposedGetter(property) && HasBackingField(property) => property,
+                _ => null
+            };
         }
 
-        return false;
+        private static bool HasExposedGetter(IPropertySymbol property)
+        {
+            return property.GetMethod is { } getter && IsExposed(getter);
+        }
+
+        private static bool HasBackingField(IPropertySymbol property)
+        {
+            return property.ContainingType.GetMembers().OfType<IFieldSymbol>()
+                .Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property));
+        }
+
+        private static bool IsValueReturningMethod(IMethodSymbol method)
+        {
+            return !method.ReturnsVoid && method.MethodKind is MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation
+                or MethodKind.UserDefinedOperator or MethodKind.Conversion;
+        }
+
+        private static bool IsExposed(ISymbol member)
+        {
+            return member.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal
+                || member is IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+                || member is IMethodSymbol { AssociatedSymbol: IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } };
+        }
+
+        private static bool IsWithinNestedCallable(IOperation operation)
+        {
+            for (var parent = operation.Parent; parent is not null; parent = parent.Parent)
+            {
+                if (parent is ILocalFunctionOperation or IAnonymousFunctionOperation)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 }

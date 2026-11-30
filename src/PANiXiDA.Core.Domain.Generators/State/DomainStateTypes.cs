@@ -6,12 +6,8 @@ namespace PANiXiDA.Core.Domain.Generators.State;
 
 internal sealed class DomainStateTypes(Compilation compilation)
 {
-    private static readonly string[] ProtectedCollectionNames =
+    private static readonly string[] ImmutableCollectionNames =
     [
-        "System.Collections.ObjectModel.ReadOnlyCollection`1",
-        "System.Collections.ObjectModel.ReadOnlyDictionary`2",
-        "System.Collections.ObjectModel.ReadOnlyObservableCollection`1",
-        "System.Collections.ObjectModel.ReadOnlySet`1",
         "System.Collections.Immutable.ImmutableArray`1",
         "System.Collections.Immutable.ImmutableList`1",
         "System.Collections.Immutable.ImmutableHashSet`1",
@@ -19,9 +15,18 @@ internal sealed class DomainStateTypes(Compilation compilation)
         "System.Collections.Immutable.ImmutableDictionary`2",
         "System.Collections.Immutable.ImmutableSortedDictionary`2",
         "System.Collections.Immutable.ImmutableQueue`1",
-        "System.Collections.Immutable.ImmutableStack`1",
+        "System.Collections.Immutable.ImmutableStack`1"
+    ];
+
+    private static readonly string[] ProtectedCollectionNames =
+    [
+        "System.Collections.ObjectModel.ReadOnlyCollection`1",
+        "System.Collections.ObjectModel.ReadOnlyDictionary`2",
+        "System.Collections.ObjectModel.ReadOnlyObservableCollection`1",
+        "System.Collections.ObjectModel.ReadOnlySet`1",
         "System.Collections.Frozen.FrozenSet`1",
-        "System.Collections.Frozen.FrozenDictionary`2"
+        "System.Collections.Frozen.FrozenDictionary`2",
+        .. ImmutableCollectionNames
     ];
 
     private static readonly string[] ReadOnlyInterfaceNames =
@@ -57,10 +62,12 @@ internal sealed class DomainStateTypes(Compilation compilation)
         compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1");
     private readonly INamedTypeSymbol? keyValuePair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
     private readonly HashSet<ISymbol> protectedCollections = ResolveTypes(compilation, ProtectedCollectionNames);
+    private readonly HashSet<ISymbol> immutableCollections = ResolveTypes(compilation, ImmutableCollectionNames);
     private readonly HashSet<ISymbol> readOnlyInterfaces = ResolveTypes(compilation, ReadOnlyInterfaceNames);
     private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, ["System.ReadOnlySpan`1", "System.ReadOnlyMemory`1"]);
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
     private readonly HashSet<ISymbol> taskTypes = ResolveTypes(compilation, ["System.Threading.Tasks.Task`1", "System.Threading.Tasks.ValueTask`1"]);
+    private readonly INamedTypeSymbol? listType = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
     private readonly HashSet<ISymbol> erasedTypes = new(SymbolEqualityComparer.Default)
     {
         compilation.DynamicType,
@@ -128,6 +135,21 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsTaskType(INamedTypeSymbol type)
     {
         return taskTypes.Contains(type.OriginalDefinition);
+    }
+
+    internal bool IsImmutableCollectionType(INamedTypeSymbol type)
+    {
+        return immutableCollections.Contains(type.OriginalDefinition);
+    }
+
+    internal bool IsListType(INamedTypeSymbol type)
+    {
+        return Matches(type, listType);
+    }
+
+    internal bool IsProtectedCollectionType(ITypeSymbol type)
+    {
+        return IsReadOnlyView(type) || protectedCollections.Contains(type.OriginalDefinition);
     }
 
     internal static IEnumerable<ITypeSymbol> GetTypeArguments(ITypeSymbol type)
@@ -228,7 +250,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private bool ContainsUnprotectedCollection(ITypeSymbol type, bool allowReadOnlyInterfaces)
     {
         if (IsCollection(type)
-            && !IsReadOnlyView(type) && !protectedCollections.Contains(type.OriginalDefinition)
+            && !IsProtectedCollectionType(type)
             && !(allowReadOnlyInterfaces && readOnlyInterfaces.Contains(type.OriginalDefinition)))
         {
             return true;

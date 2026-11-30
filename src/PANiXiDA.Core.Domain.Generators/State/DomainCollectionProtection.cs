@@ -7,6 +7,11 @@ namespace PANiXiDA.Core.Domain.Generators.State;
 
 internal sealed class DomainCollectionProtection(DomainStateTypes types)
 {
+    private static readonly HashSet<string> ImmutableAddingMethods = new(StringComparer.Ordinal)
+    {
+        "Add", "AddRange", "Insert", "InsertRange", "Enqueue", "Push", "Union", "Sort", "Reverse"
+    };
+
     internal bool ExposesUnprotectedCollection(IOperation operation)
     {
         if (operation.ConstantValue is { HasValue: true, Value: null })
@@ -40,8 +45,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var method = invocation.TargetMethod;
         return HasUnprotectedType(method.ReturnType)
             || ExposesErasedPayload(method.ReturnType, invocation.Arguments)
-            || (method.Name is "ConfigureAwait" or "AsTask" && types.IsTaskType(method.ContainingType)
-                && ExposesUnprotectedCollection(invocation.Instance!));
+            || (method.Name == "AsReadOnly" && types.IsListType(method.ContainingType)
+                && ExposesCollectionElements(invocation.Instance!))
+            || (RetainsReceiverPayload(method) && ExposesUnprotectedCollection(invocation.Instance!));
+    }
+
+    private bool RetainsReceiverPayload(IMethodSymbol method)
+    {
+        return method.Name is "ConfigureAwait" or "AsTask" && types.IsTaskType(method.ContainingType)
+            || ImmutableAddingMethods.Contains(method.Name) && types.IsImmutableCollectionType(method.ContainingType);
     }
 
     internal bool ExposesUnprotectedProjection(ITypeSymbol source, ITypeSymbol target, IMethodSymbol? operatorMethod)
@@ -104,9 +116,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return operation switch
         {
             IConversionOperation { OperatorMethod: null } conversion => ExposesCollectionElements(conversion.Operand),
+            IConditionalOperation conditional => ExposesCollectionElements(conditional.WhenTrue)
+                || ExposesCollectionElements(conditional.WhenFalse!),
+            ICoalesceOperation coalesce => ExposesCollectionElements(coalesce.Value)
+                || ExposesCollectionElements(coalesce.WhenNull),
+            ISwitchExpressionOperation switchExpression => switchExpression.Arms.Any(arm => ExposesCollectionElements(arm.Value)),
             ICollectionExpressionOperation collection => collection.Elements.Any(ExposesElement),
             IArrayCreationOperation { Initializer: { } initializer } =>
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
+            IInvocationOperation invocation when types.IsProtectedCollectionType(invocation.TargetMethod.ReturnType) =>
+                ExposesInvocation(invocation),
             IObjectCreationOperation creation => ExposesInitializer(creation.Initializer)
                 || types.IsMemoryView(creation.Type!) && creation.Arguments
                     .Select(argument => argument.Value)

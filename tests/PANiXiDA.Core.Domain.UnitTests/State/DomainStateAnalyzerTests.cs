@@ -49,6 +49,8 @@ public sealed class DomainStateAnalyzerTests
         {
             public List<T> Values { get; } = [];
             public Box<object> ConfigureAwait() => new();
+            public Box<object> Add(T value) => new();
+            public Box<object> AsReadOnly() => new();
         }
 
         public interface IView
@@ -239,6 +241,13 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => ImmutableArray.Create<object>(_items);", true)]
     [InlineData("public object Items => Array.AsReadOnly<object>(new object[] { 1 });", false)]
     [InlineData("public object Items => Array.AsReadOnly<object>(new object[] { _items });", true)]
+    [InlineData("public ReadOnlyCollection<object> Get(bool flag) => Array.AsReadOnly(flag ? new object[] { _items } : new object[] { 1 });", true)]
+    [InlineData("public ReadOnlyCollection<object> Get(bool flag) => Array.AsReadOnly(flag ? new object[] { 1 } : new object[] { _items });", true)]
+    [InlineData("public ReadOnlyCollection<object> Get(bool flag) => Array.AsReadOnly(flag ? new object[] { 1 } : new object[] { 2 });", false)]
+    [InlineData("public object Items => Array.AsReadOnly((object[]?)new object[] { _items } ?? new object[] { 1 });", true)]
+    [InlineData("public ReadOnlyCollection<object> Get(object[]? source) => Array.AsReadOnly(source ?? new object[] { _items });", true)]
+    [InlineData("public ReadOnlyCollection<object> Get(object[]? source) => Array.AsReadOnly(source ?? new object[] { 1 });", false)]
+    [InlineData("public ReadOnlyCollection<object> Get(int value) => Array.AsReadOnly(value switch { 0 => new object[] { 1 }, _ => new object[] { _items } });", true)]
     [InlineData("public object Items => Array.AsReadOnly<object>(new List<Id>[] { _items });", true)]
     [InlineData("public ReadOnlyCollection<object> Get(object[] source) => Array.AsReadOnly(source);", false)]
     [InlineData("public object Items => new ReadOnlyCollection<object>(new List<object> { _items });", true)]
@@ -253,6 +262,17 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => new Holder<object> { Values = { 1 } };", false)]
     [InlineData("public object Items => new Holder<object> { Values = { _items } };", true)]
     [InlineData("public object Items => new Holder<object> { Values = { _items } }.ConfigureAwait();", false)]
+    [InlineData("public object Items => new Holder<object> { Values = { _items } }.Add(1);", false)]
+    [InlineData("public object Items => new Holder<object> { Values = { _items } }.AsReadOnly();", false)]
+    [InlineData("public ReadOnlyCollection<object> Items => new List<object> { _items }.AsReadOnly();", true)]
+    [InlineData("public ReadOnlyCollection<object> Items => new List<object> { 1 }.AsReadOnly();", false)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Add(1);", true)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Reverse();", true)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(1).Add(2);", false)]
+    [InlineData("public ImmutableList<object> Items => ImmutableList<object>.Empty.Add(_items).Clear();", false)]
+    [InlineData("public ImmutableQueue<object> Items => ImmutableQueue<object>.Empty.Enqueue(_items).Enqueue(1);", true)]
+    [InlineData("public ReadOnlyCollection<object> Items => Array.AsReadOnly<object>([.. ImmutableList<object>.Empty.Add(_items)]);", true)]
+    [InlineData("public ReadOnlyCollection<object> Get(List<object> source) => Array.AsReadOnly(source.ToArray());", false)]
     [InlineData("public object Items => new Holder<object>();", false)]
     [InlineData("public IReadOnlyCollection<Id> Items => [];", true)]
     [InlineData("public ImmutableArray<Id> Items => [default];", false)]
