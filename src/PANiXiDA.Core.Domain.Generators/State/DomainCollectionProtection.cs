@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Domain.Generators.State;
@@ -135,6 +136,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesUnprotectedCollection(assigned);
         }
 
+        if (ReadRecordProperty(property) is { } positional)
+        {
+            return ExposesUnprotectedCollection(positional);
+        }
+
         if (property.Instance is { } pair && types.IsKeyValuePair(property.Property.ContainingType)
             && ReadKeyValuePairMember(pair, property.Property.Name == "Key" ? 0 : 1) is { } member)
         {
@@ -202,6 +208,41 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         return creation.Initializers.OfType<ISimpleAssignmentOperation>().Any(assignment =>
             IsRetainedInitializerMember(assignment.Target, replaced) && ExposesUnprotectedCollection(assignment.Value));
+    }
+
+    private static IOperation? ReadRecordProperty(IPropertyReferenceOperation property)
+    {
+        return property.Instance is { } receiver && property.Property.ContainingType.IsRecord
+            && property.Property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax)
+            ? ReadRecordMember(receiver, property.Property)
+            : null;
+    }
+
+    private static IOperation? ReadRecordMember(IOperation receiver, IPropertySymbol member)
+    {
+        receiver = ResolveConditionalAccess(receiver);
+        if (receiver is IConversionOperation { OperatorMethod: null } conversion)
+        {
+            return ReadRecordMember(conversion.Operand, member);
+        }
+
+        if (!SymbolEqualityComparer.Default.Equals(receiver.Type, member.ContainingType))
+        {
+            return null;
+        }
+
+        return receiver switch
+        {
+            IObjectCreationOperation creation => (creation.Initializer is { } initializer
+                ? ReadAssignedMember(initializer.Initializers, member.Name) : null)
+                ?? creation.Arguments.FirstOrDefault(argument =>
+                    SymbolEqualityComparer.Default.Equals(GetPositionalProperty(argument.Parameter), member))?.Value,
+            IWithOperation copy => ReadAssignedMember(copy.Initializer.Initializers, member.Name)
+                ?? ReadRecordMember(copy.Operand, member),
+            IPropertyReferenceOperation property when ReadRecordProperty(property) is { } value =>
+                ReadRecordMember(value, member),
+            _ => null
+        };
     }
 
     private IOperation? ReadKeyValuePairMember(IOperation receiver, int ordinal)
@@ -452,6 +493,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 [],
             IInvocationOperation invocation when types.IsEnumerableConcatenation(invocation.TargetMethod) =>
                 ReadConcatenatedElements(invocation),
+            IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) =>
+                ReadConstantPredicate(GetArgument(invocation, 1)) switch
+                {
+                    true => ReadListElements(GetArgument(invocation, 0)),
+                    false => [],
+                    _ => null
+                },
             IInvocationOperation invocation when IsReadOnlyWrapperFactory(invocation.TargetMethod) =>
                 ReadListElements(invocation.Instance ?? invocation.Arguments[0].Value),
             IObjectCreationOperation { Type: INamedTypeSymbol type } creation
@@ -459,6 +507,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 ReadListConstructorElements(creation),
             _ => null
         };
+    }
+
+    private static bool? ReadConstantPredicate(IOperation predicate)
+    {
+        return predicate is IDelegateCreationOperation
+        {
+            Target: IAnonymousFunctionOperation { Body.Operations.Length: 1 } function
+        } && function.Body.Operations[0] is IReturnOperation
+        {
+            ReturnedValue.ConstantValue: { HasValue: true, Value: bool result }
+        } ? result : null;
     }
 
     private List<IOperation>? ReadConcatenatedElements(IInvocationOperation invocation)
@@ -948,6 +1007,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 ExposesCopiedElements(GetArgument(invocation, 0)) || (invocation.TargetMethod.Name == "Concat"
                     ? ExposesCopiedElements(GetArgument(invocation, 1))
                     : ExposesUnprotectedCollection(GetArgument(invocation, 1))),
+            IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) =>
+                ReadConstantPredicate(GetArgument(invocation, 1)) != false && ExposesCopiedElements(GetArgument(invocation, 0)),
             IInvocationOperation invocation when IsMemorySlice(invocation.TargetMethod) =>
                 ExposesSliceElements(invocation),
             IInvocationOperation invocation when types.IsMemoryProjection(invocation.TargetMethod) =>
