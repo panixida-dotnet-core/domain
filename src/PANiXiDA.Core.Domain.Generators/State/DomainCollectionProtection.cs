@@ -75,7 +75,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var method = invocation.TargetMethod;
         if (HasUnprotectedType(method.ReturnType))
         {
-            return true;
+            return !types.IsImmutableElementFactory(method) || types.ContainsMutableCollection(method.ReturnType)
+                || invocation.Arguments.Any(ExposesFactoryArgument);
         }
 
         if (IsMemorySlice(method))
@@ -92,6 +93,37 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             || (method.Name == "AsReadOnly" && types.IsListType(method.ContainingType)
                 && ExposesCollectionElements(invocation.Instance!))
             || (RetainsReceiverPayload(method) && ExposesUnprotectedCollection(invocation.Instance!));
+    }
+
+    private bool ExposesFactoryArgument(IArgumentOperation argument)
+    {
+        var parameterType = argument.Parameter?.OriginalDefinition.Type;
+        return parameterType is { TypeKind: not TypeKind.TypeParameter } && types.IsCollection(parameterType)
+            ? ExposesFactorySource(argument.Value)
+            : ExposesUnprotectedCollection(argument.Value);
+    }
+
+    private bool ExposesFactorySource(IOperation source)
+    {
+        source = ResolveConditionalAccess(source);
+        return source switch
+        {
+            IConversionOperation { IsImplicit: true } conversion
+                when conversion.OperatorMethod is null || IsStandardReadOnlyConversion(conversion.Type!, conversion.OperatorMethod)
+                => ExposesFactorySource(conversion.Operand),
+            IConditionalOperation conditional => ExposesFactorySource(conditional.WhenTrue)
+                || ExposesFactorySource(conditional.WhenFalse!),
+            ICoalesceOperation coalesce => ExposesFactorySource(coalesce.Value) || ExposesFactorySource(coalesce.WhenNull),
+            ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesFactorySource(arm.Value)),
+            IArrayCreationOperation { Initializer: { } initializer } =>
+                initializer.ElementValues.Any(ExposesUnprotectedCollection),
+            ICollectionExpressionOperation collection => collection.Elements.Any(element => element is ISpreadOperation spread
+                ? ExposesFactorySource(spread.Operand)
+                : ExposesUnprotectedCollection(element)),
+            IInvocationOperation invocation when types.IsImmutableElementFactory(invocation.TargetMethod) =>
+                ExposesInvocation(invocation),
+            _ => ExposesCollectionElements(source)
+        };
     }
 
     private bool RemovesOnlyAddedItem(IInvocationOperation removal)

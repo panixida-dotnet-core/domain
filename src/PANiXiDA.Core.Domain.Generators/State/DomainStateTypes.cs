@@ -81,6 +81,8 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> protectedCollections = ResolveTypes(compilation, ProtectedCollectionNames);
     private readonly HashSet<ISymbol> copyingCollections = ResolveTypes(compilation, CopyingCollectionNames);
     private readonly HashSet<ISymbol> immutableCollections = ResolveTypes(compilation, ImmutableCollectionNames);
+    private readonly HashSet<ISymbol> immutableFactories = ResolveTypes(compilation,
+        ImmutableCollectionNames.Select(name => name.Substring(0, name.IndexOf('`'))));
     private readonly HashSet<ISymbol> readOnlyInterfaces = ResolveTypes(compilation, ReadOnlyInterfaceNames);
     private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, ["System.ReadOnlySpan`1", "System.ReadOnlyMemory`1"]);
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
@@ -173,6 +175,16 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsImmutableCollectionType(INamedTypeSymbol type)
     {
         return immutableCollections.Contains(type.OriginalDefinition);
+    }
+
+    internal bool IsImmutableElementFactory(IMethodSymbol method)
+    {
+        // Selector overloads transform the source instead of copying its elements.
+        return method.Name is "Create" or "CreateRange"
+            && immutableFactories.Contains(method.ContainingType)
+            && method.ReturnType is INamedTypeSymbol result
+            && method.Arity == result.Arity
+            && IsImmutableCollectionType(result);
     }
 
     internal bool RetainsConstructorElements(ITypeSymbol type)
