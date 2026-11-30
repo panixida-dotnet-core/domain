@@ -201,6 +201,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
+        if (source is IInvocationOperation result && ReadBuilderSource(result) is { } original)
+        {
+            return ReadDictionaryEntries(original);
+        }
+
         if (IsFrameworkEmpty(source, type))
         {
             return ([], type.Name == "ImmutableDictionary");
@@ -423,6 +428,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (ReadBuilderSource(invocation) is { } original)
+        {
+            return types.ContainsMutableCollection(method.ReturnType) || ExposesUnprotectedCollection(original);
+        }
+
         if (types.IsEnumerableElementOperator(method))
         {
             return ExposesEnumerableElement(invocation);
@@ -480,6 +490,30 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         return ExposesErasedPayload(method.ReturnType, invocation.Arguments)
             || (IsTaskForwarder(method) && ExposesUnprotectedCollection(invocation.Instance!));
+    }
+
+    private IOperation? ReadBuilderSource(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        if (method.Name is not ("ToImmutable" or "MoveToImmutable" or "DrainToImmutable")
+            || method.ContainingType is not { Name: "Builder", ContainingType: { } collection }
+            || !types.IsImmutableCollectionType(collection)
+            || !SymbolEqualityComparer.Default.Equals(method.ReturnType, collection)
+            || invocation.Instance is not { } receiver)
+        {
+            return null;
+        }
+
+        return ResolveConditionalAccess(receiver) is IInvocationOperation
+        {
+            TargetMethod.Name: "ToBuilder",
+            Instance: { } original,
+            Arguments.IsEmpty: true
+        } toBuilder
+            && SymbolEqualityComparer.Default.Equals(toBuilder.TargetMethod.ContainingType, collection)
+            && SymbolEqualityComparer.Default.Equals(toBuilder.Type, method.ContainingType)
+                ? original
+                : null;
     }
 
     private bool ExposesEnumerableElement(IInvocationOperation invocation)
@@ -584,6 +618,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var method = invocation.TargetMethod;
+        if (ReadBuilderSource(invocation) is { } original)
+        {
+            return ReadIndexedElements(original, collectionType);
+        }
+
         if (types.IsImmutableElementFactory(method))
         {
             if (invocation.Arguments.Length == 1
