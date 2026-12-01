@@ -246,7 +246,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return arguments;
         }
 
-        // The eighth constructor argument holds the remaining tuple fields.
         var rest = ReadTupleElements(arguments[7]);
         var first = arguments.RemoveAt(7);
         return rest.IsDefault ? first : first.AddRange(rest);
@@ -452,7 +451,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && ResolveProjectionSource(outer) is IInvocationOperation { Arguments.Length: 8 } factory
             && types.IsReferenceTupleFactory(factory.TargetMethod))
         {
-            // Tuple.Create wraps its eighth argument in a one-item tuple.
             return GetArgument(factory, 7);
         }
 
@@ -733,7 +731,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
             if (!seen.Add((key.Type!, value)))
             {
-                // The selector overloads use Enumerable.ToDictionary and throw for duplicate keys.
                 return [];
             }
         }
@@ -1291,7 +1288,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 return elements;
             }
 
-            // The overload without an explicit value supplies default(T) at runtime.
             return invocation.Arguments.Length == 2 ? [GetArgument(invocation, 1)] : null;
         }
 
@@ -1964,7 +1960,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static ControlFlowGraph? ReadSelectorFlow(IAnonymousFunctionOperation selector)
     {
-        // Normal CFG successors do not account for all transfers to exception handlers.
         if (selector.Syntax.DescendantNodes().OfType<TryStatementSyntax>().Any())
         {
             return null;
@@ -2007,7 +2002,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var writes = FindFlowBlocks(graph, assignment).Concat(FindFlowBlocks(graph, assignment.Value)).Take(1);
         var reads = FindFlowBlocks(graph, access).Take(1);
-        // A lowered operation without a matching block leaves its reachability unknown.
         return writes.All(write => reads.All(read => write.IsReachable && read.IsReachable && CanReachBlock(write, read)));
     }
 
@@ -2353,7 +2347,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var method = invocation.TargetMethod;
         if (ReadIndexedElements(invocation.Instance, method.ContainingType) is { } elements)
         {
-            // Stack elements are tracked in push order.
             var position = method.ContainingType.Name == "ImmutableStack" ? elements.Count - 1 : 0;
             return elements.Count != 0 && ExposesUnprotectedCollection(elements[position]);
         }
@@ -2385,7 +2378,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return types.ContainsMutableCollection(method.ReturnType) || exposesEntries;
         }
 
-        // Replace's old value is used for lookup only.
         var values = method.Name == Replace
             ? invocation.Arguments.Where(argument => argument.Parameter!.Ordinal == 1)
             : invocation.Arguments;
@@ -2931,7 +2923,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static IOperation GetConditionalReceiver(IOperation child)
     {
-        // Accesses nested in a receiver can still refer to an outer conditional access.
         var parent = child.Parent!;
         return parent is IConditionalAccessOperation access && ReferenceEquals(access.WhenNotNull, child)
             ? access.Operation
@@ -3165,7 +3156,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [];
         }
 
-        // A synthesized positional property and its constructor parameter have the same source declaration.
         var declarations = parameter.DeclaringSyntaxReferences.Select(reference => (reference.SyntaxTree, reference.Span)).ToArray();
         return parameter.ContainingType.GetMembers(parameter.Name).OfType<IPropertySymbol>()
             .Where(property => property.DeclaringSyntaxReferences.Any(reference =>

@@ -31,7 +31,6 @@ public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
     /// <inheritdoc />
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {
-        // C# documents support semantic models. Use the tree from the same model for both binding and editing.
         var model = (await context.Document.GetSemanticModelAsync(context.CancellationToken).ConfigureAwait(false))!;
         var root = await model.SyntaxTree.GetRootAsync(context.CancellationToken).ConfigureAwait(false);
 
@@ -107,7 +106,6 @@ public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
             return null;
         }
 
-        // Flow analysis can treat a reference from an oblivious declaration as non-null.
         var declarationAnnotation = model.GetSymbolInfo(expression, cancellationToken).Symbol switch
         {
             IFieldSymbol field => field.NullableAnnotation,

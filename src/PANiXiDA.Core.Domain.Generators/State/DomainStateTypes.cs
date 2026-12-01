@@ -240,7 +240,6 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool IsImmutableElementFactory(IMethodSymbol method)
     {
-        // Selector overloads transform the source instead of copying its elements.
         return method.Name is "Create" or "CreateRange"
             && immutableFactories.Contains(method.ContainingType)
             && method.ReturnType is INamedTypeSymbol result
@@ -432,7 +431,6 @@ internal sealed class DomainStateTypes(Compilation compilation)
         }
 
         var definition = type.OriginalDefinition;
-        // Repeated definitions may only descend into a type argument that already exists in the outer collection.
         if (ancestors.TryGetValue(definition, out var ancestor) && !ContainsTypeArgument(ancestor, type))
         {
             return false;
