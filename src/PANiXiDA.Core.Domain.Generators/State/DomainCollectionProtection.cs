@@ -235,7 +235,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (IsMemorySpan(property))
         {
-            return types.ContainsMutableCollection(property.Type!) || ExposesMemorySpanElements(property);
+            return types.ContainsMutableCollection(property.Type!) || ExposesCopiedElements(property.Instance!);
         }
 
         return !types.IsDefaultComparer(property.Property) && HasUnprotectedType(property.Type);
@@ -560,6 +560,32 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return (entries, defaultComparer);
     }
 
+    private IEnumerable<IOperation>? ReadDictionaryValueView(IPropertyReferenceOperation property)
+    {
+        if (property.Property.Name != "Values" || !IsDictionaryType(property.Property.ContainingType))
+        {
+            return null;
+        }
+
+        return ReadDictionaryEntries(property.Instance!) is { } known
+            ? ReadDictionaryValues(known.Entries, known.DefaultComparer)
+            : null;
+    }
+
+    private static IEnumerable<IOperation> ReadDictionaryValues(
+        List<(IOperation Key, IOperation Value)> entries, bool defaultComparer)
+    {
+        var seen = new HashSet<(ITypeSymbol Type, object Value)>();
+        for (var index = entries.Count - 1; index >= 0; index--)
+        {
+            var (key, value) = entries[index];
+            if (!defaultComparer || ReadConstantKey(key) is not { } candidate || seen.Add(candidate))
+            {
+                yield return value;
+            }
+        }
+    }
+
     private bool IsListIndexer(IPropertySymbol property)
     {
         var type = property.ContainingType;
@@ -797,11 +823,47 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static int? ReadRangeEndpoint(IOperation? endpoint, int length, int defaultValue)
     {
-        return endpoint switch
+        if (endpoint is null)
         {
-            null => defaultValue,
-            IUnaryOperation { Operand.ConstantValue.Value: int distance } => Math.Max(0, length - Math.Max(0, distance)),
-            IConversionOperation { Operand.ConstantValue.Value: int offset } => Math.Min(length, Math.Max(0, offset)),
+            return defaultValue;
+        }
+
+        return ReadIndexPosition(endpoint, length) is long position
+            ? (int)Math.Max(0L, Math.Min(length, position))
+            : null;
+    }
+
+    private static long? ReadIndexPosition(IOperation index, int length)
+    {
+        var indexType = index.SemanticModel!.Compilation.GetTypeByMetadataName("System.Index");
+        if (!SymbolEqualityComparer.Default.Equals(index.Type, indexType))
+        {
+            return null;
+        }
+
+        return index switch
+        {
+            IUnaryOperation { Operand.ConstantValue.Value: int distance } => length - (long)Math.Max(0, distance),
+            IConversionOperation { Operand.ConstantValue.Value: int offset } => Math.Max(0, offset),
+            IObjectCreationOperation creation => ReadIndexConstructor(creation, length),
+            IPropertyReferenceOperation property when SymbolEqualityComparer.Default.Equals(property.Property.ContainingType, indexType) =>
+                property.Property.Name == "Start" ? 0 : length,
+            _ => null
+        };
+    }
+
+    private static long? ReadIndexConstructor(IObjectCreationOperation creation, int length)
+    {
+        if (ReadRangeBound(creation.Arguments, ordinal: 0, defaultValue: 0) is not int offset)
+        {
+            return null;
+        }
+
+        var fromEnd = creation.Arguments.FirstOrDefault(argument => argument.Parameter!.Ordinal == 1);
+        return fromEnd is null ? offset : fromEnd.Value.ConstantValue.Value switch
+        {
+            true => length - (long)offset,
+            false => offset,
             _ => null
         };
     }
@@ -842,6 +904,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (ReadListElements(source) is { } candidates)
         {
             return candidates.Any(element => ExposesTypeFilteredElement(element, resultType));
+        }
+
+        if (source is IPropertyReferenceOperation property && ReadDictionaryValueView(property) is { } values)
+        {
+            return values.Any(element => ExposesTypeFilteredElement(element, resultType));
         }
 
         return source switch
@@ -1201,7 +1268,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         if (!index.ConstantValue.HasValue)
         {
-            return values;
+            return ReadIndexPosition(index, values.Count) is long known ? SelectPosition(values, known) : values;
         }
 
         var position = index.ConstantValue.Value switch
@@ -1212,6 +1279,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ulong value when value <= long.MaxValue => (long)value,
             _ => -1
         };
+        return SelectPosition(values, position);
+    }
+
+    private static IEnumerable<IOperation> SelectPosition(IReadOnlyList<IOperation> values, long position)
+    {
         return position >= 0 && position < values.Count ? [values[(int)position]] : [];
     }
 
@@ -1625,9 +1697,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesCopiedElements(conversion.Operand);
         }
 
-        if (source is IPropertyReferenceOperation property && IsMemorySpan(property))
+        if (source is IPropertyReferenceOperation property && ExposesPropertyElements(property) is bool exposes)
         {
-            return ExposesCopiedElements(property.Instance!);
+            return exposes;
         }
 
         return source switch
@@ -1985,7 +2057,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IArrayCreationOperation { Initializer: { } initializer } =>
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
             IInvocationOperation invocation => ExposesInvocationElements(invocation),
-            IPropertyReferenceOperation property => ExposesMemorySpanElements(property),
+            IPropertyReferenceOperation property => ExposesPropertyElements(property) ?? false,
             IObjectCreationOperation creation => ExposesInitializer(creation.Initializer)
                 || types.RetainsConstructorElements(creation.Type!) && creation.Arguments
                     .Any(argument => types.IsCollection(argument.Parameter!.Type) && ExposesCollectionElements(argument.Value)),
@@ -2077,9 +2149,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             : ReadListElements(source);
     }
 
-    private bool ExposesMemorySpanElements(IPropertyReferenceOperation property)
+    private bool? ExposesPropertyElements(IPropertyReferenceOperation property)
     {
-        return IsMemorySpan(property) && ExposesCopiedElements(property.Instance!);
+        if (IsMemorySpan(property))
+        {
+            return ExposesCopiedElements(property.Instance!);
+        }
+
+        return ReadDictionaryValueView(property)?.Any(ExposesUnprotectedCollection);
     }
 
     private bool IsMemorySpan(IPropertyReferenceOperation property)
