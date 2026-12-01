@@ -285,27 +285,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private static IOperation? ReadAnonymousProperty(IPropertyReferenceOperation property)
     {
         return property.Instance is { } receiver && property.Property.ContainingType.IsAnonymousType
-            ? ReadAnonymousMember(receiver, property.Property.Name)
+            ? ReadAnonymousMember(receiver, property.Property)
             : null;
     }
 
-    private static IOperation? ReadAnonymousMember(IOperation receiver, string name)
+    private static IOperation? ReadAnonymousMember(IOperation receiver, IPropertySymbol member)
     {
         return ResolveConditionalAccess(receiver) switch
         {
-            IAnonymousObjectCreationOperation creation => ReadAssignedMember(creation.Initializers, name),
-            IWithOperation copy => ReadAssignedMember(copy.Initializer.Initializers, name)
-                ?? ReadAnonymousMember(copy.Operand, name),
+            IAnonymousObjectCreationOperation creation => ReadAssignedProperty(creation.Initializers, member),
+            IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member)
+                ?? ReadAnonymousMember(copy.Operand, member),
             IPropertyReferenceOperation property when ReadAnonymousProperty(property) is { } value =>
-                ReadAnonymousMember(value, name),
+                ReadAnonymousMember(value, member),
             _ => null
         };
-    }
-
-    private static IOperation? ReadAssignedMember(ImmutableArray<IOperation> initializers, string name)
-    {
-        return initializers.OfType<ISimpleAssignmentOperation>()
-            .LastOrDefault(assignment => assignment.Target is IPropertyReferenceOperation property && property.Property.Name == name)?.Value;
     }
 
     private bool ExposesAnonymousInitializer(IAnonymousObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
@@ -330,7 +324,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ReadRecordMember(conversion.Operand, member);
         }
 
-        if (!SymbolEqualityComparer.Default.Equals(receiver.Type, member.ContainingType))
+        if (!HasRecordDeclaringType(receiver.Type, member.ContainingType))
         {
             return null;
         }
@@ -338,10 +332,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return receiver switch
         {
             IObjectCreationOperation creation => (creation.Initializer is { } initializer
-                ? ReadAssignedMember(initializer.Initializers, member.Name) : null)
+                ? ReadAssignedProperty(initializer.Initializers, member) : null)
                 ?? creation.Arguments.FirstOrDefault(argument =>
-                    SymbolEqualityComparer.Default.Equals(GetPositionalProperty(argument.Parameter), member))?.Value,
-            IWithOperation copy => ReadAssignedMember(copy.Initializer.Initializers, member.Name)
+                    GetPositionalProperties(argument).Any(property => SameProperty(property, member)))?.Value,
+            IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member)
                 ?? ReadRecordMember(copy.Operand, member),
             IPropertyReferenceOperation property when ReadRecordProperty(property) is { } value =>
                 ReadRecordMember(value, member),
@@ -349,16 +343,45 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         };
     }
 
+    private static bool HasRecordDeclaringType(ITypeSymbol? receiverType, INamedTypeSymbol declaringType)
+    {
+        for (var type = receiverType; type is not null; type = type.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(type, declaringType))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IOperation? ReadAssignedProperty(ImmutableArray<IOperation> initializers, IPropertySymbol property)
+    {
+        return initializers.OfType<ISimpleAssignmentOperation>().LastOrDefault(assignment =>
+            assignment.Target is IPropertyReferenceOperation reference && SameProperty(reference.Property, property))?.Value;
+    }
+
+    private static bool SameProperty(IPropertySymbol left, IPropertySymbol right)
+    {
+        return SymbolEqualityComparer.Default.Equals(left.OriginalDefinition, right.OriginalDefinition);
+    }
+
     private IOperation? ReadKeyValuePairMember(IOperation receiver, int ordinal)
+    {
+        return FindArgumentValue(ReadKeyValuePairArguments(receiver), ordinal);
+    }
+
+    private ImmutableArray<IArgumentOperation> ReadKeyValuePairArguments(IOperation receiver)
     {
         return ResolveConditionalAccess(receiver) switch
         {
             IObjectCreationOperation creation when types.IsKeyValuePair(creation.Type!) =>
-                FindArgumentValue(creation.Arguments, ordinal),
+                creation.Arguments,
             IInvocationOperation invocation when types.IsKeyValuePairFactory(invocation.TargetMethod) =>
-                FindArgumentValue(invocation.Arguments, ordinal),
-            IConversionOperation { OperatorMethod: null } conversion => ReadKeyValuePairMember(conversion.Operand, ordinal),
-            _ => null
+                invocation.Arguments,
+            IConversionOperation { OperatorMethod: null } conversion => ReadKeyValuePairArguments(conversion.Operand),
+            _ => []
         };
     }
 
@@ -530,12 +553,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInitializer(
         IObjectCreationOperation creation, INamedTypeSymbol type)
     {
-        if (creation.Arguments.Any(argument => types.IsCollection(argument.Parameter!.Type)))
+        var source = creation.Arguments.FirstOrDefault(argument => types.IsCollection(argument.Parameter!.Type));
+        var entries = source is null ? [] : ReadDictionaryCopySource(source.Value);
+        if (entries is null)
         {
             return null;
         }
 
-        var entries = new List<(IOperation Key, IOperation Value)>();
         if (creation.Initializer is { } initializer)
         {
             foreach (var item in initializer.Initializers)
@@ -556,8 +580,35 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var defaultComparer = type.Name == "Dictionary"
-            && creation.Arguments.All(argument => argument.Parameter!.Type.SpecialType == SpecialType.System_Int32);
+            && creation.Arguments.All(argument => argument == source || argument.Parameter!.Type.SpecialType == SpecialType.System_Int32);
         return (entries, defaultComparer);
+    }
+
+    private List<(IOperation Key, IOperation Value)>? ReadDictionaryCopySource(IOperation source)
+    {
+        if (ReadDictionaryEntries(source) is { } dictionary)
+        {
+            return dictionary.Entries;
+        }
+
+        if (ReadListElements(source) is not { } pairs)
+        {
+            return null;
+        }
+
+        var entries = new List<(IOperation Key, IOperation Value)>();
+        foreach (var pair in pairs)
+        {
+            var arguments = ReadKeyValuePairArguments(pair);
+            if (arguments.Length != 2)
+            {
+                return null;
+            }
+
+            entries.Add((FindArgumentValue(arguments, 0)!, FindArgumentValue(arguments, 1)!));
+        }
+
+        return entries;
     }
 
     private IEnumerable<IOperation>? ReadDictionaryView(IPropertyReferenceOperation property)
@@ -1149,7 +1200,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesProjectedElements(IInvocationOperation invocation, ITypeSymbol? filterType = null)
     {
         var source = GetArgument(invocation, 0);
-        if (ReadListElements(source) is { Count: 0 })
+        var sourceElements = ReadListElements(source);
+        if (sourceElements is { Count: 0 })
         {
             return false;
         }
@@ -1163,11 +1215,35 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var input = new ProjectionInput(() => ExposesCopiedElements(source), type => ExposesTypeFilteredSource(source, type));
-        var projected = new DomainCollectionProtection(types, projectedInputs.SetItem(selector.Symbol.Parameters[0], input));
-        return ReadSelectorValues(selector.Body).SelectMany(ReadProjectedValues)
+        var parameter = selector.Symbol.Parameters[0];
+        var projected = new DomainCollectionProtection(types, projectedInputs.SetItem(parameter, input));
+        var values = ReadSelectorValues(selector.Body).SelectMany(ReadProjectedValues);
+        if (invocation.TargetMethod.Name == nameof(Enumerable.SelectMany))
+        {
+            return values.Any(value => projected.ExposesFlattenedValue(value, parameter, sourceElements, filterType));
+        }
+
+        return values
             .Any(value => filterType is null
                 ? projected.ExposesUnprotectedCollection(value)
                 : projected.ExposesTypeFilteredElement(value, filterType));
+    }
+
+    private bool ExposesFlattenedValue(IOperation value, IParameterSymbol parameter,
+        List<IOperation>? sourceElements, ITypeSymbol? filterType)
+    {
+        if (value is IParameterReferenceOperation reference && SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter)
+            && sourceElements is not null)
+        {
+            return sourceElements.Any(element => ExposesFlattenedElements(element, filterType));
+        }
+
+        return ExposesFlattenedElements(value, filterType);
+    }
+
+    private bool ExposesFlattenedElements(IOperation value, ITypeSymbol? filterType)
+    {
+        return filterType is null ? ExposesCopiedElements(value) : ExposesTypeFilteredSource(value, filterType);
     }
 
     private static IEnumerable<IOperation> ReadSelectorValues(IOperation operation)
@@ -2258,7 +2334,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool HasUnknownRecordMembers(
         ITypeSymbol type, ImmutableArray<IArgumentOperation> arguments, ImmutableHashSet<ISymbol> overwritten)
     {
-        var known = overwritten.Union(arguments.Select(argument => GetPositionalProperty(argument.Parameter)).OfType<ISymbol>());
+        var known = overwritten.Concat(arguments.SelectMany(GetPositionalProperties))
+            .Select(member => member.OriginalDefinition).ToImmutableHashSet(SymbolEqualityComparer.Default);
         if (known.IsEmpty)
         {
             return true;
@@ -2269,13 +2346,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             foreach (var member in current.GetMembers())
             {
                 if (member is IFieldSymbol { IsStatic: false } field && HasUnprotectedType(field.Type)
-                    && !known.Contains(field.AssociatedSymbol ?? field))
+                    && !known.Contains((field.AssociatedSymbol ?? field).OriginalDefinition))
                 {
                     return true;
                 }
 
                 if (member is IPropertySymbol { IsStatic: false, GetMethod: { } getter } property
-                    && IsReadable(getter) && HasUnprotectedType(property.Type) && !known.Contains(property))
+                    && IsReadable(getter) && HasUnprotectedType(property.Type) && !known.Contains(property.OriginalDefinition))
                 {
                     return true;
                 }
@@ -2287,24 +2364,49 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesRecordArgument(IArgumentOperation argument, ImmutableHashSet<ISymbol> replaced, bool hasErasedArguments)
     {
-        var property = GetPositionalProperty(argument.Parameter);
-        return property is null
+        var properties = GetPositionalProperties(argument).ToArray();
+        return properties.Length == 0
             ? hasErasedArguments && ExposesErasedArgument(argument)
-            : !replaced.Contains(property) && ExposesUnprotectedCollection(argument.Value);
+            : properties.Any(property => !replaced.OfType<IPropertySymbol>().Any(member => SameProperty(member, property)))
+                && ExposesUnprotectedCollection(argument.Value);
     }
 
-    private static IPropertySymbol? GetPositionalProperty(IParameterSymbol? parameter)
+    private static IEnumerable<IPropertySymbol> GetPositionalProperties(IArgumentOperation argument)
+    {
+        return GetPositionalProperties(argument.Parameter, argument.SemanticModel!.Compilation);
+    }
+
+    private static IEnumerable<IPropertySymbol> GetPositionalProperties(IParameterSymbol? parameter, Compilation compilation)
     {
         if (parameter is null)
         {
-            return null;
+            return [];
         }
 
         // A synthesized positional property and its constructor parameter have the same source declaration.
         var declarations = parameter.DeclaringSyntaxReferences.Select(reference => (reference.SyntaxTree, reference.Span)).ToArray();
         return parameter.ContainingType.GetMembers(parameter.Name).OfType<IPropertySymbol>()
-            .FirstOrDefault(property => property.DeclaringSyntaxReferences.Any(reference =>
-                declarations.Contains((reference.SyntaxTree, reference.Span))));
+            .Where(property => property.DeclaringSyntaxReferences.Any(reference =>
+                declarations.Contains((reference.SyntaxTree, reference.Span))))
+            .Concat(GetForwardedPositionalProperties(parameter, compilation));
+    }
+
+    private static IEnumerable<IPropertySymbol> GetForwardedPositionalProperties(IParameterSymbol parameter, Compilation compilation)
+    {
+        var record = parameter.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax())
+            .OfType<ParameterSyntax>().SelectMany(syntax => syntax.Ancestors().Take(2))
+            .OfType<RecordDeclarationSyntax>().FirstOrDefault();
+        if (record?.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault() is not { } initializer)
+        {
+            return [];
+        }
+
+        var model = compilation.GetSemanticModel(initializer.SyntaxTree);
+        return model.GetOperation(initializer) is IInvocationOperation invocation
+            ? invocation.Arguments.Where(argument => UnwrapPreservingConversions(argument.Value) is IParameterReferenceOperation reference
+                && SymbolEqualityComparer.Default.Equals(reference.Parameter.OriginalDefinition, parameter.OriginalDefinition))
+                .SelectMany(argument => GetPositionalProperties(argument.Parameter, compilation))
+            : [];
     }
 
     private static ImmutableHashSet<ISymbol> WithAssignedMembers(

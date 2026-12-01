@@ -1141,6 +1141,32 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableArray<int> Get() => ImmutableDictionary<object, int>.Empty.Add(_items, 0).Keys.OfType<int>().ToImmutableArray();", false)]
     [InlineData("public Box<object> Get() => CollectionPayload.Capture(ImmutableDictionary<object, int>.Empty.Add(_items, 0).Keys);", true)]
     [InlineData("public ImmutableArray<object> Get() => Keys.ToImmutableArray(); private IEnumerable<object> Keys => [1];", false)]
+    [InlineData("public ImmutableArray<object> Get() => new Dictionary<object, int>(new Dictionary<object, int> { [_items] = 0 }).Keys.ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new Dictionary<int, object>(new Dictionary<int, object> { [0] = _items }) { [0] = 1 }.Values.ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new Dictionary<object, int>(new[] { KeyValuePair.Create<object, int>(_items, 0) }).Keys.ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<KeyValuePair<object, int>> entries) => new Dictionary<object, int>(entries).Keys.ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(KeyValuePair<object, int> entry) => new Dictionary<object, int>(new[] { entry }).Keys.ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.SelectMany(_ => new object[] { _items }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.SelectMany(_ => new object[] { _items.AsReadOnly() }).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items }.SelectMany((item, index) => new object[] { index, item }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { new object[] { _items } }.SelectMany(values => values).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<int> Get() => new[] { new object[] { _items } }.SelectMany(values => values).OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<object[]> input) => input.SelectMany(values => values).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(object[] values) => new[] { 0 }.SelectMany(_ => values).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.SelectMany(_ => new object[] { _items }).OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => Array.Empty<int>().SelectMany(_ => new object[] { _items }).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<int> Get() => new[] { 0 }.SelectMany(_ => new object[] { _items }, (source, item) => source).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<int> Get() => new[] { 0 }.SelectMany(_ => new object[] { _items }).OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public DerivedBox Get() => new(_items); public record BaseBox(object Value); public sealed record DerivedBox(object Value) : BaseBox(Value);", true)]
+    [InlineData("public DerivedBox Get() => new(_items.AsReadOnly()); public record BaseBox(object Value); public sealed record DerivedBox(object Value) : BaseBox(Value);", false)]
+    [InlineData("public DerivedBox Get() => new(_items) { Value = 1 }; public record BaseBox(object Value); public sealed record DerivedBox(object Value) : BaseBox(Value);", false)]
+    [InlineData("public DerivedBox Get() => new(_items) { Argument = 1 }; public record BaseBox(object Value); public sealed record DerivedBox(object Argument) : BaseBox(Argument);", true)]
+    [InlineData("public object Get() => new DerivedBox(_items).Value; public record BaseBox(object Value); public sealed record DerivedBox(object Value) : BaseBox(Value);", true)]
+    [InlineData("public object Get(object value) => ((RecordBox)value).Value;", false)]
+    [InlineData("public GenericDerived<object> Get() => new(_items); public record GenericBase<T>(T Value); public sealed record GenericDerived<T>(T Value) : GenericBase<T>(Value);", true)]
+    [InlineData("public DerivedBox Get() => new(_items, 1); public record BaseBox(object First, object Second); public sealed record DerivedBox(object First, object Second) : BaseBox(First, Second);", true)]
+    [InlineData("public DerivedBox Get() => new(_items); public record BaseBox(object Value); public sealed record DerivedBox(object Argument) : BaseBox(1);", true)]
+    [InlineData("public DerivedBox Get() => new(_items); public sealed record DerivedBox(object Value) : IDisposable { public void Dispose() { } }", true)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""
@@ -1358,6 +1384,26 @@ public sealed class DomainStateAnalyzerTests
             public sealed class Model : IEntity
             {
                 public object Get() => {{expression}};
+            }
+            """);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.Contains(compilation.GetDiagnostics(cancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        var diagnostics = await compilation.WithAnalyzers([new DomainStateAnalyzer()]).GetAnalyzerDiagnosticsAsync(cancellationToken);
+
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
+    }
+
+    [Fact(DisplayName = "An unresolved positional base constructor does not crash collection analysis")]
+    public async Task Analyze_Should_HandleUnresolvedPositionalBaseConstructor_When_CodeDoesNotCompile()
+    {
+        var compilation = CreateCompilation("""
+            public record BaseBox(object Value);
+            public sealed record DerivedBox(object Value) : BaseBox(Value, 1);
+
+            public sealed class Model : IEntity
+            {
+                public DerivedBox Get() => new(new List<Id>());
             }
             """);
         var cancellationToken = TestContext.Current.CancellationToken;
