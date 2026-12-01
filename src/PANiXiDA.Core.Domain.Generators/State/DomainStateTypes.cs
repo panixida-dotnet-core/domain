@@ -256,6 +256,13 @@ internal sealed class DomainStateTypes(Compilation compilation)
             && method.Parameters.All(parameter => parameter.Type.TypeKind != TypeKind.Delegate);
     }
 
+    internal bool IsDictionaryProjection(IMethodSymbol method)
+    {
+        return method.Name is "ToImmutableDictionary" or "ToImmutableSortedDictionary" or "ToFrozenDictionary"
+            && protectedCopyFactories.Contains(method.ContainingType)
+            && method.Parameters.Any(parameter => parameter.Type.TypeKind == TypeKind.Delegate);
+    }
+
     internal bool IsKeyValuePair(ITypeSymbol type)
     {
         return Matches(type, keyValuePair);
