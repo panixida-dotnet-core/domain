@@ -757,20 +757,64 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool? ExposesProjectedDictionary(IOperation receiver, bool keys, ITypeSymbol? filterType = null, IOperation? selectedKey = null)
     {
+        return ReadDictionaryProjection(receiver, out var matchesKeys) is { } invocation
+            ? ExposesDictionaryProjection(invocation, keys, filterType, matchesKeys ? selectedKey : null) : null;
+    }
+
+    private IInvocationOperation? ReadDictionaryProjection(IOperation receiver, out bool matchesKeys)
+    {
+        matchesKeys = true;
         var source = ResolveProjectionValue(receiver);
         while (source is IInvocationOperation { TargetMethod.Name: "WithComparers", Instance: { } previous } update
             && types.IsImmutableCollectionType(update.TargetMethod.ContainingType))
         {
             if (update.TargetMethod.ContainingType.Name != "ImmutableDictionary" || !UsesDefaultKeyEquality(update))
             {
-                selectedKey = null;
+                matchesKeys = false;
             }
 
             source = ResolveProjectionValue(previous);
         }
 
         return source is IInvocationOperation invocation && types.IsDictionaryProjection(invocation.TargetMethod)
-            ? ExposesDictionaryProjection(invocation, keys, filterType, selectedKey) : null;
+            ? invocation : null;
+    }
+
+    private List<ProjectionInput>? ReadDictionaryViewInputs(IPropertyReferenceOperation property)
+    {
+        if (property.Property.Name is not ("Keys" or "Values") || property.Instance is not { } receiver)
+        {
+            return null;
+        }
+
+        if (ReadDictionaryView(property) is { } values)
+        {
+            return [.. values.Select(CreateExactProjectionInput)];
+        }
+
+        if (ReadDictionaryProjection(receiver, out _) is not { } invocation)
+        {
+            return null;
+        }
+
+        var source = GetArgument(invocation, 0);
+        if (IsKnownEmpty(ResolveProjectionValue(source)))
+        {
+            return [];
+        }
+
+        var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
+        var inputs = ReadDictionaryProjectionInputs(invocation, source, keySelector) is { } elements
+            ? [.. elements.Select(CreateExactProjectionInput)]
+            : ReadSequenceInputs(source, requireExact: false) ?? [CreateProjectionInput(source)];
+        if (property.Property.Name == "Keys")
+        {
+            return keySelector is null ? null : ReadSelectorInputs(inputs, keySelector, requireExact: false);
+        }
+
+        var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
+        return argument is null ? inputs : ReadProjectionSelector(argument.Value) is { } selector
+            ? ReadSelectorInputs(inputs, selector, requireExact: false) : null;
     }
 
     private bool ExposesDictionaryProjection(IInvocationOperation invocation, bool? keys = null, ITypeSymbol? filterType = null,
@@ -1563,6 +1607,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 ReadPreservedInputs(invocation, requireExact),
             IInvocationOperation invocation when IsCollectionCopy(invocation.TargetMethod) =>
                 ReadSequenceInputs(GetCollectionCopySource(invocation), requireExact),
+            IPropertyReferenceOperation property when !requireExact && ReadDictionaryViewInputs(property) is { } inputs => inputs,
             _ => ReadElementInputs(source)
         };
     }
