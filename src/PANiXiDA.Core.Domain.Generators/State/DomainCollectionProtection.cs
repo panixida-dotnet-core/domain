@@ -705,7 +705,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         foreach (var entry in entries)
         {
             var retain = customComparer || EarlierDictionaryValueMayCompareEqual(earlier, entry.Key, matchesKeys)
-                || (existing is null && ProjectedDictionaryValueMayCompareEqual(update.Instance!, entry.Key));
+                || (existing is null && ProjectedDictionaryValueMayCompareEqual(update.Instance!, entry.Key, matchesKeys));
             replacements.Add(retain ? new DictionaryEntry(entry.Key, entry.Value, replacesEarlierValue: false, entry.KeyMayBeAbsent) : entry);
             earlier.Add(entry);
         }
@@ -713,11 +713,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return replacements;
     }
 
-    private bool EarlierDictionaryValueMayCompareEqual(IEnumerable<DictionaryEntry> earlier, IOperation key, bool matchesKeys)
+    private bool EarlierDictionaryValueMayCompareEqual(IEnumerable<DictionaryEntry> earlier, IOperation key, bool matchesKeys,
+        HashSet<BoundConstant>? removed = null)
     {
         var requested = matchesKeys ? ReadBoundConstant(key, ReadProjectionConstant) : null;
         return earlier.Any(entry => HasOverriddenValueEquality(entry.Value)
-            && (requested is null || ReadBoundConstant(entry.Key, ReadProjectionConstant) is not { } previous || requested.Value.Equals(previous)));
+            && MatchesEarlierDictionaryKey(entry.Key, requested, removed ?? NoExcludedDictionaryKeys));
+    }
+
+    private bool MatchesEarlierDictionaryKey(IOperation key, BoundConstant? requested, HashSet<BoundConstant> removed)
+    {
+        return ReadBoundConstant(key, ReadProjectionConstant) is not { } previous
+            || (!removed.Contains(previous) && (requested is null || requested.Value.Equals(previous)));
     }
 
     private bool HasOverriddenValueEquality(IOperation value)
@@ -1239,29 +1246,44 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             : [new DictionaryEntry(GetArgument(update, 0), GetArgument(update, 1))];
     }
 
-    private bool ProjectedDictionaryValueMayCompareEqual(IOperation source, IOperation key)
+    private bool ProjectedDictionaryValueMayCompareEqual(IOperation source, IOperation key, bool matchesKeys)
     {
+        var removed = new HashSet<BoundConstant>();
+        var requested = matchesKeys ? ReadBoundConstant(key, ReadProjectionConstant) : null;
         var invocation = (IInvocationOperation)ResolveProjectionValue(source);
-        if (types.IsDictionaryProjection(invocation.TargetMethod))
+        while (!types.IsDictionaryProjection(invocation.TargetMethod))
         {
-            return MaterializedValueMayCompareEqual(invocation, key);
+            switch (invocation.TargetMethod.Name)
+            {
+                case Remove or RemoveRange when matchesKeys:
+                    removed.UnionWith(ReadRemovedDictionaryKeys(invocation).Keys);
+                    if (requested is { } known && removed.Contains(known))
+                    {
+                        return false;
+                    }
+
+                    break;
+                case "Add" or AddRange or SetItem or SetItems:
+                    if (ReadProjectedAddedEntries(invocation, out var keysKnown) is { } entries
+                        && EarlierDictionaryValueMayCompareEqual(entries, key, matchesKeys && keysKnown, removed))
+                    {
+                        return true;
+                    }
+
+                    break;
+            }
+
+            invocation = (IInvocationOperation)ResolveProjectionValue(invocation.Instance!);
         }
 
-        if (invocation.TargetMethod.Name is "Add" or AddRange or SetItem or SetItems
-            && ReadProjectedAddedEntries(invocation, out var keysKnown) is { } entries
-            && EarlierDictionaryValueMayCompareEqual(entries, key, keysKnown))
-        {
-            return true;
-        }
-
-        return ProjectedDictionaryValueMayCompareEqual(invocation.Instance!, key);
+        return MaterializedValueMayCompareEqual(invocation, key, removed);
     }
 
-    private bool MaterializedValueMayCompareEqual(IInvocationOperation invocation, IOperation key)
+    private bool MaterializedValueMayCompareEqual(IInvocationOperation invocation, IOperation key, HashSet<BoundConstant> removed)
     {
         var source = GetArgument(invocation, 0);
         var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
-        var matches = CreateDictionaryKeyFilter(invocation, keySelector, key, NoExcludedDictionaryKeys);
+        var matches = CreateDictionaryKeyFilter(invocation, keySelector, key, removed);
         var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
         var elements = ReadDictionaryProjectionInputs(invocation, source, keySelector);
         var valueSelector = argument is null ? null : ReadProjectionSelector(argument.Value);
