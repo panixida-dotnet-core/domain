@@ -39,7 +39,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     };
 
     private sealed class ProjectionInput(Func<bool> exposesCollection, Func<ITypeSymbol, bool> exposesFilteredCollection,
-        IOperation? value = null, bool exact = true, ImmutableDictionary<ISymbol, ProjectionInput>? bindings = null)
+        IOperation? value = null, bool exact = true, ImmutableDictionary<ISymbol, ProjectionInput>? bindings = null,
+        ImmutableArray<IndexedMutation> indexedMutations = default)
     {
         public IOperation? Value => exact ? value : null;
 
@@ -49,10 +50,23 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         public ImmutableDictionary<ISymbol, ProjectionInput> Bindings { get; } = bindings ?? NoProjectionInputs;
 
+        public ImmutableArray<IndexedMutation> IndexedMutations { get; } = indexedMutations.IsDefault ? [] : indexedMutations;
+
         public bool ExposesCollection(ITypeSymbol? filterType = null) => filterType is null
             ? exposesCollection() : exposesFilteredCollection(filterType);
 
-        public ProjectionInput WithoutExactValue() => new(exposesCollection, exposesFilteredCollection, value, exact: false, Bindings);
+        public ProjectionInput WithoutExactValue() => new(exposesCollection, exposesFilteredCollection, value, exact: false, Bindings, IndexedMutations);
+
+        public ProjectionInput WithIndexedMutations(ImmutableArray<IndexedMutation> mutations) =>
+            new(exposesCollection, exposesFilteredCollection, value, exact, Bindings, IndexedMutations.AddRange(mutations));
+    }
+
+    private sealed class IndexedMutation(ImmutableArray<IOperation> indices, IOperation value, DomainCollectionProtection analysis)
+    {
+        public ImmutableArray<IOperation> Indices { get; } = indices;
+
+        public bool ExposesCollection(ITypeSymbol? filterType) => filterType is null
+            ? analysis.ExposesUnprotectedCollection(value) : analysis.ExposesTypeFilteredElement(value, filterType);
     }
 
     private sealed class ProjectionSelector(IAnonymousFunctionOperation operation, ImmutableArray<ISymbol> writtenVariables)
@@ -1615,7 +1629,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private IOperation[]? ReadSelectorOutputs(ProjectionSelector selector, bool requireExact)
     {
-        var outputs = ReadProjectionValues(selector).Select(ResolveProjectionValue).Distinct().ToArray();
+        var outputs = ReadProjectionValues(selector).Select(ResolveProjectionOutput).Distinct().ToArray();
         return outputs.Length == 0 || (requireExact && outputs.Length != 1) ? null : outputs;
     }
 
@@ -1628,10 +1642,50 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return Match(CreateProjectionInput(source)) == false ? [] : null;
         }
 
-        return FilterInputs(inputs, requireExact, Match);
+        var retained = FilterInputs(inputs, requireExact, Match);
+        return selector is not null && retained is not null
+            ? [.. retained.Select(input => CarryPredicateMutations(selector, input))] : retained;
 
         bool? Match(ProjectionInput input) => selector is null ? null
             : BindProjection(selector, input).ReadPredicate(selector);
+    }
+
+    private ProjectionInput CarryPredicateMutations(ProjectionSelector selector, ProjectionInput input)
+    {
+        var receiver = selector.Operation.Symbol.Parameters[0];
+        if (selector.WrittenVariables.Contains(receiver, SymbolEqualityComparer.Default))
+        {
+            return input;
+        }
+
+        var assignments = selector.Operation.Body.Descendants().OfType<ISimpleAssignmentOperation>()
+            .Where(assignment => FindEnclosingSelector(assignment) == selector.Operation)
+            .Select(assignment => (Assignment: assignment, Indices: ReadIndexedWriteIndices(receiver, assignment)))
+            .Where(write => !write.Indices.IsDefault).ToArray();
+        if (assignments.Length == 0)
+        {
+            return input;
+        }
+
+        var projected = BindProjection(selector, input);
+        var retained = projected.ReadProjectionValues(selector)
+            .Where(value => ReadBoundConstant(value, projected.ReadProjectionConstant) is not { Value: false }).ToArray();
+        var flow = ReadSelectorFlow(selector.Operation);
+        var mutations = ImmutableArray.CreateBuilder<IndexedMutation>();
+        foreach (var (assignment, indices) in assignments)
+        {
+            var overwrites = new Lazy<ILookup<BasicBlock, int>>(() => assignments
+                .Where(write => projected.MatchIndices(indices, write.Indices) == true)
+                .SelectMany(write => FindFlowPositions(flow!, write.Assignment))
+                .ToLookup(position => position.Block, position => position.Index));
+            if (retained.Any(outcome => CanReachIndexedRead(flow, assignment, outcome, overwrites)))
+            {
+                var analysis = new DomainCollectionProtection(types, projected.projectedInputs, activeIndexedAssignments.Add(assignment));
+                mutations.Add(new IndexedMutation([.. indices.Select(projected.ResolveProjectionValue)], assignment.Value, analysis));
+            }
+        }
+
+        return mutations.Count == 0 ? input : input.WithIndexedMutations(mutations.ToImmutable());
     }
 
     private bool? ReadPredicate(ProjectionSelector selector)
@@ -1896,6 +1950,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return operation;
     }
 
+    private IOperation ResolveProjectionOutput(IOperation operation)
+    {
+        var value = UnwrapPreservingConversions(operation);
+        return value is IParameterReferenceOperation parameter
+            && projectedInputs.GetValueOrDefault(parameter.Parameter) is { IndexedMutations.Length: > 0 }
+            ? value : ResolveProjectionValue(operation);
+    }
+
     private IOperation? ReadPossibleProjectionSource(IParameterReferenceOperation parameter)
     {
         return projectedInputs.GetValueOrDefault(parameter.Parameter)?.PossibleValue;
@@ -2031,7 +2093,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var index = access.Arguments[0].Value;
         var instance = ResolveIndexedReceiver(access.Instance!);
         if (types.IsListType(access.Property.ContainingType)
-            && ExposesWrittenIndexedElement(access, instance, [index], filterType) is bool written)
+            && ExposesChangedIndexedElement(access, instance, [index], filterType) is bool written)
         {
             return written;
         }
@@ -2046,7 +2108,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null)
     {
         var instance = ResolveIndexedReceiver(access.ArrayReference);
-        if (ExposesWrittenIndexedElement(access, instance, access.Indices, filterType) is bool written)
+        if (ExposesChangedIndexedElement(access, instance, access.Indices, filterType) is bool written)
         {
             return written;
         }
@@ -2078,6 +2140,27 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         bool ExposesAccessType() => HasUnprotectedType(access.Type)
             && (filterType is null || ReadTypeFilterMatch(access, filterType) != false);
+    }
+
+    private bool? ExposesChangedIndexedElement(IOperation access, IOperation instance, ImmutableArray<IOperation> indices,
+        ITypeSymbol? filterType)
+    {
+        var current = ExposesWrittenIndexedElement(access, instance, indices, filterType);
+        if (current is not null)
+        {
+            return current;
+        }
+
+        for (var receiver = instance; receiver is IParameterReferenceOperation parameter
+            && projectedInputs.TryGetValue(parameter.Parameter, out var input); receiver = input.Value!)
+        {
+            if (input.IndexedMutations.Any(write => MatchIndices(indices, write.Indices) != false && write.ExposesCollection(filterType)))
+            {
+                return true;
+            }
+        }
+
+        return null;
     }
 
     private bool? ExposesWrittenIndexedElement(IOperation access, IOperation instance, ImmutableArray<IOperation> indices,
@@ -2172,10 +2255,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool? MatchIndexedWrite(ImmutableArray<IOperation> indices, IParameterReferenceOperation receiver, IAssignmentOperation assignment)
     {
+        var written = ReadIndexedWriteIndices(receiver.Parameter, assignment);
+        return written.IsDefault ? false : MatchIndices(indices, written);
+    }
+
+    private ImmutableArray<IOperation> ReadIndexedWriteIndices(IParameterSymbol receiver, IAssignmentOperation assignment)
+    {
         return ReadIndexedAccess(assignment.Target) is { } target
             && ResolveIndexedReceiver(target.Receiver) is IParameterReferenceOperation parameter
-            && SymbolEqualityComparer.Default.Equals(parameter.Parameter, receiver.Parameter)
-            ? MatchIndices(indices, target.Indices) : false;
+            && SymbolEqualityComparer.Default.Equals(parameter.Parameter, receiver)
+            ? target.Indices : default;
     }
 
     private static IOperation ResolveIndexedReceiver(IOperation instance)
@@ -2193,13 +2282,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 break;
             }
 
-            instance = UnwrapPreservingConversions(initializer.Value);
+            var initialValue = UnwrapPreservingConversions(initializer.Value);
+            if (initialValue is IParameterReferenceOperation parameter
+                && selector.Body.Descendants().OfType<IParameterReferenceOperation>().Any(reference =>
+                    SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter.Parameter) && IsIndexedReceiverReassigned(reference)))
+            {
+                break;
+            }
+
+            instance = initialValue;
         }
 
         return instance;
     }
 
-    private static bool IsIndexedReceiverReassigned(ILocalReferenceOperation reference)
+    private static bool IsIndexedReceiverReassigned(IOperation reference)
     {
         IOperation target = reference;
         while (target.Parent is ITupleOperation tuple)
