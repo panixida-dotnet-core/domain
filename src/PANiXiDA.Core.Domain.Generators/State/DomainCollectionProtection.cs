@@ -879,7 +879,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var tracksContents = !HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, sequenceRead);
         var selector = ReadProjectionSelector(operation.Parent!)!;
         var input = projectedInputs[parameter.Parameter];
-        var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], sequenceRead, readsIndexedContents: true);
+        var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], sequenceRead);
         var stages = current.IndexedMutations.Reverse().Concat(ReadIndexedReceiverInputs(input.Value!)
             .SelectMany(previous => previous.IndexedMutations.Reverse())).ToArray();
         return (elements, stages, tracksContents);
@@ -2435,7 +2435,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private ProjectionInput CarryIndexedMutations(ProjectionSelector selector, IParameterSymbol receiver, ProjectionInput input,
-        IEnumerable<IOperation> retainedValues, IOperation? sequenceRead = null, bool readsIndexedContents = false)
+        IEnumerable<IOperation> retainedValues, IOperation? sequenceRead = null)
     {
         if (selector.WrittenVariables.Contains(receiver, SymbolEqualityComparer.Default))
         {
@@ -2464,7 +2464,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         foreach (var (assignment, indices) in assignments)
         {
             var overwrites = new Lazy<ILookup<BasicBlock, int>>(() => assignments
-                .Where(write => IsDefiniteIndexedStore(write.Assignment, receiver, readsIndexedContents) && MatchIndices(indices, write.Indices) == true)
+                .Where(write => IsDefiniteIndexedStore(write.Assignment, receiver) && MatchIndices(indices, write.Indices) == true)
                 .SelectMany(write => FindFlowPositions(flow!, write.Assignment))
                 .ToLookup(position => position.Block, position => position.Index));
             if (retained.Any(outcome => CanReachRetainedValue(flow, assignment, outcome, overwrites, sequenceRead))
@@ -2529,10 +2529,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             .Any(clause => clause.Parent!.Span.Contains(outcome.Syntax.Span));
     }
 
-    private bool IsDefiniteIndexedStore(IAssignmentOperation assignment, IParameterSymbol receiver, bool readsIndexedContents)
+    private bool IsDefiniteIndexedStore(IAssignmentOperation assignment, IParameterSymbol receiver)
     {
-        return assignment is ISimpleAssignmentOperation && (!readsIndexedContents || !assignment.Value.DescendantsAndSelf().Any(value =>
-            ReadIndexedAccess(value) is { } cell && IsIndexedReceiver(cell.Receiver, receiver) && !IsScalarPairKeyRead(value)));
+        return assignment is ISimpleAssignmentOperation && !assignment.Value.DescendantsAndSelf().Any(value =>
+            ReadIndexedAccess(value) is { } cell && IsIndexedReceiver(cell.Receiver, receiver) && !IsScalarPairKeyRead(value));
     }
 
     private bool IsScalarPairKeyRead(IOperation value)
