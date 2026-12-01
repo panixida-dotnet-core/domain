@@ -1653,9 +1653,39 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesPreservedElements(IInvocationOperation invocation)
     {
-        return invocation.TargetMethod.Name == "DistinctBy" && ReadOrderedElements(invocation) is { } elements
-            ? elements.Any(ExposesUnprotectedCollection)
-            : ExposesCopiedElements(GetArgument(invocation, 0));
+        var source = GetArgument(invocation, 0);
+        if (invocation.TargetMethod.Name != "DistinctBy")
+        {
+            return ExposesCopiedElements(source);
+        }
+
+        return ExposesDistinctIndexedElements(invocation, source) ?? (ReadDistinctElements(invocation) is { } elements
+            ? elements.Any(ExposesUnprotectedCollection) : ExposesCopiedElements(source));
+    }
+
+    private bool? ExposesDistinctIndexedElements(IInvocationOperation invocation, IOperation source)
+    {
+        var reversed = false;
+        while (UnwrapPreservingConversions(source) is IInvocationOperation wrapper
+            && wrapper.TargetMethod.Name is "AsEnumerable" or "Cast" or Reverse
+            && types.IsEnumerableElementPreserving(wrapper.TargetMethod))
+        {
+            reversed ^= wrapper.TargetMethod.Name == Reverse;
+            source = GetArgument(wrapper, 0);
+        }
+
+        if (ReadProjectedIndexedSnapshot(source) is not { Stages.Length: > 0 } snapshot)
+        {
+            return null;
+        }
+
+        var indices = Enumerable.Range(0, snapshot.Elements.Count);
+        if (snapshot.TracksContents && HasConstantDistinctKey(invocation))
+        {
+            indices = reversed ? indices.Reverse().Take(1) : indices.Take(1);
+        }
+
+        return ExposesIndexedSnapshot(snapshot.Elements, snapshot.Stages, indices);
     }
 
     private List<IOperation>? ReadPartitionElements(IInvocationOperation invocation)
@@ -2165,6 +2195,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private List<ProjectionInput>? ReadSequenceInputs(IOperation source, bool requireExact)
     {
+        if (ReadProjectedIndexedSnapshot(source) is { Stages.Length: > 0 } snapshot)
+        {
+            return ReadIndexedProjectionInputs(snapshot.Elements, snapshot.Stages, snapshot.TracksContents, requireExact);
+        }
+
         source = ResolveProjectionValue(source);
         if (!requireExact && ReadRepeatedSequence(source) is { } repeated)
         {
@@ -2188,6 +2223,29 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IPropertyReferenceOperation property when !requireExact && ReadDictionaryViewInputs(property) is { } inputs => inputs,
             _ => ReadElementInputs(source)
         };
+    }
+
+    private List<ProjectionInput>? ReadIndexedProjectionInputs(List<IOperation> elements, ImmutableArray<IndexedMutation>[] stages,
+        bool tracksContents, bool requireExact)
+    {
+        if (requireExact && !tracksContents)
+        {
+            return null;
+        }
+
+        var inputs = new List<ProjectionInput>();
+        for (var index = 0; index < elements.Count; index++)
+        {
+            var alternatives = ReadIndexedElementAlternatives(index, elements[index], stages).ToArray();
+            if (requireExact && alternatives.Length != 1)
+            {
+                return null;
+            }
+
+            inputs.AddRange(alternatives.Select(candidate => candidate.Analysis.CreateExactProjectionInput(candidate.Value)));
+        }
+
+        return inputs;
     }
 
     private List<ProjectionInput>? ReadElementInputs(IOperation source)
@@ -3802,7 +3860,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        return snapshot.Elements.SelectMany((element, index) => ReadIndexedElementAlternatives(index, element, snapshot.Stages))
+        return ExposesIndexedSnapshot(snapshot.Elements, snapshot.Stages, Enumerable.Range(0, snapshot.Elements.Count));
+    }
+
+    private bool ExposesIndexedSnapshot(List<IOperation> elements, ImmutableArray<IndexedMutation>[] stages, IEnumerable<int> indices)
+    {
+        return indices.SelectMany(index => ReadIndexedElementAlternatives(index, elements[index], stages))
             .Any(candidate => candidate.Analysis.ExposesUnprotectedCollection(candidate.Value));
     }
 
