@@ -67,11 +67,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private sealed class IndexedMutation(ImmutableArray<IOperation> indices, IOperation value, DomainCollectionProtection analysis,
-        bool replacesPreviousValue)
+        bool replacesPreviousValue, long? sequenceIndex)
     {
         public ImmutableArray<IOperation> Indices { get; } = indices;
 
         public bool ReplacesPreviousValue { get; } = replacesPreviousValue;
+
+        public long? SequenceIndex { get; } = sequenceIndex;
 
         public bool ExposesCollection(ITypeSymbol? filterType) => filterType is null
             ? Analysis.ExposesUnprotectedCollection(Value) : Analysis.ExposesTypeFilteredElement(Value, filterType);
@@ -893,14 +895,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         foreach (var stage in stages)
         {
-            var writes = stage.Select(write => (Write: write, Index: ReadIntegralIndex(write.Indices[0].ConstantValue.Value)))
-                .Where(write => write.Index is null || write.Index == index).ToArray();
-            foreach (var (write, _) in writes)
+            var writes = stage.Where(write => write.SequenceIndex is null || write.SequenceIndex == index).ToArray();
+            foreach (var write in writes)
             {
                 yield return (write.Value, write.Analysis);
             }
 
-            if (writes.Any(write => write.Index == index && write.Write.ReplacesPreviousValue))
+            if (writes.Any(write => write.SequenceIndex == index && write.ReplacesPreviousValue))
             {
                 yield break;
             }
@@ -2460,12 +2461,47 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             {
                 var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(assignment));
                 var replacesPrevious = canReplacePrevious && retained.All(outcome => !CanReachIndexedReadFromEntry(flow!, outcome, overwrites));
-                mutations.Add(new IndexedMutation([.. indices.Select(ResolveProjectionValue)], assignment.Value, analysis,
-                    replacesPrevious));
+                ImmutableArray<IOperation> coordinates = [.. indices.Select(ResolveProjectionValue)];
+                var indexedReceiver = ResolveIndexedReceiver(ReadIndexedAccess(assignment.Target)!.Value.Receiver);
+                var sequenceIndex = ReadSequenceIndex(indexedReceiver, coordinates);
+                mutations.Add(new IndexedMutation(coordinates, assignment.Value, analysis, replacesPrevious, sequenceIndex));
             }
         }
 
         return mutations.Count == 0 ? input : input.WithIndexedMutations(mutations.ToImmutable());
+    }
+
+    private long? ReadSequenceIndex(IOperation receiver, ImmutableArray<IOperation> coordinates)
+    {
+        if (coordinates.Length == 1)
+        {
+            return ReadIntegralIndex(coordinates[0].ConstantValue.Value);
+        }
+
+        if (ResolveProjectionValue(receiver) is not IArrayCreationOperation array
+            || array.DimensionSizes.Length != coordinates.Length)
+        {
+            return null;
+        }
+
+        var position = 0L;
+        for (var dimension = 0; dimension < coordinates.Length; dimension++)
+        {
+            if (ReadIntegralIndex(array.DimensionSizes[dimension].ConstantValue.Value) is not long size
+                || ReadIntegralIndex(coordinates[dimension].ConstantValue.Value) is not long coordinate)
+            {
+                return null;
+            }
+
+            if (coordinate < 0 || coordinate >= size)
+            {
+                return -1;
+            }
+
+            position = (position * size) + coordinate;
+        }
+
+        return position;
     }
 
     private static bool CanReachRetainedValue(ControlFlowGraph? flow, IAssignmentOperation assignment, IOperation outcome,
