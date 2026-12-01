@@ -1025,6 +1025,30 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableArray<object> Get() => Enumerable.Repeat<object>(_items, 2).OfType<object>().ToImmutableArray();", true)]
     [InlineData("public Box<object> Get() => CollectionPayload.Capture(Enumerable.Repeat<object>(_items, 2));", true)]
     [InlineData("public ImmutableArray<object> Get() => Repeat(_items, 1).ToImmutableArray(); private IEnumerable<object> Repeat(object value, int count) => [1];", false)]
+    [InlineData("public ImmutableArray<object> Get() => Enumerable.Repeat<object>(_items, 2).Skip(2).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => Enumerable.Repeat<object>(_items, 2).Skip(1).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => Enumerable.Repeat<object>(_items, int.MaxValue).Take(10).SkipLast(10).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => Enumerable.Repeat<object>(_items, int.MaxValue).TakeLast(10).Skip(8).ToImmutableArray();", true)]
+    [InlineData("public object? Get() => Enumerable.Repeat<object>(_items, 2).Skip(2).FirstOrDefault();", false)]
+    [InlineData("public object Get() => Enumerable.Repeat<object>(_items, 2).Skip(1).First();", true)]
+    [InlineData("public object Get() => Enumerable.Repeat<object>(_items, 3).Skip(1).First();", true)]
+    [InlineData("public ImmutableArray<object> Get() => Enumerable.Repeat<object>(_items, 2).OfType<object>().Skip(1).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => Enumerable.Repeat<object>(1, 3).Skip(1).DefaultIfEmpty(_items).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(_ => (object)_items).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(_ => (object)_items.AsReadOnly()).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => Enumerable.Empty<int>().Select(_ => (object)_items).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(bool choose) => new[] { 0 }.Select(_ => { if (choose) return 1; return (object)_items; }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select<int, object>(_ => { object Local() => _items; Func<object> nested = () => _items; return 1; }).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(Func<int, object> selector) => new[] { 0 }.Select(selector).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items }.Select(element => (object)element).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items }.Select((element, index) => (object)index).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { new ValueTuple<object, int>(_items, 1) }.Select(value => (object)value).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<int> Get() => new[] { 0 }.Select(_ => (object)_items).OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(_ => (object)_items).OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture(new[] { 0 }.Select(_ => (object)_items));", true)]
+    [InlineData("public ImmutableArray<object> Get() => Select().ToImmutableArray(); private IEnumerable<object> Select() => [1];", false)]
+    [InlineData("public ImmutableArray<int> Get() => new object[] { _items }.Select(element => element).OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(_ => (object)(CustomResult)_items).ToImmutableArray();", true)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""
@@ -1235,6 +1259,7 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("((object[])[new List<Id>()])[]")]
     [InlineData("(new ValueTuple<object, int>(new List<Id>(), 1) { Unknown = 1 }).Item1")]
     [InlineData("unknown with { }")]
+    [InlineData("Enumerable.Select<int, object>(new[] { 0 }, _ => { return; }).ToImmutableArray()")]
     public async Task Analyze_Should_HandleIncompleteExpressions_When_CodeDoesNotCompile(string expression)
     {
         var compilation = CreateCompilation($$"""

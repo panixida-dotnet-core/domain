@@ -588,7 +588,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private List<IOperation>? ReadListInvocationElements(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
-        if (IsArrayEmpty(method))
+        if (types.IsEmptySequenceFactory(method))
         {
             return [];
         }
@@ -640,11 +640,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             : null;
     }
 
-    private static bool IsArrayEmpty(IMethodSymbol method)
-    {
-        return method.Name == "Empty" && method.ContainingType.SpecialType == SpecialType.System_Array;
-    }
-
     private List<IOperation>? ReadOrderedElements(IInvocationOperation invocation)
     {
         if (invocation.TargetMethod.Name is not ("AsEnumerable" or "Cast" or Reverse))
@@ -674,18 +669,63 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [];
         }
 
+        if (ReadRepeatedSequence(invocation) is { } repeated)
+        {
+            return repeated.Count switch
+            {
+                0 => [],
+                1 => [repeated.Element],
+                _ => null
+            };
+        }
+
         if (ReadListElements(GetArgument(invocation, 0)) is not { } elements)
         {
             return null;
         }
 
-        count = Math.Min(Math.Max(count, 0), elements.Count);
+        var range = GetPartitionRange(methodName, elements.Count, count);
+        return elements.GetRange(range.Start, range.Count);
+    }
+
+    private (IOperation Element, int Count)? ReadRepeatedSequence(IOperation source)
+    {
+        source = ResolveConditionalAccess(source);
+        if (source is IConversionOperation { OperatorMethod: null } conversion)
+        {
+            return ReadRepeatedSequence(conversion.Operand);
+        }
+
+        if (source is not IInvocationOperation invocation
+            || ReadRangeBound(invocation.Arguments, ordinal: 1, defaultValue: 0) is not int count)
+        {
+            return null;
+        }
+
+        var method = invocation.TargetMethod;
+        if (types.IsEnumerableRepeat(method))
+        {
+            return (GetArgument(invocation, 0), Math.Max(0, count));
+        }
+
+        if (types.IsEnumerableSelection(method) && method.Name != nameof(Enumerable.OfType)
+            && ReadRepeatedSequence(GetArgument(invocation, 0)) is { } repeated)
+        {
+            return (repeated.Element, GetPartitionRange(method.Name, repeated.Count, count).Count);
+        }
+
+        return null;
+    }
+
+    private static (int Start, int Count) GetPartitionRange(string methodName, int length, int count)
+    {
+        count = Math.Min(Math.Max(count, 0), length);
         return methodName switch
         {
-            nameof(Enumerable.Skip) => elements.GetRange(count, elements.Count - count),
-            nameof(Enumerable.Take) => elements.GetRange(0, count),
-            "SkipLast" => elements.GetRange(0, elements.Count - count),
-            _ => elements.GetRange(elements.Count - count, count)
+            nameof(Enumerable.Skip) => (count, length - count),
+            nameof(Enumerable.Take) => (0, count),
+            "SkipLast" => (0, length - count),
+            _ => (length - count, count)
         };
     }
 
@@ -695,6 +735,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (invocation.TargetMethod.Name == nameof(Enumerable.OfType))
         {
             return ExposesTypeFilteredSource(source, UnwrapNullableType(invocation.TargetMethod.TypeArguments[0]));
+        }
+
+        if (ReadRepeatedSequence(invocation) is { } repeated)
+        {
+            return repeated.Count != 0 && ExposesUnprotectedCollection(repeated.Element);
         }
 
         return ReadPartitionElements(invocation) is { } elements
@@ -732,6 +777,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (types.IsEnumerableRepeat(method))
         {
             return ExposesRepeatedElements(invocation, element => ExposesTypeFilteredElement(element, resultType));
+        }
+
+        if (types.IsEnumerableProjection(method))
+        {
+            return ExposesProjectedElements(invocation,
+                source => ExposesTypeFilteredSource(source, resultType),
+                element => ExposesTypeFilteredElement(element, resultType));
         }
 
         if (types.IsEnumerableElementAddition(method))
@@ -796,9 +848,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private static bool? ReadTypeFilterMatch(IOperation element, ITypeSymbol resultType)
     {
         var model = element.SemanticModel!;
-        while (element is IConversionOperation { OperatorMethod: null } conversion
-            && (conversion.Conversion.IsIdentity || conversion.Conversion.IsReference
-                || model.ClassifyConversion((ExpressionSyntax)conversion.Operand.Syntax, conversion.Type!).IsBoxing))
+        while (element is IConversionOperation conversion && PreservesValue(conversion))
         {
             element = conversion.Operand;
         }
@@ -898,20 +948,61 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return elements.Count != 0;
         }
 
-        if (ResolveConditionalAccess(source) is not IInvocationOperation invocation)
+        if (ReadRepeatedSequence(source) is not null)
         {
-            return false;
+            return true;
         }
 
-        var method = invocation.TargetMethod;
-        return (types.IsEnumerableElementAddition(method) && method.Name != nameof(Enumerable.Concat))
-            || (types.IsEnumerableRepeat(method) && ReadRangeBound(invocation.Arguments, ordinal: 1, defaultValue: 0) is > 0);
+        return ResolveConditionalAccess(source) is IInvocationOperation invocation
+            && types.IsEnumerableElementAddition(invocation.TargetMethod)
+            && invocation.TargetMethod.Name != nameof(Enumerable.Concat);
     }
 
     private static bool ExposesRepeatedElements(IInvocationOperation invocation, Func<IOperation, bool> exposesElement)
     {
         return ReadRangeBound(invocation.Arguments, ordinal: 1, defaultValue: 0) is not <= 0
             && exposesElement(GetArgument(invocation, 0));
+    }
+
+    private bool ExposesProjectedElements(
+        IInvocationOperation invocation, Func<IOperation, bool> exposesSource, Func<IOperation, bool> exposesElement)
+    {
+        var source = GetArgument(invocation, 0);
+        if (ReadListElements(source) is { Count: 0 }
+            || GetArgument(invocation, 1) is not IDelegateCreationOperation { Target: IAnonymousFunctionOperation selector })
+        {
+            return false;
+        }
+
+        return ReadSelectorValues(selector.Body).Any(value => IsProjectedSource(value, selector.Symbol.Parameters[0])
+            ? exposesSource(source)
+            : exposesElement(value));
+    }
+
+    private static IEnumerable<IOperation> ReadSelectorValues(IOperation operation)
+    {
+        return operation switch
+        {
+            IAnonymousFunctionOperation or ILocalFunctionOperation => [],
+            IReturnOperation returned => returned.ChildOperations,
+            _ => operation.ChildOperations.SelectMany(ReadSelectorValues)
+        };
+    }
+
+    private static bool IsProjectedSource(IOperation value, IParameterSymbol source)
+    {
+        while (value is IConversionOperation conversion && PreservesValue(conversion))
+        {
+            value = conversion.Operand;
+        }
+
+        return value is IParameterReferenceOperation parameter && SymbolEqualityComparer.Default.Equals(parameter.Parameter, source);
+    }
+
+    private static bool PreservesValue(IConversionOperation conversion)
+    {
+        return conversion.OperatorMethod is null && (conversion.Conversion.IsIdentity || conversion.Conversion.IsReference
+            || conversion.SemanticModel!.ClassifyConversion((ExpressionSyntax)conversion.Operand.Syntax, conversion.Type!).IsBoxing);
     }
 
     private List<IOperation>? ReadListConstructorElements(IObjectCreationOperation creation)
@@ -1422,7 +1513,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesCopiedInvocationElements(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
-        if (IsArrayEmpty(method))
+        if (types.IsEmptySequenceFactory(method))
         {
             return false;
         }
@@ -1430,6 +1521,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (types.IsEnumerableRepeat(method))
         {
             return ExposesRepeatedElements(invocation, ExposesUnprotectedCollection);
+        }
+
+        if (types.IsEnumerableProjection(method))
+        {
+            return ExposesProjectedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);
         }
 
         if (types.IsEnumerableElementAddition(method))
@@ -1787,6 +1883,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (types.IsEnumerableRepeat(method))
         {
             return ExposesRepeatedElements(invocation, ExposesUnprotectedCollection);
+        }
+
+        if (types.IsEnumerableProjection(method))
+        {
+            return ExposesProjectedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);
         }
 
         if (types.IsEnumerableElementAddition(method))

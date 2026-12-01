@@ -294,6 +294,17 @@ internal sealed class DomainStateTypes(Compilation compilation)
         return method.Name == nameof(Enumerable.Repeat) && Matches(method.ContainingType, enumerableMethods);
     }
 
+    internal bool IsEmptySequenceFactory(IMethodSymbol method)
+    {
+        return method.Name == "Empty" && (method.ContainingType.SpecialType == SpecialType.System_Array
+            || Matches(method.ContainingType, enumerableMethods));
+    }
+
+    internal bool IsEnumerableProjection(IMethodSymbol method)
+    {
+        return method.Name == nameof(Enumerable.Select) && Matches(method.ContainingType, enumerableMethods);
+    }
+
     internal bool IsEnumerableWhere(IMethodSymbol method)
     {
         return method.Name == "Where" && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
