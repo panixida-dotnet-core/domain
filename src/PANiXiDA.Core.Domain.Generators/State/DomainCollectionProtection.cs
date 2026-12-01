@@ -101,6 +101,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return operation switch
         {
             IConversionOperation conversion => ExposesThroughConversion(conversion),
+            ISimpleAssignmentOperation assignment => ExposesUnprotectedCollection(assignment.Value),
             IConditionalOperation conditional => ExposesUnprotectedCollection(conditional.WhenTrue)
                 || ExposesUnprotectedCollection(conditional.WhenFalse!),
             ICoalesceOperation coalesce => ExposesUnprotectedCollection(coalesce.Value)
@@ -1178,6 +1179,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesTypeFilteredElement(IOperation element, ITypeSymbol resultType)
     {
         element = UnwrapPreservingConversions(ResolveConditionalAccess(element));
+        if (element is ISimpleAssignmentOperation assignment)
+        {
+            return ExposesTypeFilteredElement(assignment.Value, resultType);
+        }
+
         if (element is IParameterReferenceOperation parameter && projectedInputs.TryGetValue(parameter.Parameter, out var input))
         {
             return input.ExposesCollection(resultType) || (!input.IsExact && HasUnprotectedType(parameter.Type)
