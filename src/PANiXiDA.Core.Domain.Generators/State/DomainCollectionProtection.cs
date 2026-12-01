@@ -130,7 +130,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     internal bool ExposesUnprotectedCollection(IOperation operation)
     {
-        operation = ResolveConditionalAccess(operation);
+        operation = ResolveSelectorLocal(ResolveConditionalAccess(operation));
         if (operation.ConstantValue is { HasValue: true, Value: null })
         {
             return false;
@@ -1933,7 +1933,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesTypeFilteredElement(IOperation element, ITypeSymbol resultType)
     {
-        element = UnwrapPreservingConversions(ResolveConditionalAccess(element));
+        element = ResolveSelectorLocal(UnwrapPreservingConversions(ResolveConditionalAccess(element)));
         if (element is ISimpleAssignmentOperation assignment)
         {
             return ExposesTypeFilteredElement(assignment.Value, resultType);
@@ -2740,12 +2740,28 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool RequiresAdditionalBinding(ProjectionInput input)
     {
-        return !input.IndexedMutations.IsEmpty || input.Value!.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference =>
-            !ReferenceEquals(input.Bindings.GetValueOrDefault(reference.Parameter), projectedInputs.GetValueOrDefault(reference.Parameter)));
+        return !input.IndexedMutations.IsEmpty || ReferencesOtherBindings(input.Value!);
+
+        bool ReferencesOtherBindings(IOperation value) => value.DescendantsAndSelf().Any(ReferencesOtherBinding);
+
+        bool ReferencesOtherBinding(IOperation operation)
+        {
+            switch (operation)
+            {
+                case IParameterReferenceOperation reference:
+                    return !ReferenceEquals(input.Bindings.GetValueOrDefault(reference.Parameter), projectedInputs.GetValueOrDefault(reference.Parameter));
+                case ILocalReferenceOperation local:
+                    var source = ResolveIndexedReceiver(local);
+                    return source != local && ReferencesOtherBindings(source);
+                default:
+                    return false;
+            }
+        }
     }
 
     private ProjectionInput CreateExactProjectionInput(IOperation element)
     {
+        element = ResolveSelectorLocal(element);
         return new ProjectionInput(() => ExposesUnprotectedCollection(element), type => ExposesTypeFilteredElement(element, type),
             element, bindings: projectedInputs);
     }
@@ -3305,6 +3321,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ResolveIndexedReceiver(instance) is IParameterReferenceOperation parameter
             && SymbolEqualityComparer.Default.Equals(parameter.Parameter, receiver);
     }
+
+    private static IOperation ResolveSelectorLocal(IOperation value) =>
+        value is ILocalReferenceOperation ? ResolveIndexedReceiver(value) : value;
 
     private static IOperation ResolveIndexedReceiver(IOperation instance, IAnonymousFunctionOperation? owner = null)
     {
