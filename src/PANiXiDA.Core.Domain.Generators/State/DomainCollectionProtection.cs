@@ -21,6 +21,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
     private static readonly ImmutableDictionary<ISymbol, ProjectionInput> NoProjectionInputs =
         ImmutableDictionary.Create<ISymbol, ProjectionInput>(SymbolEqualityComparer.Default);
+    private static readonly HashSet<BoundConstant> NoRemovedDictionaryKeys = [];
     private static readonly ImmutableArray<string> ReferenceTupleMemberNames =
         ["Item1", "Item2", "Item3", "Item4", "Item5", "Item6", "Item7", "Rest"];
 
@@ -645,13 +646,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return;
         }
 
+        var removed = new HashSet<BoundConstant>(ReadRemovedDictionaryKeys(invocation));
+        entries.RemoveAll(entry => ReadConstantKey(entry.Key) is { } key
+            && removed.Contains(new BoundConstant(key.Value, key.Type)));
+    }
+
+    private IEnumerable<BoundConstant> ReadRemovedDictionaryKeys(IInvocationOperation invocation)
+    {
         var argument = GetArgument(invocation, 0);
         var keys = invocation.TargetMethod.Name == Remove ? [argument] : ReadListElements(argument);
-        if (keys is not null)
-        {
-            var removed = new HashSet<(ITypeSymbol Type, object Value)?>(keys.Select(ReadConstantKey));
-            entries.RemoveAll(entry => ReadConstantKey(entry.Key) is { } key && removed.Contains(key));
-        }
+        return keys?.Select(key => ReadBoundConstant(key, ReadProjectionConstant)).OfType<BoundConstant>() ?? [];
     }
 
     private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInitializer(
@@ -784,28 +788,41 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool? ExposesProjectedDictionary(IOperation receiver, bool keys, ITypeSymbol? filterType = null, IOperation? selectedKey = null)
     {
-        var invocation = ReadDictionaryProjection(receiver, out var matchesKeys);
-        var lookupKey = matchesKeys ? selectedKey : null;
-        return invocation is null ? null : ExposesDictionaryProjection(invocation, keys, filterType, lookupKey);
+        if (ReadDictionaryProjection(receiver) is not { } projection)
+        {
+            return null;
+        }
+
+        var lookupKey = projection.MatchesKeys ? selectedKey : null;
+        return ExposesDictionaryProjection(projection.Invocation, keys, filterType, lookupKey, projection.RemovedKeys);
     }
 
-    private IInvocationOperation? ReadDictionaryProjection(IOperation receiver, out bool matchesKeys)
+    private (IInvocationOperation Invocation, bool MatchesKeys, HashSet<BoundConstant>? RemovedKeys)? ReadDictionaryProjection(IOperation receiver)
     {
-        matchesKeys = true;
+        var matchesKeys = true;
+        var removed = new HashSet<BoundConstant>();
         var source = ResolveProjectionValue(receiver);
-        while (source is IInvocationOperation { TargetMethod.Name: "WithComparers", Instance: { } previous } update
+        while (source is IInvocationOperation { Instance: { } previous } update
             && types.IsImmutableCollectionType(update.TargetMethod.ContainingType))
         {
-            if (update.TargetMethod.ContainingType.Name != "ImmutableDictionary" || !UsesDefaultKeyEquality(update))
+            switch (update.TargetMethod.Name)
             {
-                matchesKeys = false;
+                case "WithComparers":
+                    matchesKeys &= update.TargetMethod.ContainingType.Name == "ImmutableDictionary" && UsesDefaultKeyEquality(update);
+                    break;
+                case Remove or RemoveRange:
+                    removed.UnionWith(ReadRemovedDictionaryKeys(update));
+                    break;
+                default:
+                    return null;
             }
 
             source = ResolveProjectionValue(previous);
         }
 
+        var removedKeys = matchesKeys ? removed : null;
         return source is IInvocationOperation invocation && types.IsDictionaryProjection(invocation.TargetMethod)
-            ? invocation : null;
+            ? (invocation, matchesKeys, removedKeys) : null;
     }
 
     private List<ProjectionInput>? ReadDictionaryViewInputs(IPropertyReferenceOperation property)
@@ -820,11 +837,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [.. values.Select(CreateExactProjectionInput)];
         }
 
-        if (ReadDictionaryProjection(receiver, out _) is not { } invocation)
+        if (ReadDictionaryProjection(receiver) is not { } projection)
         {
             return null;
         }
 
+        var invocation = projection.Invocation;
         var source = GetArgument(invocation, 0);
         if (IsKnownEmpty(ResolveProjectionValue(source)))
         {
@@ -835,6 +853,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var inputs = ReadDictionaryProjectionInputs(invocation, source, keySelector) is { } elements
             ? [.. elements.Select(CreateExactProjectionInput)]
             : ReadSequenceInputs(source, requireExact: false) ?? [CreateProjectionInput(source)];
+        if (projection.RemovedKeys is { Count: > 0 } removed)
+        {
+            inputs = [.. inputs.Where(CreateDictionaryKeyFilter(invocation, keySelector, selectedKey: null, removed))];
+        }
+
         if (property.Property.Name == "Keys")
         {
             return keySelector is null ? null : ReadSelectorInputs(inputs, keySelector, requireExact: false);
@@ -851,13 +874,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private bool ExposesDictionaryProjection(IInvocationOperation invocation, bool? keys = null, ITypeSymbol? filterType = null,
-        IOperation? selectedKey = null)
+        IOperation? selectedKey = null, HashSet<BoundConstant>? removedKeys = null)
     {
         var source = GetArgument(invocation, 0);
         var members = ((INamedTypeSymbol)invocation.Type!).TypeArguments;
         var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
         var elements = ReadDictionaryProjectionInputs(invocation, source, keySelector);
-        var canSelect = CreateDictionaryKeyFilter(invocation, keySelector, selectedKey);
+        var canSelect = CreateDictionaryKeyFilter(invocation, keySelector, selectedKey, removedKeys ?? NoRemovedDictionaryKeys);
         return (keys is not false && ExposesMember(keySelector, members[0]))
             || (keys is not true && ExposesValue());
 
@@ -910,15 +933,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private Func<ProjectionInput, bool> CreateDictionaryKeyFilter(IInvocationOperation invocation, ProjectionSelector? selector,
-        IOperation? selectedKey)
+        IOperation? selectedKey, HashSet<BoundConstant> removedKeys)
     {
-        if (selectedKey is null || selector is null || !UsesDefaultKeyEquality(invocation)
-            || ReadBoundConstant(selectedKey, ReadProjectionConstant) is not { } requested)
+        var requested = selectedKey is null ? null : ReadBoundConstant(selectedKey, ReadProjectionConstant);
+        if (selector is null || !UsesDefaultKeyEquality(invocation)
+            || (requested is null && removedKeys.Count == 0))
         {
             return _ => true;
         }
 
-        return input => MatchesProjectedKey(selector, input, requested);
+        return input => MatchesProjectedKey(selector, input, requested, removedKeys);
     }
 
     private bool UsesDefaultKeyEquality(IInvocationOperation invocation)
@@ -930,12 +954,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                         && types.IsDefaultComparer(property.Property));
     }
 
-    private bool MatchesProjectedKey(ProjectionSelector selector, ProjectionInput input, BoundConstant requested)
+    private bool MatchesProjectedKey(ProjectionSelector selector, ProjectionInput input, BoundConstant? requested,
+        HashSet<BoundConstant> removedKeys)
     {
         var projected = BindProjection(selector, input);
         return projected.ReadProjectionValues(selector).Any(value =>
             ReadBoundConstant(value, projected.ReadProjectionConstant) is not { } candidate
-            || (SymbolEqualityComparer.Default.Equals(candidate.Type, requested.Type) && Equals(candidate.Value, requested.Value)));
+            || (!removedKeys.Contains(candidate) && (requested is not { } key
+                || (SymbolEqualityComparer.Default.Equals(candidate.Type, key.Type) && Equals(candidate.Value, key.Value)))));
     }
 
     private static IEnumerable<(IOperation Key, IOperation Value)> ReadRetainedDictionaryEntries(
@@ -2461,7 +2487,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             IPropertyReferenceOperation property when property.Property.ContainingType.SpecialType == SpecialType.System_Array =>
                 property.Property.Name is nameof(Array.Length) or nameof(Array.LongLength) or nameof(Array.Rank),
-            IPropertyReferenceOperation property => property.Property.Name == nameof(List<object>.Count)
+            IPropertyReferenceOperation property => property.Property.Name == nameof(List<>.Count)
                 && types.IsListType(property.Property.ContainingType),
             IInvocationOperation { TargetMethod.ContainingType.SpecialType: SpecialType.System_Array } invocation =>
                 invocation.TargetMethod.Name is nameof(Array.GetLength) or nameof(Array.GetLongLength)
