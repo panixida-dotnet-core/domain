@@ -684,8 +684,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        var range = GetPartitionRange(methodName, elements.Count, count);
-        return elements.GetRange(range.Start, range.Count);
+        var (start, length) = GetPartitionRange(methodName, elements.Count, count);
+        return elements.GetRange(start, length);
     }
 
     private (IOperation Element, int Count)? ReadRepeatedSequence(IOperation source)
@@ -783,7 +783,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             return ExposesProjectedElements(invocation,
                 source => ExposesTypeFilteredSource(source, resultType),
-                element => ExposesTypeFilteredElement(element, resultType));
+                element => ExposesTypeFilteredElement(element, resultType), resultType);
         }
 
         if (types.IsEnumerableElementAddition(method))
@@ -860,8 +860,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var compilation = (CSharpCompilation)model.Compilation;
         var conversionToResult = compilation.ClassifyConversion(UnwrapNullableType(element.Type!), resultType);
-        if (!(conversionToResult.IsIdentity || conversionToResult.IsReference
-            || conversionToResult.IsBoxing || conversionToResult.IsUnboxing))
+        if (!IsTypeFilterConversion(conversionToResult))
         {
             return false;
         }
@@ -869,6 +868,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return conversionToResult.IsImplicit && model.GetTypeInfo((ExpressionSyntax)element.Syntax).Nullability.FlowState == NullableFlowState.NotNull
             ? true
             : null;
+    }
+
+    private static bool IsTypeFilterConversion(Conversion conversion)
+    {
+        return conversion.IsIdentity || conversion.IsReference || conversion.IsBoxing || conversion.IsUnboxing;
     }
 
     private static ITypeSymbol UnwrapNullableType(ITypeSymbol type)
@@ -965,13 +969,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private bool ExposesProjectedElements(
-        IInvocationOperation invocation, Func<IOperation, bool> exposesSource, Func<IOperation, bool> exposesElement)
+        IInvocationOperation invocation, Func<IOperation, bool> exposesSource, Func<IOperation, bool> exposesElement,
+        ITypeSymbol? filterType = null)
     {
         var source = GetArgument(invocation, 0);
-        if (ReadListElements(source) is { Count: 0 }
-            || GetArgument(invocation, 1) is not IDelegateCreationOperation { Target: IAnonymousFunctionOperation selector })
+        if (ReadListElements(source) is { Count: 0 })
         {
             return false;
+        }
+
+        if (GetArgument(invocation, 1) is not IDelegateCreationOperation { Target: IAnonymousFunctionOperation selector })
+        {
+            var resultType = invocation.TargetMethod.TypeArguments[1];
+            var compilation = (CSharpCompilation)invocation.SemanticModel!.Compilation;
+            return types.ContainsUnprotectedCollection(resultType)
+                && (filterType is null || IsTypeFilterConversion(compilation.ClassifyConversion(resultType, filterType)));
         }
 
         return ReadSelectorValues(selector.Body).Any(value => IsProjectedSource(value, selector.Symbol.Parameters[0])

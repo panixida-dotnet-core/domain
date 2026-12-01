@@ -1049,6 +1049,11 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableArray<object> Get() => Select().ToImmutableArray(); private IEnumerable<object> Select() => [1];", false)]
     [InlineData("public ImmutableArray<int> Get() => new object[] { _items }.Select(element => element).OfType<int>().ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(_ => (object)(CustomResult)_items).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<IReadOnlyCollection<Id>> Get() => new[] { 0 }.Select(SelectItems).ToImmutableArray(); private IReadOnlyCollection<Id> SelectItems(int _) => _items;", true)]
+    [InlineData("public ImmutableArray<IReadOnlyCollection<Id>> Get() => Array.Empty<int>().Select(SelectItems).ToImmutableArray(); private IReadOnlyCollection<Id> SelectItems(int _) => _items;", false)]
+    [InlineData("public ImmutableArray<IReadOnlyCollection<Id>> Get(Func<int, IReadOnlyCollection<Id>> select) => new[] { 0 }.Select(select).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<int> Get() => new[] { 0 }.Select(SelectItems).OfType<int>().ToImmutableArray(); private IReadOnlyCollection<Id> SelectItems(int _) => _items;", false)]
+    [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(SelectItems).OfType<object>().ToImmutableArray(); private IReadOnlyCollection<Id> SelectItems(int _) => _items;", true)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""
