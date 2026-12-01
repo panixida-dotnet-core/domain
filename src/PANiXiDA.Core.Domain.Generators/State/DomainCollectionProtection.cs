@@ -74,9 +74,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         public bool ReplacesPreviousValue { get; } = replacesPreviousValue;
 
         public bool ExposesCollection(ITypeSymbol? filterType) => filterType is null
-            ? analysis.ExposesUnprotectedCollection(value) : analysis.ExposesTypeFilteredElement(value, filterType);
+            ? Analysis.ExposesUnprotectedCollection(Value) : Analysis.ExposesTypeFilteredElement(Value, filterType);
 
-        public BoundConstant? ReadConstant() => ReadBoundConstant(value, analysis.ReadProjectionConstant);
+        public IOperation Value { get; } = value;
+
+        public DomainCollectionProtection Analysis { get; } = analysis;
     }
 
     private sealed class ProjectionSelector(IAnonymousFunctionOperation operation, ImmutableArray<ISymbol> writtenVariables)
@@ -525,7 +527,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesDictionaryValue(
         List<(IOperation Key, IOperation Value)> entries, bool defaultComparer, IOperation key)
     {
-        if (!defaultComparer || ReadConstantKey(key) is not { } requested)
+        if (!defaultComparer || ReadConstantKey(ResolveProjectionValue(key)) is not { } requested)
         {
             return entries.Any(entry => ExposesUnprotectedCollection(entry.Value));
         }
@@ -533,7 +535,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         for (var position = entries.Count - 1; position >= 0; position--)
         {
             var (entryKey, entryValue) = entries[position];
-            if (ReadConstantKey(entryKey) is not { } candidate)
+            if (ReadConstantKey(ResolveProjectionValue(entryKey)) is not { } candidate)
             {
                 if (ExposesUnprotectedCollection(entryValue))
                 {
@@ -675,39 +677,51 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ReadBoundConstant(argument, ReadProjectionConstant) is { } key ? [key] : [];
         }
 
+        if (ReadIndexedSequenceSnapshot(argument) is not { TracksContents: true } snapshot)
+        {
+            return [];
+        }
+
+        return snapshot.Elements.Select((element, index) => ReadGuaranteedIndexedConstant(index, element, snapshot.Stages))
+            .OfType<BoundConstant>();
+    }
+
+    private (List<IOperation> Elements, ImmutableArray<IndexedMutation>[] Stages, bool TracksContents)? ReadIndexedSequenceSnapshot(IOperation argument)
+    {
         var receiver = ResolveIndexedReceiver(argument);
         if (ReadListElements(receiver) is not { } elements)
         {
-            return [];
+            return null;
         }
 
         if (receiver is not IParameterReferenceOperation parameter)
         {
-            return elements.Select(element => ReadBoundConstant(element, ReadProjectionConstant)).OfType<BoundConstant>();
+            return (elements, [], true);
         }
 
         var read = UnwrapPreservingConversions(argument);
         var operation = FindEnclosingSelector(read)!;
-        if (HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, allowRemovalKeyReads: true))
+        if (HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, sequenceRead: read))
         {
-            return [];
+            return (elements, [], false);
         }
 
         var selector = ReadProjectionSelector(operation.Parent!)!;
         var input = projectedInputs[parameter.Parameter];
-        var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], allowRemovalKeyReads: true);
+        var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], sequenceRead: read);
         var stages = current.IndexedMutations.Reverse().Concat(ReadIndexedReceiverInputs(input.Value!)
             .SelectMany(previous => previous.IndexedMutations.Reverse())).ToArray();
-        return elements.Select((element, index) => ReadGuaranteedIndexedConstant(index, element, stages)).OfType<BoundConstant>();
+        return (elements, stages, true);
     }
 
     private BoundConstant? ReadGuaranteedIndexedConstant(int index, IOperation element, ImmutableArray<IndexedMutation>[] stages)
     {
-        var alternatives = ReadIndexedConstantAlternatives(index, element, stages).Distinct().Take(2).ToArray();
+        var alternatives = ReadIndexedElementAlternatives(index, element, stages)
+            .Select(candidate => ReadBoundConstant(candidate.Value, candidate.Analysis.ReadProjectionConstant)).Distinct().Take(2).ToArray();
         return alternatives.Length == 1 ? alternatives[0] : null;
     }
 
-    private IEnumerable<BoundConstant?> ReadIndexedConstantAlternatives(int index, IOperation element,
+    private IEnumerable<(IOperation Value, DomainCollectionProtection Analysis)> ReadIndexedElementAlternatives(int index, IOperation element,
         ImmutableArray<IndexedMutation>[] stages)
     {
         foreach (var stage in stages)
@@ -716,7 +730,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 .Where(write => write.Index is null || write.Index == index).ToArray();
             foreach (var (write, _) in writes)
             {
-                yield return write.ReadConstant();
+                yield return (write.Value, write.Analysis);
             }
 
             if (writes.Any(write => write.Index == index && write.Write.ReplacesPreviousValue))
@@ -725,7 +739,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             }
         }
 
-        yield return ReadBoundConstant(element, ReadProjectionConstant);
+        yield return (element, this);
     }
 
     private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInitializer(
@@ -783,24 +797,38 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return retained ?? dictionary.Entries;
         }
 
-        if (ReadListElements(source) is not { } pairs)
+        return ReadDictionaryPairEntries(source, out keysKnown);
+    }
+
+    private List<(IOperation Key, IOperation Value)>? ReadDictionaryPairEntries(IOperation source, out bool keysKnown)
+    {
+        keysKnown = true;
+        if (ReadIndexedSequenceSnapshot(source) is not { } snapshot)
         {
             return null;
         }
 
+        keysKnown = snapshot.TracksContents;
         var entries = new List<(IOperation Key, IOperation Value)>();
-        foreach (var pair in pairs)
+        for (var index = 0; index < snapshot.Elements.Count; index++)
         {
-            var arguments = ReadKeyValuePairArguments(pair);
-            if (arguments.Length != 2)
+            var alternatives = ReadIndexedElementAlternatives(index, snapshot.Elements[index], snapshot.Stages).ToArray();
+            keysKnown &= alternatives.Length == 1;
+            foreach (var (value, analysis) in alternatives)
             {
-                return null;
-            }
+                var arguments = analysis.ReadKeyValuePairArguments(value);
+                if (arguments.Length != 2)
+                {
+                    keysKnown = false;
+                    continue;
+                }
 
-            entries.Add((FindArgumentValue(arguments, 0)!, FindArgumentValue(arguments, 1)!));
+                entries.Add((analysis.ResolveProjectionValue(FindArgumentValue(arguments, 0)!),
+                    analysis.ResolveProjectionValue(FindArgumentValue(arguments, 1)!)));
+            }
         }
 
-        return entries;
+        return keysKnown || entries.Count != 0 ? entries : null;
     }
 
     private List<(IOperation Key, IOperation Value)>? ReadCaseInsensitiveDictionaryEntries(
@@ -1998,7 +2026,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private ProjectionInput CarryIndexedMutations(ProjectionSelector selector, IParameterSymbol receiver, ProjectionInput input,
-        IEnumerable<IOperation> retainedValues, bool allowRemovalKeyReads = false)
+        IEnumerable<IOperation> retainedValues, IOperation? sequenceRead = null)
     {
         if (selector.WrittenVariables.Contains(receiver, SymbolEqualityComparer.Default))
         {
@@ -2022,7 +2050,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var flow = ReadSelectorFlow(selector.Operation);
-        var canReplacePrevious = flow is not null && !HasUntrackedIndexedReceiverUse(receiver, selector.Operation, allowRemovalKeyReads);
+        var canReplacePrevious = flow is not null && !HasUntrackedIndexedReceiverUse(receiver, selector.Operation, sequenceRead);
         var mutations = ImmutableArray.CreateBuilder<IndexedMutation>();
         foreach (var (assignment, indices) in assignments)
         {
@@ -2033,7 +2061,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             if (retained.Any(outcome => CanReachIndexedRead(flow, assignment, outcome, overwrites))
                 && (assignment is not ICoalesceAssignmentOperation || !HasNonNullIndexedCell(receiver, indices, selector.Operation,
                     assignments.Where(write => MatchIndices(indices, write.Indices) != false).Select(write => write.Assignment),
-                    allowRemovalKeyReads)))
+                    sequenceRead)))
             {
                 var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(assignment));
                 var replacesPrevious = canReplacePrevious && retained.All(outcome => !CanReachIndexedReadFromEntry(flow!, outcome, overwrites));
@@ -2580,14 +2608,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private bool HasNonNullIndexedCell(IParameterSymbol receiver, ImmutableArray<IOperation> indices,
-        IAnonymousFunctionOperation selector, IEnumerable<IAssignmentOperation> assignments, bool allowRemovalKeyReads = false)
+        IAnonymousFunctionOperation selector, IEnumerable<IAssignmentOperation> assignments, IOperation? sequenceRead = null)
     {
-        return HasNonNullIndexedInitializer(receiver, indices, selector, allowRemovalKeyReads)
+        return HasNonNullIndexedInitializer(receiver, indices, selector, sequenceRead)
             && assignments.All(assignment => assignment is ICoalesceAssignmentOperation || IsKnownNonNull(assignment.Value));
     }
 
     private bool HasNonNullIndexedInitializer(IParameterSymbol receiver, ImmutableArray<IOperation> indices,
-        IAnonymousFunctionOperation selector, bool allowRemovalKeyReads)
+        IAnonymousFunctionOperation selector, IOperation? sequenceRead)
     {
         if (projectedInputs.GetValueOrDefault(receiver)?.Value is not { } value)
         {
@@ -2598,7 +2626,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var invocation = (IInvocationOperation)selector.Parent!.Parent!.Parent!;
         if (ReadUnfilteredInitializerSource(invocation) is not IArrayCreationOperation { Initializer: { } input }
             || !input.ElementValues.Any(element => ReferenceEquals(UnwrapPreservingConversions(element), source))
-            || HasUntrackedIndexedReceiverUse(receiver, selector, allowRemovalKeyReads))
+            || HasUntrackedIndexedReceiverUse(receiver, selector, sequenceRead))
         {
             return false;
         }
@@ -2613,7 +2641,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return elements?.All(IsKnownNonNull) == true;
     }
 
-    private bool HasUntrackedIndexedReceiverUse(IParameterSymbol receiver, IAnonymousFunctionOperation selector, bool allowRemovalKeyReads = false)
+    private bool HasUntrackedIndexedReceiverUse(IParameterSymbol receiver, IAnonymousFunctionOperation selector, IOperation? sequenceRead = null)
     {
         return selector.Body.Descendants().Where(reference => reference is IParameterReferenceOperation or ILocalReferenceOperation)
             .Any(reference => ResolveIndexedReceiver(reference, selector) is IParameterReferenceOperation resolved
@@ -2622,6 +2650,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         bool IsTrackedUse(IOperation reference)
         {
+            if (reference == sequenceRead)
+            {
+                return true;
+            }
+
             if (FindEnclosingSelector(reference) != selector)
             {
                 return false;
@@ -2635,12 +2668,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
             if (ReadIndexedAccess(value.Parent!)?.Receiver == value)
             {
-                return !allowRemovalKeyReads || !IsUnsupportedIndexedWrite(value.Parent!);
+                return sequenceRead is null || !IsUnsupportedIndexedWrite(value.Parent!);
             }
 
             return value.Parent is IReturnOperation
                 || IsIndexedReceiverMetadataRead(value.Parent!)
-                || (allowRemovalKeyReads && IsDictionaryRemovalArgument(value.Parent!))
+                || (sequenceRead is not null && IsDictionarySequenceArgument(value.Parent!))
                 || (value.Parent is IVariableInitializerOperation initializer
                     && IsStableIndexedAlias(((IVariableDeclaratorOperation)initializer.Parent!).Symbol, selector));
         }
@@ -2662,9 +2695,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         };
     }
 
-    private bool IsDictionaryRemovalArgument(IOperation operation)
+    private bool IsDictionarySequenceArgument(IOperation operation)
     {
-        return operation is IArgumentOperation { Parent: IInvocationOperation { TargetMethod.Name: RemoveRange } invocation }
+        return operation is IArgumentOperation { Parent: IInvocationOperation { TargetMethod.Name: RemoveRange or AddRange or SetItems } invocation }
             && types.IsImmutableCollectionType(invocation.TargetMethod.ContainingType)
             && invocation.TargetMethod.ContainingType.Arity == 2;
     }
