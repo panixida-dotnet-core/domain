@@ -1290,9 +1290,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
         var matches = CreateDictionaryKeyFilter(invocation, keySelector, key, removed);
         var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
-        var elements = ReadDictionaryProjectionInputs(invocation, source, keySelector);
+        var inputs = ReadDictionaryProjectionInputs(invocation, source, keySelector);
         var valueSelector = argument is null ? null : ReadProjectionSelector(argument.Value);
-        return ExposesForProjectionInputs(source, elements, input => matches(input) && InputMayCompareEqual(input));
+        return ExposesForProjectionInputs(source, inputs, input => matches(input) && InputMayCompareEqual(input));
 
         bool InputMayCompareEqual(ProjectionInput input)
         {
@@ -1335,9 +1335,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
-        var inputs = ReadDictionaryProjectionInputs(invocation, source, keySelector) is { } elements
-            ? [.. elements.Select(CreateExactProjectionInput)]
-            : ReadSequenceInputs(source, requireExact: false) ?? [CreateProjectionInput(source)];
+        var inputs = ReadDictionaryProjectionInputs(invocation, source, keySelector) ?? [CreateProjectionInput(source)];
         if (projection.ExcludedKeys.Count > 0)
         {
             inputs = [.. inputs.Where(CreateDictionaryKeyFilter(invocation, keySelector, selectedKey: null, projection.ExcludedKeys))];
@@ -1377,7 +1375,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var source = GetArgument(invocation, 0);
         var members = ((INamedTypeSymbol)invocation.Type!).TypeArguments;
         var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
-        var elements = ReadDictionaryProjectionInputs(invocation, source, keySelector);
+        var inputs = ReadDictionaryProjectionInputs(invocation, source, keySelector);
         var canSelect = CreateDictionaryKeyFilter(invocation, keySelector, selectedKey, excludedKeys ?? NoExcludedDictionaryKeys);
         return (keys is not false && ExposesMember(keySelector, members[0]))
             || (keys is not true && ExposesValue());
@@ -1390,35 +1388,34 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 return ExposesMember(ReadProjectionSelector(argument.Value), members[1]);
             }
 
-            return ExposesForProjectionInputs(source, elements, input => canSelect(input) && input.ExposesCollection(filterType));
+            return ExposesForProjectionInputs(source, inputs, input => canSelect(input) && input.ExposesCollection(filterType));
         }
 
         bool ExposesMember(ProjectionSelector? selector, ITypeSymbol resultType)
         {
-            return ExposesForProjectionInputs(source, elements, input => canSelect(input) && (selector is null
+            return ExposesForProjectionInputs(source, inputs, input => canSelect(input) && (selector is null
                 ? ExposesOpaqueProjection(invocation, resultType, filterType)
                 : BindProjection(selector, input).ExposesProjectionValues(selector, filterType)));
         }
     }
 
-    private List<IOperation>? ReadDictionaryProjectionInputs(IInvocationOperation invocation, IOperation source,
+    private List<ProjectionInput>? ReadDictionaryProjectionInputs(IInvocationOperation invocation, IOperation source,
         ProjectionSelector? keySelector)
     {
-        var elements = ReadListElements(source);
-        if (invocation.TargetMethod.Name != "ToFrozenDictionary" || elements is null || keySelector is null
-            || !UsesDefaultKeyEquality(invocation))
+        if (invocation.TargetMethod.Name != "ToFrozenDictionary" || keySelector is null || !UsesDefaultKeyEquality(invocation)
+            || ReadProjectionSourceInputs(source, requireExact: true) is not { } inputs)
         {
-            return elements;
+            return ReadProjectionSourceInputs(source);
         }
 
         var seen = new HashSet<(ITypeSymbol Type, object Value)>();
-        foreach (var element in elements)
+        foreach (var input in inputs)
         {
-            var projected = BindProjection(keySelector, CreateExactProjectionInput(element));
+            var projected = BindProjection(keySelector, input);
             var keys = projected.ReadProjectionValues(keySelector).Take(2).ToArray();
             if (keys.Length != 1 || ReadBoundConstant(keys[0], projected.ReadProjectionConstant) is not { Value: { } value } key)
             {
-                return elements;
+                return inputs;
             }
 
             if (!seen.Add((key.Type!, value)))
@@ -1427,7 +1424,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             }
         }
 
-        return elements;
+        return inputs;
     }
 
     private Func<ProjectionInput, bool> CreateDictionaryKeyFilter(IInvocationOperation invocation, ProjectionSelector? selector,
@@ -2119,8 +2116,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesProjectedElements(IInvocationOperation invocation, ITypeSymbol? filterType = null)
     {
         var source = GetArgument(invocation, 0);
-        var sourceElements = ReadListElements(source);
-        if (sourceElements is { Count: 0 })
+        var sourceInputs = ReadProjectionSourceInputs(source);
+        if (sourceInputs is { Count: 0 })
         {
             return false;
         }
@@ -2128,7 +2125,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var selector = ReadProjectionSelector(GetArgument(invocation, 1));
         if (invocation.TargetMethod.Name == nameof(Enumerable.SelectMany))
         {
-            return ExposesFlattenedProjection(invocation, selector, source, sourceElements, filterType);
+            return ExposesFlattenedProjection(invocation, selector, source, sourceInputs, filterType);
         }
 
         if (selector is null)
@@ -2136,12 +2133,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesOpaqueProjection(invocation, filterType);
         }
 
-        return ExposesForProjectionInputs(source, sourceElements, input =>
+        return ExposesForProjectionInputs(source, sourceInputs, input =>
             BindProjection(selector, input).ExposesProjectionValues(selector, filterType));
     }
 
     private bool ExposesFlattenedProjection(IInvocationOperation invocation, ProjectionSelector? collectionSelector,
-        IOperation source, List<IOperation>? sourceElements, ITypeSymbol? filterType)
+        IOperation source, List<ProjectionInput>? sourceInputs, ITypeSymbol? filterType)
     {
         var returnsFlattened = invocation.TargetMethod.Parameters.Length == 2;
         var resultSelector = returnsFlattened ? null : ReadProjectionSelector(GetArgument(invocation, 2));
@@ -2150,7 +2147,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesOpaqueProjection(invocation, filterType);
         }
 
-        return ExposesForProjectionInputs(source, sourceElements, ExposesValues);
+        return ExposesForProjectionInputs(source, sourceInputs, ExposesValues);
 
         bool ExposesValues(ProjectionInput outer)
         {
@@ -2177,20 +2174,27 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         return collectionSelector is null
             ? BindProjection(resultSelector, outer).ExposesProjectionValues(resultSelector, filterType)
-            : sequences.Any(sequence => ExposesForProjectionInputs(sequence, ReadListElements(sequence), item =>
+            : sequences.Any(sequence => ExposesForProjectionInputs(sequence, ReadProjectionSourceInputs(sequence), item =>
                 BindProjection(resultSelector, outer, item).ExposesProjectionValues(resultSelector, filterType)));
     }
 
-    private bool ExposesForProjectionInputs(IOperation source, List<IOperation>? elements, Func<ProjectionInput, bool> exposes)
+    private bool ExposesForProjectionInputs(IOperation source, List<ProjectionInput>? inputs, Func<ProjectionInput, bool> exposes)
     {
         if (IsKnownEmpty(ResolveProjectionValue(source)))
         {
             return false;
         }
 
-        elements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : null;
-        return elements is not null ? elements.Any(element => exposes(CreateExactProjectionInput(element)))
-            : ReadSequenceInputs(source, requireExact: false)?.Any(exposes) ?? exposes(CreateProjectionInput(source));
+        return inputs?.Any(exposes) ?? exposes(CreateProjectionInput(source));
+    }
+
+    private List<ProjectionInput>? ReadProjectionSourceInputs(IOperation source, bool requireExact = false)
+    {
+        var usesBoundCollection = projectedInputs.Count != 0 && source.DescendantsAndSelf().Any(operation =>
+            operation is IParameterReferenceOperation or ILocalReferenceOperation
+            && ResolveIndexedReceiver(operation) is IParameterReferenceOperation reference && IsBoundCollection(reference));
+        return !usesBoundCollection && ReadListElements(source) is { } elements
+            ? [.. elements.Select(CreateExactProjectionInput)] : ReadSequenceInputs(source, requireExact);
     }
 
     private List<ProjectionInput>? ReadSequenceInputs(IOperation source, bool requireExact)
