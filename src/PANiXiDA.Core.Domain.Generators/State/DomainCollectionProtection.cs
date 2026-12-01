@@ -13,6 +13,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private const string Reverse = nameof(Enumerable.Reverse);
     private const string SetItem = nameof(ImmutableList<>.SetItem);
     private const string Replace = nameof(ImmutableList<>.Replace);
+    private const string Remove = nameof(ImmutableList<>.Remove);
+    private const string RemoveRange = nameof(ImmutableList<>.RemoveRange);
     private const string GetRange = nameof(ImmutableList<>.GetRange);
     private const string Slice = nameof(ReadOnlySpan<>.Slice);
 
@@ -30,7 +32,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static readonly HashSet<string> ImmutableRemovingMethods = new(StringComparer.Ordinal)
     {
-        "Remove", "RemoveAll", "RemoveAt", "RemoveRange", "RemoveWhere", "Except", "Intersect", "Dequeue", "Pop"
+        Remove, "RemoveAll", "RemoveAt", RemoveRange, "RemoveWhere", "Except", "Intersect", "Dequeue", "Pop"
     };
 
     private static readonly HashSet<string> IndexedImmutableUpdates = new(StringComparer.Ordinal)
@@ -626,7 +628,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 && UsesDefaultKeyEquality(invocation));
         }
 
-        if (invocation.TargetMethod.Name is "Remove" or "RemoveRange" && ReadDictionaryEntries(instance) is { } beforeRemoval)
+        if (invocation.TargetMethod.Name is Remove or RemoveRange && ReadDictionaryEntries(instance) is { } beforeRemoval)
         {
             RemoveKnownDictionaryKeys(invocation, beforeRemoval.Entries, beforeRemoval.DefaultComparer);
             return beforeRemoval;
@@ -644,7 +646,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var argument = GetArgument(invocation, 0);
-        var keys = invocation.TargetMethod.Name == "Remove" ? [argument] : ReadListElements(argument);
+        var keys = invocation.TargetMethod.Name == Remove ? [argument] : ReadListElements(argument);
         if (keys is not null)
         {
             var removed = new HashSet<(ITypeSymbol Type, object Value)?>(keys.Select(ReadConstantKey));
@@ -2447,9 +2449,25 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             }
 
             return value.Parent is IReturnOperation || ReadIndexedAccess(value.Parent!)?.Receiver == value
+                || IsIndexedReceiverMetadataRead(value.Parent!)
                 || (value.Parent is IVariableInitializerOperation initializer
                     && IsStableIndexedAlias(((IVariableDeclaratorOperation)initializer.Parent!).Symbol, selector));
         }
+    }
+
+    private bool IsIndexedReceiverMetadataRead(IOperation operation)
+    {
+        return operation switch
+        {
+            IPropertyReferenceOperation property when property.Property.ContainingType.SpecialType == SpecialType.System_Array =>
+                property.Property.Name is nameof(Array.Length) or nameof(Array.LongLength) or nameof(Array.Rank),
+            IPropertyReferenceOperation property => property.Property.Name == nameof(List<object>.Count)
+                && types.IsListType(property.Property.ContainingType),
+            IInvocationOperation { TargetMethod.ContainingType.SpecialType: SpecialType.System_Array } invocation =>
+                invocation.TargetMethod.Name is nameof(Array.GetLength) or nameof(Array.GetLongLength)
+                    or nameof(Array.GetLowerBound) or nameof(Array.GetUpperBound),
+            _ => false
+        };
     }
 
     private IOperation ReadUnfilteredInitializerSource(IInvocationOperation invocation)
@@ -3244,7 +3262,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool RemovesOnlyAddedItem(IInvocationOperation removal)
     {
-        if (removal.TargetMethod.Name != "Remove" || removal.Arguments.Length != 1
+        if (removal.TargetMethod.Name != Remove || removal.Arguments.Length != 1
             || removal.Instance is not IInvocationOperation
             {
                 TargetMethod.Name: "Add",
