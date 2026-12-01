@@ -33,11 +33,11 @@ public sealed class PartialDeclarationCodeFixProvider : CodeFixProvider
         var root = await model.SyntaxTree.GetRootAsync(cancellationToken).ConfigureAwait(false);
         var solution = context.Document.Project.Solution;
 
-        foreach (var diagnostic in context.Diagnostics)
+        foreach (var diagnostics in context.Diagnostics.GroupBy(diagnostic => diagnostic.Location.SourceSpan))
         {
-            if (FindEdits(context.Document.Project, model, root, diagnostic, cancellationToken) is { Count: > 0 } edits)
+            if (FindEdits(context.Document.Project, model, root, diagnostics.First(), cancellationToken) is { Count: > 0 } edits)
             {
-                context.RegisterCodeFix(CodeAction.Create(Title, ct => ApplyAsync(solution, edits, ct), Title), diagnostic);
+                context.RegisterCodeFix(CodeAction.Create(Title, ct => ApplyAsync(solution, edits, ct), Title), [.. diagnostics]);
             }
         }
     }
@@ -70,7 +70,7 @@ public sealed class PartialDeclarationCodeFixProvider : CodeFixProvider
                     return null;
                 }
 
-                AddEdits(edits, documentId!, [part.Span]);
+                AddEdits(edits, documentId, [part.Span]);
             }
         }
 

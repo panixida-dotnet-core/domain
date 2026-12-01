@@ -42,7 +42,12 @@ public sealed class ValueObjectGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(valueObjects, static (productionContext, generation) =>
         {
-            var descriptor = generation.DiagnosticId == FileLocalUnsupported.Id ? FileLocalUnsupported : ComponentsRequired;
+            var descriptor = generation.DiagnosticId switch
+            {
+                "PDOMAIN202" => FileLocalUnsupported,
+                "PDOMAIN203" => ComponentsRequired,
+                _ => PartialRequired
+            };
             generation.Emit(productionContext, descriptor);
         });
     }
@@ -59,9 +64,9 @@ public sealed class ValueObjectGenerator : IIncrementalGenerator
 
         var (type, valueObjectType, generateEquality, generateToString) = target;
         var declarationError = TypeDeclarationValidator.Validate(type, PartialRequired, FileLocalUnsupported, cancellationToken);
-        if (declarationError is { } error)
+        if (declarationError.HasValue)
         {
-            return error.DiagnosticId == FileLocalUnsupported.Id ? error : null;
+            return declarationError;
         }
 
         var properties = generateEquality

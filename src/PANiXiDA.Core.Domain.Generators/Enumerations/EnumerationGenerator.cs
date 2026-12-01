@@ -40,7 +40,10 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
             .Select(static (result, _) => result!.Value);
 
         context.RegisterSourceOutput(enumerations, static (productionContext, generation) =>
-            generation.Emit(productionContext, FileLocalUnsupported));
+        {
+            var descriptor = generation.DiagnosticId == FileLocalUnsupported.Id ? FileLocalUnsupported : PartialRequired;
+            generation.Emit(productionContext, descriptor);
+        });
     }
 
     private static GenerationResult? CreateGeneration(
@@ -57,9 +60,9 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
             PartialRequired,
             FileLocalUnsupported,
             cancellationToken);
-        if (declarationError is { } error)
+        if (declarationError.HasValue)
         {
-            return error.DiagnosticId == FileLocalUnsupported.Id ? error : null;
+            return declarationError;
         }
 
         string source = EnumerationSourceBuilder.Build(type);

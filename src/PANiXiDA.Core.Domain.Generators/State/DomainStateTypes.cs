@@ -131,6 +131,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
         Enumerable.Range(1, 8).Select(arity => $"System.Tuple`{arity}"));
     private readonly HashSet<ISymbol> comparerTypes = ResolveTypes(compilation,
         ["System.Collections.Generic.Comparer`1", "System.Collections.Generic.EqualityComparer`1"]);
+    private readonly INamedTypeSymbol? equatableType = compilation.GetTypeByMetadataName("System.IEquatable`1");
     private readonly INamedTypeSymbol? stringComparerType = compilation.GetTypeByMetadataName("System.StringComparer");
     private readonly INamedTypeSymbol? listType = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
     private readonly HashSet<ISymbol> indexedConstructorTypes = ResolveTypes(compilation,
@@ -141,6 +142,13 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly INamedTypeSymbol? memoryExtensions = compilation.GetTypeByMetadataName("System.MemoryExtensions");
 
     internal bool HasEntityContract => entity is not null;
+
+    internal bool UsesTypedValueEquality(ITypeSymbol type)
+    {
+        return type.SpecialType == SpecialType.None && !IsImmutableCollectionType(type) && !IsMemoryView(type)
+            && type.AllInterfaces.Any(candidate => Matches(candidate, equatableType)
+                && SymbolEqualityComparer.Default.Equals(candidate.TypeArguments[0], type));
+    }
 
     internal bool IsEntity(ITypeSymbol type)
     {
@@ -218,7 +226,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
             && SymbolEqualityComparer.Default.Equals(constructor.OriginalDefinition.Parameters[0].Type, valueTaskType.TypeParameters[0]);
     }
 
-    internal bool IsImmutableCollectionType(INamedTypeSymbol type)
+    internal bool IsImmutableCollectionType(ITypeSymbol type)
     {
         return immutableCollections.Contains(type.OriginalDefinition);
     }

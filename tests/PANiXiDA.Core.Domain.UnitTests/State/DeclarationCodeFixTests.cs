@@ -56,9 +56,16 @@ public sealed class DeclarationCodeFixTests
         var token = TestContext.Current.CancellationToken;
         var diagnostic = Assert.Single(await AnalyzeAsync(document.Project, token));
         Assert.Equal(id, diagnostic.Id);
+        var compilation = (await document.Project.GetCompilationAsync(token))!;
+        var generatorDiagnostic = Assert.Single(CreateGeneratorDriver().RunGenerators(compilation, token).GetRunResult().Diagnostics);
+        Assert.Equal(diagnostic, generatorDiagnostic);
 
         var provider = new PartialDeclarationCodeFixProvider();
-        var action = Assert.Single(await GetActionsAsync(provider, document, diagnostic, token));
+        var actions = new List<CodeAction>();
+        var context = new CodeFixContext(document, diagnostic.Location.SourceSpan, [diagnostic, generatorDiagnostic],
+            (action, _) => actions.Add(action), token);
+        await provider.RegisterCodeFixesAsync(context);
+        var action = Assert.Single(actions);
         var fixedDocument = (await ApplyAsync(action, token)).GetDocument(document.Id)!;
 
         Assert.Contains(expected, (await fixedDocument.GetTextAsync(token)).ToString());
@@ -258,11 +265,16 @@ public sealed class DeclarationCodeFixTests
     {
         Assert.Empty(await AnalyzeAsync(project, cancellationToken));
         var compilation = (await project.GetCompilationAsync(cancellationToken))!;
-        CSharpGeneratorDriver.Create(new EnumerationGenerator().AsSourceGenerator(), new ValueObjectGenerator().AsSourceGenerator(),
-            new StronglyTypedIdGenerator().AsSourceGenerator())
+        CreateGeneratorDriver()
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out var diagnostics, cancellationToken);
         Assert.Empty(diagnostics);
         Assert.DoesNotContain(generated.GetDiagnostics(cancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+    }
+
+    private static CSharpGeneratorDriver CreateGeneratorDriver()
+    {
+        return CSharpGeneratorDriver.Create(new EnumerationGenerator().AsSourceGenerator(),
+            new ValueObjectGenerator().AsSourceGenerator(), new StronglyTypedIdGenerator().AsSourceGenerator());
     }
 
     private static async Task<List<CodeAction>> GetActionsAsync(CodeFixProvider provider, Document document, Diagnostic diagnostic,

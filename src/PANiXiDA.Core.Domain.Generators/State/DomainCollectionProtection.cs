@@ -700,12 +700,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var customComparer = MayRetainDictionaryValue(update.Instance!);
+        var valueType = UnwrapNullableType(update.TargetMethod.ContainingType.TypeArguments[1]);
+        var usesTypedEquality = types.UsesTypedValueEquality(valueType);
         var earlier = existing is null ? [] : ReadRetainedDictionaryEntries(existing, matchesKeys).ToList();
         var replacements = new List<DictionaryEntry>(entries.Count);
         foreach (var entry in entries)
         {
-            var retain = customComparer || EarlierDictionaryValueMayCompareEqual(earlier, entry.Key, matchesKeys)
-                || (existing is null && ProjectedDictionaryValueMayCompareEqual(update.Instance!, entry.Key, matchesKeys));
+            var retain = customComparer || (ReadBoundConstant(entry.Value, ReadProjectionConstant) is not { Value: null }
+                && (usesTypedEquality || EarlierDictionaryValueMayCompareEqual(earlier, entry.Key, matchesKeys)
+                    || (existing is null && ProjectedDictionaryValueMayCompareEqual(update.Instance!, entry.Key, matchesKeys))));
             replacements.Add(retain ? new DictionaryEntry(entry.Key, entry.Value, replacesEarlierValue: false, entry.KeyMayBeAbsent) : entry);
             earlier.Add(entry);
         }

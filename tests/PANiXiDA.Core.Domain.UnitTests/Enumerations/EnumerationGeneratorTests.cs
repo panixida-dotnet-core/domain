@@ -1,9 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
-using PANiXiDA.Core.Domain.Generators;
 using PANiXiDA.Core.Domain.Enumerations;
 using PANiXiDA.Core.Domain.Generators.Enumerations;
 
@@ -233,17 +231,15 @@ public sealed class EnumerationGeneratorTests
     [InlineData("public class Status", "PDOMAIN101", "Status")]
     [InlineData("file partial class Status", "PDOMAIN102", "Status")]
     [InlineData("public class Container { public partial class Status", "PDOMAIN101", "Container")]
-    public async Task Generate_WithUnsupportedDeclaration_ReportsDiagnostic(string declaration, string id, string typeName)
+    public void Generate_WithUnsupportedDeclaration_ReportsDiagnostic(string declaration, string id, string typeName)
     {
         string source = declaration + "(int id, string name) : PANiXiDA.Core.Domain.Enumerations.Enumeration<Status>(id, name) { }"
             + (typeName == "Container" ? " }" : string.Empty);
         var compilation = CreateCompilation(source);
 
-        var (result, output) = Generate(compilation);
-        var analyzerDiagnostics = await output.WithAnalyzers([new PartialDeclarationAnalyzer()])
-            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        var (result, _) = Generate(compilation);
 
-        var diagnostic = result.Diagnostics.Concat(analyzerDiagnostics).Should().ContainSingle().Subject;
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Subject;
         diagnostic.Id.Should().Be(id);
         diagnostic.Descriptor.Category.Should().Be("PDomain");
         diagnostic.GetMessage().Should().Contain(typeName);
@@ -422,16 +418,13 @@ public sealed class EnumerationGeneratorTests
         source.Should().Be(freshResult.Results.Single().GeneratedSources.Single().SourceText.ToString());
     }
 
-    [Fact(DisplayName = "Making a declaration partial clears diagnostics and enables generation")]
-    public async Task Generate_AfterAddingPartial_ReplacesDiagnosticWithProvider()
+    [Fact(DisplayName = "Generator removes diagnostics after a declaration is made partial")]
+    public void Generate_AfterAddingPartial_ReplacesDiagnosticWithProvider()
     {
         const string original = "public class Status(int id, string name) : PANiXiDA.Core.Domain.Enumerations.Enumeration<Status>(id, name) { }";
         var compilation = CreateCompilation(original);
         GeneratorDriver driver = CreateDriver().RunGenerators(compilation, TestContext.Current.CancellationToken);
-        driver.GetRunResult().Diagnostics.Should().BeEmpty();
-        var before = await compilation.WithAnalyzers([new PartialDeclarationAnalyzer()])
-            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
-        before.Should().ContainSingle().Which.Id.Should().Be("PDOMAIN101");
+        driver.GetRunResult().Diagnostics.Should().ContainSingle().Which.Id.Should().Be("PDOMAIN101");
         var corrected = CSharpSyntaxTree.ParseText(original.Replace("public class", "public partial class", StringComparison.Ordinal),
             ParseOptions, "Source0.cs", cancellationToken: TestContext.Current.CancellationToken);
         var updated = compilation.ReplaceSyntaxTree(compilation.SyntaxTrees.Single(), corrected);
@@ -440,9 +433,6 @@ public sealed class EnumerationGeneratorTests
             TestContext.Current.CancellationToken);
 
         AssertCompiles(output);
-        var after = await output.WithAnalyzers([new PartialDeclarationAnalyzer()])
-            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
-        after.Should().BeEmpty();
         driver.GetRunResult().Diagnostics.Should().BeEmpty();
         driver.GetRunResult().Results.Single().GeneratedSources.Should().ContainSingle();
     }

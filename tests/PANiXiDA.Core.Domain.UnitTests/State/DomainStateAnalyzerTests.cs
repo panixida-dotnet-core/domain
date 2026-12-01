@@ -14,6 +14,12 @@ public sealed class DomainStateAnalyzerTests
     private const string EqualListDeclaration =
         " private sealed class EqualList : List<Id> { public override bool Equals(object? other) => true; public override int GetHashCode() => 0; }";
 
+    private const string TypedEqualityDeclarations = """
+        public interface IValue : IEquatable<IValue>;
+        private sealed class TypedEqualList : List<Id>, IValue { public bool Equals(IValue? other) => true; }
+        private sealed class SafeValue : IValue { public bool Equals(IValue? other) => false; }
+        """;
+
     private const string StateTypes = """
         using System;
         using System.Collections;
@@ -1331,6 +1337,14 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)new EqualList()).Remove(1).SetItem(0, 1)[0];" + EqualListDeclaration, true)]
     [InlineData("public object Get(int written) => Array.Empty<int>().ToImmutableDictionary(k => k, _ => (object)1).Add(0, new EqualList()).Remove(0).SetItem(written, 1)[written];" + EqualListDeclaration, false)]
     [InlineData("public object Get(IEqualityComparer<int> comparer) => new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)new EqualList(), comparer).Remove(1).SetItem(0, 1)[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get() => ImmutableDictionary<int, IValue>.Empty.Add(0, new TypedEqualList()).SetItem(0, new SafeValue())[0];" + TypedEqualityDeclarations, true)]
+    [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(key => key, _ => (IValue)new TypedEqualList()).SetItem(0, new SafeValue())[0];" + TypedEqualityDeclarations, true)]
+    [InlineData("public object Get() => ImmutableDictionary<int, IValue>.Empty.SetItems(new[] { KeyValuePair.Create(0, (IValue)new TypedEqualList()), KeyValuePair.Create(0, (IValue)new SafeValue()) })[0];" + TypedEqualityDeclarations, true)]
+    [InlineData("public object? Get() => ImmutableDictionary<int, IValue?>.Empty.Add(0, new TypedEqualList()).SetItem(0, null)[0];" + TypedEqualityDeclarations, false)]
+    [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, new TypedEqualList()).SetItem(0, new SafeValue())[0];" + TypedEqualityDeclarations, false)]
+    [InlineData("public object Get() => ImmutableDictionary<int, IOtherValue>.Empty.Add(0, new OtherList()).SetItem(0, new OtherValue())[0]; public interface IOtherValue : IEquatable<int>; private sealed class OtherList : List<Id>, IOtherValue { public bool Equals(int other) => true; } private sealed class OtherValue : IOtherValue { public bool Equals(int other) => false; }", false)]
+    [InlineData("public object Get() => ImmutableDictionary<int, ImmutableArray<object>>.Empty.Add(0, ImmutableArray.Create<object>(1)).SetItem(0, ImmutableArray<object>.Empty)[0];", false)]
+    [InlineData("public ReadOnlyMemory<object> Get() => ImmutableDictionary<int, ReadOnlyMemory<object>>.Empty.Add(0, new ReadOnlyMemory<object>(new object[] { 1 })).SetItem(0, ReadOnlyMemory<object>.Empty)[0];", false)]
     [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)1).Clear().Add(0, _items).Values;", true)]
     [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)_items).Add(1, 1)[1];", false)]
     [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)1).Add(1, _items)[1];", true)]

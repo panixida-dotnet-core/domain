@@ -40,7 +40,10 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
             .Select(static (result, _) => result!.Value);
 
         context.RegisterSourceOutput(identifiers, static (productionContext, generation) =>
-            generation.Emit(productionContext, FileLocalUnsupported));
+        {
+            var descriptor = generation.DiagnosticId == FileLocalUnsupported.Id ? FileLocalUnsupported : PartialRequired;
+            generation.Emit(productionContext, descriptor);
+        });
     }
 
     private static GenerationResult? CreateGeneration(
@@ -58,9 +61,9 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
             PartialRequired,
             FileLocalUnsupported,
             cancellationToken);
-        if (declarationError is { } error)
+        if (declarationError.HasValue)
         {
-            return error.DiagnosticId == FileLocalUnsupported.Id ? error : null;
+            return declarationError;
         }
 
         var valueProperty = identifierType.GetMembers("Value").OfType<IPropertySymbol>().Single();
