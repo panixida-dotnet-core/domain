@@ -20,9 +20,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
         "AsEnumerable", "Cast", "Reverse", "Order", "OrderDescending", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"
     };
 
-    private static readonly HashSet<string> EnumerablePartitionMethods = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> EnumerableSelectionMethods = new(StringComparer.Ordinal)
     {
-        nameof(Enumerable.Skip), nameof(Enumerable.Take), "SkipLast", "TakeLast"
+        nameof(Enumerable.Skip), nameof(Enumerable.Take), "SkipLast", "TakeLast", nameof(Enumerable.OfType)
     };
 
     private static readonly string[] ImmutableCollectionNames =
@@ -295,9 +295,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 
-    internal bool IsEnumerablePartition(IMethodSymbol method)
+    internal bool IsEnumerableSelection(IMethodSymbol method)
     {
-        return EnumerablePartitionMethods.Contains(method.Name)
+        return EnumerableSelectionMethods.Contains(method.Name)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 

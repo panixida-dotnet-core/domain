@@ -603,9 +603,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ReadOrderedElements(invocation);
         }
 
-        if (types.IsEnumerablePartition(method))
+        if (types.IsEnumerableSelection(method))
         {
-            return ReadPartitionElements(invocation);
+            return method.Name == nameof(Enumerable.OfType)
+                ? ReadTypeFilteredElements(invocation)
+                : ReadPartitionElements(invocation);
         }
 
         if (IsCollectionCopy(method))
@@ -677,11 +679,81 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         };
     }
 
-    private bool ExposesPartitionElements(IInvocationOperation invocation)
+    private bool ExposesSelectedElements(IInvocationOperation invocation)
     {
+        var source = GetArgument(invocation, 0);
+        if (invocation.TargetMethod.Name == nameof(Enumerable.OfType))
+        {
+            var resultType = UnwrapNullableType(invocation.TargetMethod.TypeArguments[0]);
+            return ReadListElements(source) is { } candidates
+                ? candidates.Any(element => ExposesUnprotectedCollection(element) && ReadTypeFilterMatch(element, resultType) != false)
+                : ExposesCopiedElements(source);
+        }
+
         return ReadPartitionElements(invocation) is { } elements
             ? elements.Any(ExposesUnprotectedCollection)
-            : ExposesCopiedElements(GetArgument(invocation, 0));
+            : ExposesCopiedElements(source);
+    }
+
+    private List<IOperation>? ReadTypeFilteredElements(IInvocationOperation invocation)
+    {
+        if (ReadListElements(GetArgument(invocation, 0)) is not { } candidates)
+        {
+            return null;
+        }
+
+        var resultType = UnwrapNullableType(invocation.TargetMethod.TypeArguments[0]);
+        var retained = new List<IOperation>();
+        foreach (var element in candidates)
+        {
+            var match = ReadTypeFilterMatch(element, resultType);
+            if (match is null)
+            {
+                return null;
+            }
+
+            if (match.Value)
+            {
+                retained.Add(element);
+            }
+        }
+
+        return retained;
+    }
+
+    private static bool? ReadTypeFilterMatch(IOperation element, ITypeSymbol resultType)
+    {
+        var model = element.SemanticModel!;
+        while (element is IConversionOperation { OperatorMethod: null } conversion
+            && (conversion.Conversion.IsIdentity || conversion.Conversion.IsReference
+                || model.ClassifyConversion((ExpressionSyntax)conversion.Operand.Syntax, conversion.Type!).IsBoxing))
+        {
+            element = conversion.Operand;
+        }
+
+        if (element.ConstantValue is { HasValue: true, Value: null })
+        {
+            return false;
+        }
+
+        var compilation = (CSharpCompilation)model.Compilation;
+        var conversionToResult = compilation.ClassifyConversion(UnwrapNullableType(element.Type!), resultType);
+        if (!(conversionToResult.IsIdentity || conversionToResult.IsReference
+            || conversionToResult.IsBoxing || conversionToResult.IsUnboxing))
+        {
+            return false;
+        }
+
+        return conversionToResult.IsImplicit && model.GetTypeInfo((ExpressionSyntax)element.Syntax).Nullability.FlowState == NullableFlowState.NotNull
+            ? true
+            : null;
+    }
+
+    private static ITypeSymbol UnwrapNullableType(ITypeSymbol type)
+    {
+        return type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0]
+            : type;
     }
 
     private static bool? ReadConstantPredicate(IOperation predicate)
@@ -1254,9 +1326,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesCopiedElements(GetArgument(invocation, 0));
         }
 
-        if (types.IsEnumerablePartition(method))
+        if (types.IsEnumerableSelection(method))
         {
-            return ExposesPartitionElements(invocation);
+            return ExposesSelectedElements(invocation);
         }
 
         if (IsCollectionCopy(method))
@@ -1596,9 +1668,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesCopiedElements(GetArgument(invocation, 0));
         }
 
-        if (types.IsEnumerablePartition(method))
+        if (types.IsEnumerableSelection(method))
         {
-            return ExposesPartitionElements(invocation);
+            return ExposesSelectedElements(invocation);
         }
 
         if (IsMemorySlice(method))

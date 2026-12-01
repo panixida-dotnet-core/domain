@@ -951,6 +951,23 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Get() => (((object, long))(((ReadOnlyMemory<object>, long))new ValueTuple<object[], int>(new object[] { _items }, 0))).Item1;", true)]
     [InlineData("public object Get() => (((object, int))new CustomTuple()).Item1; public sealed class CustomTuple { public static implicit operator (object, int)(CustomTuple value) => (1, 2); }", false)]
     [InlineData("public object Get() => (((object, int))(object)new ValueTuple<object, int>(1, 2)).Item1;", false)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items }.OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items.AsReadOnly(), (long)1 }.OfType<object>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<int> Get() => new object[] { _items, 1 }.OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<CustomResult> Get() => new object[] { _items }.OfType<CustomResult>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<object> values) => values.Append(_items).OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public object Get() => new object[] { _items }.OfType<object>().First();", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture(new object[] { _items }.OfType<object>());", true)]
+    [InlineData("public object Get() => new object[] { (List<Id>)_items }.OfType<List<Id>>().First();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new Memory<Id>[] { new Memory<Id>(new Id[1]) }.OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public object Get(bool choose) => new object[] { choose ? (object)new ValueTuple<object, int>(_items, 1) : new object() }.OfType<ValueTuple<object, int>>().First();", true)]
+    [InlineData("public ImmutableArray<object> Get(Memory<Id>? memory) => new Memory<Id>?[] { memory }.OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<Id?> Get() => new object[] { _items, default(Id) }.OfType<Id?>().ToImmutableArray();", false)]
+    [InlineData("public object Get() => new object[] { _items, (long)1 }.OfType<object>().Last();", false)]
+    [InlineData("public object Get() => new object?[] { null, _items, 1 }.OfType<object>().ElementAt(1);", false)]
+    [InlineData("public int Get() => new object[] { _items, 1 }.OfType<int>().First();", false)]
+    [InlineData("public object Get(object? candidate) => new object?[] { candidate, _items }.OfType<object>().First();", true)]
+    [InlineData("public object Get(IEnumerable<object> values) => values.Append(_items).OfType<object>().First();", true)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""
