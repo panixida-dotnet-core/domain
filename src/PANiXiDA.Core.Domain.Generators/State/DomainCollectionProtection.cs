@@ -631,7 +631,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (invocation.TargetMethod.Name is "Add" or SetItem && invocation.Arguments.Length == 2
             && ReadDictionaryEntries(instance) is { } known)
         {
-            known.Entries.Add((GetArgument(invocation, 0), GetArgument(invocation, 1)));
+            AppendDictionaryUpdates(known.Entries, [(GetArgument(invocation, 0), GetArgument(invocation, 1))],
+                keepExistingKeys: known.DefaultComparer && invocation.TargetMethod.Name == "Add", updateKeysKnown: true);
             return known;
         }
 
@@ -639,7 +640,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && ReadDictionaryEntries(instance) is { } originalEntries
             && ReadDictionaryCopySource(invocation.Arguments[0].Value, out var updateKeysKnown) is { } updates)
         {
-            originalEntries.Entries.AddRange(updates);
+            AppendDictionaryUpdates(originalEntries.Entries, updates,
+                keepExistingKeys: originalEntries.DefaultComparer && invocation.TargetMethod.Name == AddRange, updateKeysKnown);
             return (originalEntries.Entries, originalEntries.DefaultComparer && updateKeysKnown);
         }
 
@@ -656,6 +658,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return null;
+    }
+
+    private void AppendDictionaryUpdates(List<(IOperation Key, IOperation Value)> entries,
+        List<(IOperation Key, IOperation Value)> updates, bool keepExistingKeys, bool updateKeysKnown)
+    {
+        if (!keepExistingKeys)
+        {
+            entries.AddRange(updates);
+            return;
+        }
+
+        var keys = new HashSet<BoundConstant>(entries.Select(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant))
+            .OfType<BoundConstant>());
+        entries.AddRange(updates.Where(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant) is not { } key
+            || (updateKeysKnown ? keys.Add(key) : !keys.Contains(key))));
     }
 
     private void RemoveKnownDictionaryKeys(IInvocationOperation invocation, List<(IOperation Key, IOperation Value)> entries,
@@ -2064,7 +2081,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 .Where(write => IsDefiniteIndexedStore(write.Assignment, receiver, sequenceRead) && MatchIndices(indices, write.Indices) == true)
                 .SelectMany(write => FindFlowPositions(flow!, write.Assignment))
                 .ToLookup(position => position.Block, position => position.Index));
-            if (retained.Any(outcome => CanReachIndexedRead(flow, assignment, outcome, overwrites))
+            if (retained.Any(outcome => CanReachRetainedValue(flow, assignment, outcome, overwrites, sequenceRead))
                 && (assignment is not ICoalesceAssignmentOperation || !HasNonNullIndexedCell(receiver, indices, selector.Operation,
                     assignments.Where(write => MatchIndices(indices, write.Indices) != false).Select(write => write.Assignment),
                     sequenceRead)))
@@ -2077,6 +2094,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return mutations.Count == 0 ? input : input.WithIndexedMutations(mutations.ToImmutable());
+    }
+
+    private static bool CanReachRetainedValue(ControlFlowGraph? flow, IAssignmentOperation assignment, IOperation outcome,
+        Lazy<ILookup<BasicBlock, int>> overwrites, IOperation? sequenceRead)
+    {
+        if (CanReachIndexedRead(flow, assignment, outcome, overwrites))
+        {
+            return true;
+        }
+
+        return flow is null && sequenceRead is null && assignment.Syntax.Ancestors().OfType<FinallyClauseSyntax>()
+            .Any(clause => clause.Parent!.Span.Contains(outcome.Syntax.Span));
     }
 
     private bool IsDefiniteIndexedStore(IAssignmentOperation assignment, IParameterSymbol receiver, IOperation? sequenceRead)
