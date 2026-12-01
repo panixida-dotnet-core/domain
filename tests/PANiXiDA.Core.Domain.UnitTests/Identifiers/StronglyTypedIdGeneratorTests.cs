@@ -1,7 +1,9 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
+using PANiXiDA.Core.Domain.Generators;
 using PANiXiDA.Core.Domain.Generators.Identifiers;
 using PANiXiDA.Core.Domain.Identifiers;
 
@@ -67,7 +69,7 @@ public sealed class StronglyTypedIdGeneratorTests
     [InlineData("public class Container", "public readonly partial record struct Id", "PDOMAIN301", "Container")]
     [InlineData("file partial class Container", "public readonly partial record struct Id", "PDOMAIN302", "Container")]
     [InlineData("", "file readonly partial record struct Id", "PDOMAIN302", "Id")]
-    public void Generate_WithInvalidDeclaration_ReportsDiagnostic(
+    public async Task Generate_WithInvalidDeclaration_ReportsDiagnostic(
         string container,
         string declaration,
         string diagnosticId,
@@ -78,9 +80,11 @@ public sealed class StronglyTypedIdGeneratorTests
             ? identifier
             : container + " { " + identifier + " }");
 
-        var (result, _) = Generate(compilation);
+        var (result, output) = Generate(compilation);
+        var analyzerDiagnostics = await output.WithAnalyzers([new PartialDeclarationAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
 
-        var diagnostic = result.Diagnostics.Should().ContainSingle().Subject;
+        var diagnostic = result.Diagnostics.Concat(analyzerDiagnostics).Should().ContainSingle().Subject;
         diagnostic.Id.Should().Be(diagnosticId);
         diagnostic.Descriptor.Category.Should().Be("PDomain");
         diagnostic.GetMessage().Should().Contain("'" + typeName + "'");

@@ -12,7 +12,7 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
 {
     private const string EnumerationMetadataName = "PANiXiDA.Core.Domain.Enumerations.Enumeration`1";
 
-    private static readonly DiagnosticDescriptor PartialRequired = new(
+    internal static readonly DiagnosticDescriptor PartialRequired = new(
         "PDOMAIN101",
         "Enumeration generation requires partial types",
         "Type '{0}' must be partial to generate enumeration values",
@@ -21,7 +21,7 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
         isEnabledByDefault: true,
         description: "The enumeration and all containing types must be partial so generated code can access their fields.");
 
-    private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
+    internal static readonly DiagnosticDescriptor FileLocalUnsupported = new(
         "PDOMAIN102",
         "File-local types cannot contain generated enumerations",
         "Type '{0}' must not be file-local to generate enumeration values",
@@ -40,30 +40,14 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
             .Select(static (result, _) => result!.Value);
 
         context.RegisterSourceOutput(enumerations, static (productionContext, generation) =>
-        {
-            var descriptor = generation.DiagnosticId == FileLocalUnsupported.Id ? FileLocalUnsupported : PartialRequired;
-            generation.Emit(productionContext, descriptor);
-        });
+            generation.Emit(productionContext, FileLocalUnsupported));
     }
 
     private static GenerationResult? CreateGeneration(
         GeneratorSyntaxContext context,
         CancellationToken cancellationToken)
     {
-        var declaration = (ClassDeclarationSyntax)context.Node;
-        var type = context.SemanticModel.GetDeclaredSymbol(declaration, cancellationToken)!;
-        var enumerationType = context.SemanticModel.Compilation.GetTypeByMetadataName(EnumerationMetadataName);
-        if (enumerationType is null || !IsEnumeration(type, enumerationType))
-        {
-            return null;
-        }
-
-        var firstDeclaration = type.DeclaringSyntaxReferences
-            .Select(reference => reference.GetSyntax(cancellationToken))
-            .OfType<ClassDeclarationSyntax>()
-            .First(item => item.BaseList is not null);
-
-        if (firstDeclaration.SyntaxTree != declaration.SyntaxTree || firstDeclaration.Span != declaration.Span)
+        if (FindTarget((ClassDeclarationSyntax)context.Node, context.SemanticModel, cancellationToken) is not { } type)
         {
             return null;
         }
@@ -73,13 +57,21 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
             PartialRequired,
             FileLocalUnsupported,
             cancellationToken);
-        if (declarationError.HasValue)
+        if (declarationError is { } error)
         {
-            return declarationError;
+            return error.DiagnosticId == FileLocalUnsupported.Id ? error : null;
         }
 
         string source = EnumerationSourceBuilder.Build(type);
         return GenerationResult.Success(TypeSourceBuilder.GetHintName(type, "Enumeration"), source);
+    }
+
+    internal static INamedTypeSymbol? FindTarget(ClassDeclarationSyntax declaration, SemanticModel model, CancellationToken cancellationToken)
+    {
+        var type = model.GetDeclaredSymbol(declaration, cancellationToken)!;
+        var enumerationType = model.Compilation.GetTypeByMetadataName(EnumerationMetadataName);
+        return enumerationType is not null && IsEnumeration(type, enumerationType)
+            && TypeDeclarationValidator.IsFirstDeclarationWithBaseList(type, declaration, cancellationToken) ? type : null;
     }
 
     private static bool IsEnumeration(

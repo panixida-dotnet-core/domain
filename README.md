@@ -69,9 +69,14 @@ With project references, also reference the generator project as an analyzer wit
 
 ## Diagnostics
 
-Reference the package directly in each project you want to analyze. PDOMAIN005
-offers an `AsReadOnly()` fix for direct returns of non-null `List<T>` references
-through compatible read-only interfaces, including Fix All in Solution.
+Reference the package directly in each project you want to analyze. The following
+fixes support Fix All in Solution.
+
+- `PDOMAIN101`, `PDOMAIN201`, `PDOMAIN301` add required `partial` modifiers.
+- `PDOMAIN003` changes an auto-property's `private init` to `private set` when
+  the getter is public.
+- `PDOMAIN005` wraps direct returns of non-null `List<T>` references in
+  `AsReadOnly()` when the return type is a compatible read-only interface.
 
 To treat `PDomain` warnings as errors, add this to `.editorconfig`.
 

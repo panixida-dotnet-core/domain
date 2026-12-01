@@ -1,7 +1,9 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+using PANiXiDA.Core.Domain.Generators;
 using PANiXiDA.Core.Domain.Generators.ValueObjects;
 using PANiXiDA.Core.Domain.ValueObjects;
 
@@ -157,7 +159,7 @@ public sealed class ValueObjectGeneratorTests
         source.Should().Contain("yield return this.@default;");
     }
 
-    [Theory(DisplayName = "Generator reports actionable errors instead of inferring empty equality")]
+    [Theory(DisplayName = "Unsupported value object declarations report actionable diagnostics")]
     [InlineData("public class Value", "public int Number { get; } = 1;", "PDOMAIN201", "Value")]
     [InlineData("file partial class Value", "public int Number { get; } = 1;", "PDOMAIN202", "Value")]
     [InlineData("public class Container { public partial class Value", "public int Number { get; } = 1;", "PDOMAIN201", "Container")]
@@ -173,14 +175,16 @@ public sealed class ValueObjectGeneratorTests
     [InlineData("public partial class Value", "public int Number { get => 1; }", "PDOMAIN203", "Value")]
     [InlineData("public partial class Value", "public partial int Number { get; } public partial int Number => 1;", "PDOMAIN203", "Value")]
     [InlineData("public partial class Value", "", "PDOMAIN203", "Value")]
-    public void Generate_WithUnsupportedDeclaration_ReportsDiagnostic(string declaration, string members, string id, string typeName)
+    public async Task Generate_WithUnsupportedDeclaration_ReportsDiagnostic(string declaration, string members, string id, string typeName)
     {
         string source = declaration + " : PANiXiDA.Core.Domain.ValueObjects.ValueObject { " + members + " }"
             + (typeName == "Container" ? " }" : string.Empty);
 
-        var (result, _) = Generate(CreateCompilation(source));
+        var (result, output) = Generate(CreateCompilation(source));
+        var analyzerDiagnostics = await output.WithAnalyzers([new PartialDeclarationAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
 
-        var diagnostic = result.Diagnostics.Should().ContainSingle().Subject;
+        var diagnostic = result.Diagnostics.Concat(analyzerDiagnostics).Should().ContainSingle().Subject;
         diagnostic.Id.Should().Be(id);
         diagnostic.Descriptor.Category.Should().Be("PDomain");
         diagnostic.GetMessage().Should().Contain(typeName);

@@ -16,12 +16,12 @@ public sealed class ValueObjectGenerator : IIncrementalGenerator
     private const string ValueObjectName = "ValueObject";
     private const string ValueObjectMetadataName = "PANiXiDA.Core.Domain.ValueObjects.ValueObject";
 
-    private static readonly DiagnosticDescriptor PartialRequired = new(
+    internal static readonly DiagnosticDescriptor PartialRequired = new(
         "PDOMAIN201", "Value object generation requires partial types",
         "Type '{0}' must be partial to generate value object methods",
         DomainDiagnostics.Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-    private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
+    internal static readonly DiagnosticDescriptor FileLocalUnsupported = new(
         "PDOMAIN202", "File-local types cannot contain generated value objects",
         "Type '{0}' must not be file-local to generate value object methods",
         DomainDiagnostics.Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -42,12 +42,7 @@ public sealed class ValueObjectGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(valueObjects, static (productionContext, generation) =>
         {
-            var descriptor = generation.DiagnosticId switch
-            {
-                "PDOMAIN202" => FileLocalUnsupported,
-                "PDOMAIN203" => ComponentsRequired,
-                _ => PartialRequired
-            };
+            var descriptor = generation.DiagnosticId == FileLocalUnsupported.Id ? FileLocalUnsupported : ComponentsRequired;
             generation.Emit(productionContext, descriptor);
         });
     }
@@ -57,8 +52,39 @@ public sealed class ValueObjectGenerator : IIncrementalGenerator
         CancellationToken cancellationToken)
     {
         var declaration = (ClassDeclarationSyntax)context.Node;
-        var type = context.SemanticModel.GetDeclaredSymbol(declaration, cancellationToken)!;
-        var compilation = context.SemanticModel.Compilation;
+        if (FindTarget(declaration, context.SemanticModel, cancellationToken) is not { } target)
+        {
+            return null;
+        }
+
+        var (type, valueObjectType, generateEquality, generateToString) = target;
+        var declarationError = TypeDeclarationValidator.Validate(type, PartialRequired, FileLocalUnsupported, cancellationToken);
+        if (declarationError is { } error)
+        {
+            return error.DiagnosticId == FileLocalUnsupported.Id ? error : null;
+        }
+
+        var properties = generateEquality
+            ? GetProperties(
+                type,
+                valueObjectType,
+                context.SemanticModel.Compilation.GetTypesByMetadataName("System.Runtime.CompilerServices.CompilerGeneratedAttribute"),
+                cancellationToken)
+            : [];
+        if (generateEquality && properties.Count == 0)
+        {
+            return GenerationResult.Error(type.Name, ComponentsRequired.Id, declaration.Identifier.GetLocation());
+        }
+
+        string source = ValueObjectSourceBuilder.Build(type, properties, generateEquality, generateToString);
+        return GenerationResult.Success(TypeSourceBuilder.GetHintName(type, ValueObjectName), source);
+    }
+
+    internal static (INamedTypeSymbol Type, INamedTypeSymbol Base, bool GenerateEquality, bool GenerateToString)? FindTarget(
+        ClassDeclarationSyntax declaration, SemanticModel model, CancellationToken cancellationToken)
+    {
+        var type = model.GetDeclaredSymbol(declaration, cancellationToken)!;
+        var compilation = model.Compilation;
         var valueObjectType = compilation.GetTypeByMetadataName(ValueObjectMetadataName);
         if (type.IsAbstract || valueObjectType is null || !IsValueObject(type, valueObjectType))
         {
@@ -82,39 +108,8 @@ public sealed class ValueObjectGenerator : IIncrementalGenerator
             return null;
         }
 
-        var firstDeclaration = type.DeclaringSyntaxReferences
-            .Select(reference => reference.GetSyntax(cancellationToken))
-            .OfType<ClassDeclarationSyntax>()
-            .First(item => item.BaseList is not null);
-        if (firstDeclaration.SyntaxTree != declaration.SyntaxTree || firstDeclaration.Span != declaration.Span)
-        {
-            return null;
-        }
-
-        var declarationError = TypeDeclarationValidator.Validate(
-            type,
-            PartialRequired,
-            FileLocalUnsupported,
-            cancellationToken);
-        if (declarationError.HasValue)
-        {
-            return declarationError;
-        }
-
-        var properties = generateEquality
-            ? GetProperties(
-                type,
-                valueObjectType,
-                compilation.GetTypesByMetadataName("System.Runtime.CompilerServices.CompilerGeneratedAttribute"),
-                cancellationToken)
-            : [];
-        if (generateEquality && properties.Count == 0)
-        {
-            return GenerationResult.Error(type.Name, ComponentsRequired.Id, declaration.Identifier.GetLocation());
-        }
-
-        string source = ValueObjectSourceBuilder.Build(type, properties, generateEquality, generateToString);
-        return GenerationResult.Success(TypeSourceBuilder.GetHintName(type, ValueObjectName), source);
+        return TypeDeclarationValidator.IsFirstDeclarationWithBaseList(type, declaration, cancellationToken)
+            ? (type, valueObjectType, generateEquality, generateToString) : null;
     }
 
     private static bool IsValueObject(

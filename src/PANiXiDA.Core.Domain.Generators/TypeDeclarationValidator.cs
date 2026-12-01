@@ -6,6 +6,14 @@ namespace PANiXiDA.Core.Domain.Generators;
 
 internal static class TypeDeclarationValidator
 {
+    public static bool IsFirstDeclarationWithBaseList<T>(INamedTypeSymbol type, T declaration, CancellationToken cancellationToken)
+        where T : TypeDeclarationSyntax
+    {
+        var first = type.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax(cancellationToken))
+            .OfType<T>().First(item => item.BaseList is not null);
+        return first.SyntaxTree == declaration.SyntaxTree && first.Span == declaration.Span;
+    }
+
     public static GenerationResult? Validate(
         INamedTypeSymbol type,
         DiagnosticDescriptor partialRequired,

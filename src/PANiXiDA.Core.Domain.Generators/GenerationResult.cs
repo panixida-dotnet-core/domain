@@ -11,26 +11,20 @@ internal readonly record struct GenerationResult
     public string Source { get; }
     public string? ErrorType { get; }
     public string? DiagnosticId { get; }
-    public string Path { get; }
-    public TextSpan Span { get; }
-    public LinePositionSpan LineSpan { get; }
+    public Location? Location { get; }
 
     private GenerationResult(
         string hintName,
         string source,
         string? errorType,
         string? diagnosticId,
-        string path,
-        TextSpan span,
-        LinePositionSpan lineSpan)
+        Location? location)
     {
         HintName = hintName;
         Source = source;
         ErrorType = errorType;
         DiagnosticId = diagnosticId;
-        Path = path;
-        Span = span;
-        LineSpan = lineSpan;
+        Location = location;
     }
 
     public static GenerationResult Success(
@@ -42,9 +36,7 @@ internal readonly record struct GenerationResult
             source,
             null,
             null,
-            string.Empty,
-            default,
-            default);
+            null);
     }
 
     public static GenerationResult Error(
@@ -52,15 +44,12 @@ internal readonly record struct GenerationResult
         string diagnosticId,
         Location location)
     {
-        var lineSpan = location.GetLineSpan();
         return new GenerationResult(
             string.Empty,
             string.Empty,
             typeName,
             diagnosticId,
-            lineSpan.Path,
-            location.SourceSpan,
-            lineSpan.Span);
+            location);
     }
 
     public void Emit(
@@ -69,8 +58,7 @@ internal readonly record struct GenerationResult
     {
         if (ErrorType is not null)
         {
-            var location = Location.Create(Path, Span, LineSpan);
-            context.ReportDiagnostic(Diagnostic.Create(descriptor, location, ErrorType));
+            context.ReportDiagnostic(Diagnostic.Create(descriptor, Location, ErrorType));
             return;
         }
 

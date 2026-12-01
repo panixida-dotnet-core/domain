@@ -13,7 +13,7 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
     private const string IdentifierName = "StronglyTypedId";
     private const string IdentifierMetadataName = "PANiXiDA.Core.Domain.Identifiers.IStronglyTypedId";
 
-    private static readonly DiagnosticDescriptor PartialRequired = new(
+    internal static readonly DiagnosticDescriptor PartialRequired = new(
         "PDOMAIN301",
         "Identifier generation requires partial types",
         "Type '{0}' must be partial to generate the identifier string representation",
@@ -21,7 +21,7 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
-    private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
+    internal static readonly DiagnosticDescriptor FileLocalUnsupported = new(
         "PDOMAIN302",
         "File-local types cannot contain generated identifiers",
         "Type '{0}' must not be file-local to generate the identifier string representation",
@@ -40,43 +40,27 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
             .Select(static (result, _) => result!.Value);
 
         context.RegisterSourceOutput(identifiers, static (productionContext, generation) =>
-        {
-            var descriptor = generation.DiagnosticId == FileLocalUnsupported.Id ? FileLocalUnsupported : PartialRequired;
-            generation.Emit(productionContext, descriptor);
-        });
+            generation.Emit(productionContext, FileLocalUnsupported));
     }
 
     private static GenerationResult? CreateGeneration(
         GeneratorSyntaxContext context,
         CancellationToken cancellationToken)
     {
-        var declaration = (TypeDeclarationSyntax)context.Node;
-        var type = context.SemanticModel.GetDeclaredSymbol(declaration, cancellationToken)!;
-        var identifierType = context.SemanticModel.Compilation.GetTypeByMetadataName(IdentifierMetadataName);
-        if (type.TypeKind != TypeKind.Struct || identifierType is null
-            || !type.AllInterfaces.Any(item => SymbolEqualityComparer.Default.Equals(item, identifierType))
-            || HasDeclaredToString(type))
+        if (FindTarget((TypeDeclarationSyntax)context.Node, context.SemanticModel, cancellationToken) is not { } target)
         {
             return null;
         }
 
-        var firstDeclaration = type.DeclaringSyntaxReferences
-            .Select(reference => reference.GetSyntax(cancellationToken))
-            .OfType<TypeDeclarationSyntax>()
-            .First(item => item.BaseList is not null);
-        if (firstDeclaration.SyntaxTree != declaration.SyntaxTree || firstDeclaration.Span != declaration.Span)
-        {
-            return null;
-        }
-
+        var (type, identifierType) = target;
         var declarationError = TypeDeclarationValidator.Validate(
             type,
             PartialRequired,
             FileLocalUnsupported,
             cancellationToken);
-        if (declarationError.HasValue)
+        if (declarationError is { } error)
         {
-            return declarationError;
+            return error.DiagnosticId == FileLocalUnsupported.Id ? error : null;
         }
 
         var valueProperty = identifierType.GetMembers("Value").OfType<IPropertySymbol>().Single();
@@ -85,6 +69,21 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
             && implementation.ExplicitInterfaceImplementations.IsEmpty;
         string source = StronglyTypedIdSourceBuilder.Build(type, identifierType, hasPublicValue);
         return GenerationResult.Success(TypeSourceBuilder.GetHintName(type, IdentifierName), source);
+    }
+
+    internal static (INamedTypeSymbol Type, INamedTypeSymbol Interface)? FindTarget(TypeDeclarationSyntax declaration, SemanticModel model,
+        CancellationToken cancellationToken)
+    {
+        var type = model.GetDeclaredSymbol(declaration, cancellationToken)!;
+        var identifierType = model.Compilation.GetTypeByMetadataName(IdentifierMetadataName);
+        if (type.TypeKind != TypeKind.Struct || identifierType is null
+            || !type.AllInterfaces.Any(item => SymbolEqualityComparer.Default.Equals(item, identifierType))
+            || HasDeclaredToString(type))
+        {
+            return null;
+        }
+
+        return TypeDeclarationValidator.IsFirstDeclarationWithBaseList(type, declaration, cancellationToken) ? (type, identifierType) : null;
     }
 
     private static bool HasDeclaredToString(INamedTypeSymbol type)
