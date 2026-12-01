@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Domain.Generators.State;
@@ -1931,6 +1932,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var assignments = selector.Body.Descendants().OfType<IAssignmentOperation>()
             .Where(assignment => assignment.Syntax.Span.End <= access.Syntax.SpanStart && FindEnclosingSelector(assignment) == selector)
             .OrderByDescending(assignment => assignment.Syntax.SpanStart);
+        var flow = new Lazy<ControlFlowGraph?>(() => ReadSelectorFlow(selector));
         foreach (var assignment in assignments)
         {
             if (assignment.Target is not IArrayElementReferenceOperation target
@@ -1941,7 +1943,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             }
 
             var match = MatchArrayIndices(access.Indices, target.Indices);
-            if (match == false)
+            if (match == false || !CanReachArrayRead(flow.Value, assignment, access))
             {
                 continue;
             }
@@ -1958,6 +1960,92 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return null;
+    }
+
+    private static ControlFlowGraph? ReadSelectorFlow(IAnonymousFunctionOperation selector)
+    {
+        // Normal CFG successors do not account for all transfers to exception handlers.
+        if (selector.Syntax.DescendantNodes().OfType<TryStatementSyntax>().Any())
+        {
+            return null;
+        }
+
+        IOperation root = selector;
+        while (root.Parent is { } parent)
+        {
+            root = parent;
+        }
+
+        var graph = ControlFlowGraph.Create(root.Syntax, root.SemanticModel!)!;
+        return FindSelectorFlow(graph, selector.Syntax);
+    }
+
+    private static ControlFlowGraph? FindSelectorFlow(ControlFlowGraph graph, SyntaxNode selector)
+    {
+        if (graph.OriginalOperation.Syntax.Span == selector.Span)
+        {
+            return graph;
+        }
+
+        return graph.Blocks.SelectMany(ReadBlockOperations).OfType<IFlowAnonymousFunctionOperation>()
+            .Where(function => function.Syntax.Span.Contains(selector.Span))
+            .Select(function => FindSelectorFlow(graph.GetAnonymousFunctionControlFlowGraph(function), selector)).FirstOrDefault();
+    }
+
+    private static IEnumerable<IOperation> ReadBlockOperations(BasicBlock block)
+    {
+        var operations = block.BranchValue is { } branch ? block.Operations.Add(branch) : block.Operations;
+        return operations.SelectMany(operation => operation.DescendantsAndSelf());
+    }
+
+    private static bool CanReachArrayRead(ControlFlowGraph? graph, IAssignmentOperation assignment, IArrayElementReferenceOperation access)
+    {
+        if (graph is null)
+        {
+            return true;
+        }
+
+        var writes = FindFlowBlocks(graph, assignment).Concat(FindFlowBlocks(graph, assignment.Value)).Take(1);
+        var reads = FindFlowBlocks(graph, access).Take(1);
+        // A lowered operation without a matching block leaves its reachability unknown.
+        return writes.All(write => reads.All(read => write.IsReachable && read.IsReachable && CanReachBlock(write, read)));
+    }
+
+    private static IEnumerable<BasicBlock> FindFlowBlocks(ControlFlowGraph graph, IOperation operation)
+    {
+        return graph.Blocks.Where(block => ReadBlockOperations(block).Any(candidate =>
+            candidate.Kind == operation.Kind && candidate.Syntax.Span == operation.Syntax.Span));
+    }
+
+    private static bool CanReachBlock(BasicBlock start, BasicBlock target)
+    {
+        var pending = new Stack<BasicBlock>();
+        var visited = new HashSet<int>();
+        pending.Push(start);
+        while (pending.Count > 0)
+        {
+            var current = pending.Pop();
+            if (current == target)
+            {
+                return true;
+            }
+
+            if (visited.Add(current.Ordinal))
+            {
+                Push(current.FallThroughSuccessor);
+                Push(current.ConditionalSuccessor);
+            }
+        }
+
+        return false;
+
+        void Push(ControlFlowBranch? branch)
+        {
+            if (branch?.Destination is { } destination)
+            {
+                pending.Push(destination);
+            }
+        }
     }
 
     private static IAnonymousFunctionOperation? FindEnclosingSelector(IOperation operation)
