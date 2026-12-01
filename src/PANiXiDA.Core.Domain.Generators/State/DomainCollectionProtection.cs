@@ -135,7 +135,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         public int BoxedTupleDepth { get; } = boxedTupleDepth;
 
-        public bool ExposesCollection() => KnownExposure ?? Analysis.ExposesUnprotectedCollection(Value);
+        public bool ExposesCollection() => KnownExposure ?? (CanContainCollection() && Analysis.ExposesUnprotectedCollection(Value));
+
+        public bool CanContainCollection() => Value.Type is not { } type || !IsScalar(UnwrapNullableType(type));
 
         public bool IsKnownNonNull() => NonNull || KnownExposure is null && Analysis.IsKnownNonNullTupleValue(Value);
 
@@ -349,7 +351,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (!read.Type!.IsTupleType && leaf.Path.IsEmpty && leaf.KnownExposure is null)
         {
-            return leaf.Analysis.ExposesTypeFilteredElement(leaf.Value, filterType);
+            return leaf.CanContainCollection() && leaf.Analysis.ExposesTypeFilteredElement(leaf.Value, filterType);
         }
 
         return !IsScalar(filterType) && ReadTypeFilterMatch(read, filterType) != false && leaf.ExposesCollection();
@@ -537,13 +539,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (value is IObjectCreationOperation { Type: INamedTypeSymbol { IsTupleType: true } tupleType } creation)
         {
-            return tupleType.TupleElements.SelectMany((field, index) => ReadConstructorField(GetTupleFieldName(field), index));
-
-            IEnumerable<TuplePayload> ReadConstructorField(string name, int index)
-            {
-                return ReadTupleConstructionElements(creation, name, index)
-                    .SelectMany(member => ReadTuplePayloads(member, path.Add(name), snapshots));
-            }
+            return ReadTupleConstructionPayloads(creation, tupleType, path, snapshots);
         }
 
         if (GetTupleConversion(value) is { } conversion && conversion.Type!.IsTupleType)
@@ -645,34 +641,38 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             assignment.Target is IFieldReferenceOperation target && GetTupleFieldName(target.Field) == name)?.Value;
     }
 
-    private IEnumerable<IOperation> ReadTupleConstructionElements(IObjectCreationOperation creation, string name, int ordinal)
+    private IEnumerable<TuplePayload> ReadTupleConstructionPayloads(IObjectCreationOperation creation, INamedTypeSymbol tupleType,
+        ImmutableArray<string> path, TupleSnapshots snapshots)
     {
-        if (ordinal < TupleRestOrdinal)
-        {
-            var value = ReadTupleInitializerElement(creation, name) ?? FindArgumentValue(creation.Arguments, ordinal);
-            return value is null ? [] : [value];
-        }
-
+        var leading = tupleType.TupleElements.Take(TupleRestOrdinal).SelectMany((field, ordinal) =>
+            ReadTupleConstructionField(creation, GetTupleFieldName(field), ordinal, path, snapshots));
         var rest = ReadTupleInitializerElement(creation, "Rest") ?? FindArgumentValue(creation.Arguments, TupleRestOrdinal);
-        return rest is null ? [] : ReadValueAlternatives(rest, ReadProjectionConstant)
-            .SelectMany(alternative => ReadTupleRestElements(alternative, ordinal - TupleRestOrdinal));
+        return rest is null ? leading : leading.Concat(ReadTupleRestPayloads(rest, tupleType, path, snapshots));
     }
 
-    private IEnumerable<IOperation> ReadTupleRestElements(IOperation rest, int ordinal)
+    private IEnumerable<TuplePayload> ReadTupleConstructionField(IObjectCreationOperation creation, string name, int ordinal,
+        ImmutableArray<string> path, TupleSnapshots snapshots)
     {
-        var value = UnwrapTupleConversions(ResolveSelectorLocal(rest));
-        if (value is IObjectCreationOperation creation)
-        {
-            return ReadTupleConstructionElements(creation, $"Item{ordinal + 1}", ordinal);
-        }
+        var value = ReadTupleInitializerElement(creation, name) ?? FindArgumentValue(creation.Arguments, ordinal);
+        return value is null ? [] : ReadTuplePayloads(value, path.Add(name), snapshots);
+    }
 
-        var elements = ReadTupleElements(value);
-        if (elements.IsDefault)
-        {
-            return ordinal == 0 ? [value] : [];
-        }
+    private IEnumerable<TuplePayload> ReadTupleRestPayloads(IOperation rest, INamedTypeSymbol tupleType, ImmutableArray<string> path,
+        TupleSnapshots snapshots)
+    {
+        var fields = ((INamedTypeSymbol)rest.Type!).TupleElements.Select(GetTupleFieldName).ToImmutableArray();
+        return ReadTuplePayloads(rest, [], snapshots).Select(RebasePayload);
 
-        return [elements[ordinal]];
+        TuplePayload RebasePayload(TuplePayload leaf)
+        {
+            if (leaf.Path.IsEmpty)
+            {
+                return leaf.WithPath(path);
+            }
+
+            var ordinal = TupleRestOrdinal + fields.IndexOf(leaf.Path[0]);
+            return leaf.WithPath(path.Add(GetTupleFieldName(tupleType.TupleElements[ordinal])).AddRange(leaf.Path.RemoveAt(0)));
+        }
     }
 
     private ImmutableArray<IOperation> ReadTupleElements(IOperation value)
