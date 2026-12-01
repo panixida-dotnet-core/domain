@@ -139,11 +139,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ExposesUnprotectedCollection(value);
     }
 
-    private static ITypeSymbol GetTupleProjectionType(IFieldReferenceOperation field)
+    private ITypeSymbol GetTupleProjectionType(IFieldReferenceOperation field)
     {
         var name = GetTupleFieldName(field.Field);
         var target = field.Field.Type;
-        var receiver = ResolveConditionalAccess(field.Instance!);
+        var receiver = ResolveProjectionSource(field.Instance!);
         var compilation = field.SemanticModel!.Compilation;
 
         while (GetTupleConversion(receiver) is { } conversion)
@@ -155,14 +155,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 return target;
             }
 
-            receiver = ResolveConditionalAccess(conversion.Operand);
+            receiver = ResolveProjectionSource(conversion.Operand);
             target = source;
         }
 
         return target;
     }
 
-    private static IOperation? ReadTupleElement(IFieldReferenceOperation reference)
+    private IOperation? ReadTupleElement(IFieldReferenceOperation reference)
     {
         var field = reference.Field;
         if (reference.Instance is not { } instance || field.CorrespondingTupleField is not { } tupleField)
@@ -199,7 +199,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return null;
     }
 
-    private static ImmutableArray<IOperation> ReadTupleElements(IOperation value)
+    private ImmutableArray<IOperation> ReadTupleElements(IOperation value)
     {
         return UnwrapTupleConversions(value) switch
         {
@@ -211,12 +211,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         };
     }
 
-    private static IOperation UnwrapTupleConversions(IOperation value)
+    private IOperation UnwrapTupleConversions(IOperation value)
     {
-        value = ResolveConditionalAccess(value);
+        value = ResolveProjectionSource(value);
         while (GetTupleConversion(value) is { } conversion)
         {
-            value = ResolveConditionalAccess(conversion.Operand);
+            value = ResolveProjectionSource(conversion.Operand);
         }
 
         return value;
@@ -234,7 +234,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return (field.CorrespondingTupleField ?? field).Name;
     }
 
-    private static ImmutableArray<IOperation> ReadTupleConstructorElements(IObjectCreationOperation creation)
+    private ImmutableArray<IOperation> ReadTupleConstructorElements(IObjectCreationOperation creation)
     {
         var arguments = creation.Arguments.OrderBy(argument => argument.Parameter!.Ordinal)
             .Select(argument => argument.Value).ToImmutableArray();
@@ -321,16 +321,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return value is null ? [] : [value];
     }
 
-    private static IOperation? ReadAnonymousProperty(IPropertyReferenceOperation property)
+    private IOperation? ReadAnonymousProperty(IPropertyReferenceOperation property)
     {
         return property.Instance is { } receiver && property.Property.ContainingType.IsAnonymousType
             ? ReadAnonymousMember(receiver, property.Property)
             : null;
     }
 
-    private static IOperation? ReadAnonymousMember(IOperation receiver, IPropertySymbol member)
+    private IOperation? ReadAnonymousMember(IOperation receiver, IPropertySymbol member)
     {
-        return ResolveConditionalAccess(receiver) switch
+        return ResolveProjectionSource(receiver) switch
         {
             IAnonymousObjectCreationOperation creation => ReadAssignedProperty(creation.Initializers, member),
             IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member)
@@ -353,9 +353,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax);
     }
 
-    private static IEnumerable<IOperation> ReadRecordMember(IOperation receiver, IPropertySymbol member)
+    private IEnumerable<IOperation> ReadRecordMember(IOperation receiver, IPropertySymbol member)
     {
-        receiver = ResolveConditionalAccess(receiver);
+        receiver = ResolveProjectionSource(receiver);
         if (receiver is IConversionOperation { OperatorMethod: null } conversion)
         {
             return ReadRecordMember(conversion.Operand, member);
@@ -420,7 +420,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private ImmutableArray<IArgumentOperation> ReadKeyValuePairArguments(IOperation receiver)
     {
-        return ResolveConditionalAccess(receiver) switch
+        return ResolveProjectionSource(receiver) switch
         {
             IObjectCreationOperation creation when types.IsKeyValuePair(creation.Type!) =>
                 creation.Arguments,
@@ -444,10 +444,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private IOperation? ReadReferenceTupleArgument(IOperation receiver, int ordinal)
     {
-        receiver = ResolveConditionalAccess(receiver);
+        receiver = ResolveProjectionSource(receiver);
         if (ordinal == 0 && receiver is IPropertyReferenceOperation { Property.Name: "Rest", Instance: { } outer } rest
             && types.IsReferenceTuple(rest.Property.ContainingType)
-            && ResolveConditionalAccess(outer) is IInvocationOperation { Arguments.Length: 8 } factory
+            && ResolveProjectionSource(outer) is IInvocationOperation { Arguments.Length: 8 } factory
             && types.IsReferenceTupleFactory(factory.TargetMethod))
         {
             // Tuple.Create wraps its eighth argument in a one-item tuple.
@@ -682,9 +682,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         IOperation? selectedKey = null)
     {
         var source = GetArgument(invocation, 0);
-        var elements = ReadListElements(source);
         var members = ((INamedTypeSymbol)invocation.Type!).TypeArguments;
         var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
+        var elements = ReadDictionaryProjectionInputs(invocation, source, keySelector);
         var canSelect = CreateDictionaryKeyFilter(invocation, keySelector, selectedKey);
         return (keys is not false && ExposesMember(keySelector, members[0]))
             || (keys is not true && ExposesValue());
@@ -707,6 +707,36 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 ? ExposesOpaqueProjection(invocation, resultType, filterType)
                 : BindProjection(selector, input).ExposesProjectionValues(selector, filterType)));
         }
+    }
+
+    private List<IOperation>? ReadDictionaryProjectionInputs(IInvocationOperation invocation, IOperation source,
+        ProjectionSelector? keySelector)
+    {
+        var elements = ReadListElements(source);
+        if (invocation.TargetMethod.Name != "ToFrozenDictionary" || elements is null || keySelector is null
+            || !UsesDefaultKeyEquality(invocation))
+        {
+            return elements;
+        }
+
+        var seen = new HashSet<(ITypeSymbol Type, object Value)>();
+        foreach (var element in elements)
+        {
+            var projected = BindProjection(keySelector, CreateExactProjectionInput(element));
+            var keys = projected.ReadProjectionValues(keySelector).Take(2).ToArray();
+            if (keys.Length != 1 || ReadBoundConstant(keys[0], projected.ReadProjectionConstant) is not { Value: { } value } key)
+            {
+                return elements;
+            }
+
+            if (!seen.Add((key.Type!, value)))
+            {
+                // The selector overloads use Enumerable.ToDictionary and throw for duplicate keys.
+                return [];
+            }
+        }
+
+        return elements;
     }
 
     private Func<ProjectionInput, bool> CreateDictionaryKeyFilter(IInvocationOperation invocation, ProjectionSelector? selector,
@@ -1390,9 +1420,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         elements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : null;
-        return elements is null ? exposes(CreateProjectionInput(source)) : elements.Any(element =>
-            exposes(new ProjectionInput(() => ExposesUnprotectedCollection(element),
-                type => ExposesTypeFilteredElement(element, type), element)));
+        return elements is null ? exposes(CreateProjectionInput(source)) : elements.Any(element => exposes(CreateExactProjectionInput(element)));
+    }
+
+    private ProjectionInput CreateExactProjectionInput(IOperation element)
+    {
+        return new ProjectionInput(() => ExposesUnprotectedCollection(element), type => ExposesTypeFilteredElement(element, type), element);
     }
 
     private ProjectionInput CreateProjectionInput(IOperation source)
@@ -2382,8 +2415,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         if (IsStandardReadOnlyConversion(target, operatorMethod))
         {
-            return types.ContainsMutableCollection(target)
-                || types.HasErasedType(target) && ExposesCopiedElements(operand);
+            return types.ContainsMutableCollection(target) || ExposesCopiedElements(operand);
         }
 
         if (operatorMethod is not null)
