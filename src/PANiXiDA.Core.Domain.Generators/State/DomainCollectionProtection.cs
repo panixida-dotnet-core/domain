@@ -548,7 +548,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         if (source is IInvocationOperation copy && types.IsImmutableCollectionCopy(copy.TargetMethod)
-            && ReadDictionaryCopySource(GetArgument(copy, 0)) is { } entries)
+            && ReadDictionaryCopySource(GetArgument(copy, 0), requireRetainedEntries: true) is { } entries)
         {
             return (entries, UsesDefaultKeyEquality(copy));
         }
@@ -637,11 +637,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return (entries, defaultComparer);
     }
 
-    private List<(IOperation Key, IOperation Value)>? ReadDictionaryCopySource(IOperation source)
+    private List<(IOperation Key, IOperation Value)>? ReadDictionaryCopySource(IOperation source, bool requireRetainedEntries = false)
     {
         if (ReadDictionaryEntries(source) is { } dictionary)
         {
-            return dictionary.Entries;
+            if (!requireRetainedEntries || dictionary.Entries.Count <= 1)
+            {
+                return dictionary.Entries;
+            }
+
+            return dictionary.DefaultComparer
+                ? ReadRetainedDictionaryEntries(dictionary.Entries, defaultComparer: true).Reverse().ToList() : null;
         }
 
         if (ReadListElements(source) is not { } pairs)
@@ -673,7 +679,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return ReadDictionaryEntries(property.Instance!) is { } known
-            ? ReadDictionaryViewElements(known.Entries, known.DefaultComparer, keys: name == "Keys")
+            ? ReadRetainedDictionaryEntries(known.Entries, known.DefaultComparer).Select(entry => name == "Keys" ? entry.Key : entry.Value)
             : null;
     }
 
@@ -774,8 +780,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             || (SymbolEqualityComparer.Default.Equals(candidate.Type, requested.Type) && Equals(candidate.Value, requested.Value)));
     }
 
-    private static IEnumerable<IOperation> ReadDictionaryViewElements(
-        List<(IOperation Key, IOperation Value)> entries, bool defaultComparer, bool keys)
+    private static IEnumerable<(IOperation Key, IOperation Value)> ReadRetainedDictionaryEntries(
+        List<(IOperation Key, IOperation Value)> entries, bool defaultComparer)
     {
         var seen = new HashSet<(ITypeSymbol Type, object Value)>();
         for (var index = entries.Count - 1; index >= 0; index--)
@@ -783,7 +789,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             var (key, value) = entries[index];
             if (!defaultComparer || ReadConstantKey(key) is not { } candidate || seen.Add(candidate))
             {
-                yield return keys ? key : value;
+                yield return (key, value);
             }
         }
     }
@@ -2043,14 +2049,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var initiallyNonNull = new Lazy<bool>(() => HasNonNullIndexedInitializer(receiver, indices, selector)
             && assignments.All(write => write.Assignment is ICoalesceAssignmentOperation || IsKnownNonNull(write.Assignment.Value)));
 
-        foreach (var (assignment, match) in assignments.OrderByDescending(write => IsImmediateIndexedReplacement(write.Assignment, access)))
-        {
-            if (activeIndexedAssignments.Contains(assignment) || !CanReachIndexedRead(flow.Value, assignment, access, overwrites)
-                || (match == true && assignment is ICoalesceAssignmentOperation && initiallyNonNull.Value))
-            {
-                continue;
-            }
+        var reachingWrites = assignments.OrderByDescending(write => IsImmediateIndexedReplacement(write.Assignment, access))
+            .Where(write => !activeIndexedAssignments.Contains(write.Assignment)
+                && CanReachIndexedRead(flow.Value, write.Assignment, access, overwrites)
+                && (write.Match != true || write.Assignment is not ICoalesceAssignmentOperation || !initiallyNonNull.Value));
 
+        foreach (var (assignment, match) in reachingWrites)
+        {
             var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(assignment));
             var exposes = filterType is null ? analysis.ExposesUnprotectedCollection(assignment.Value)
                 : analysis.ExposesTypeFilteredElement(assignment.Value, filterType);
@@ -2078,7 +2083,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             || !input.ElementValues.Any(element => ReferenceEquals(UnwrapPreservingConversions(element), source))
             || selector.Body.Descendants().OfType<IParameterReferenceOperation>().Any(reference =>
                 SymbolEqualityComparer.Default.Equals(reference.Parameter, receiver.Parameter)
-                && ReadIndexedAccess(reference.Parent!)?.Receiver != reference)
+                && (FindEnclosingSelector(reference) != selector || ReadIndexedAccess(reference.Parent!)?.Receiver != reference))
             || selector.Syntax.DescendantNodes().Any(node => node is RefExpressionSyntax or ArgumentSyntax { RefKindKeyword.RawKind: not 0 }))
         {
             return false;
