@@ -45,6 +45,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         public bool ExposesFilteredCollection(ITypeSymbol type) => exposesFilteredCollection(type);
     }
 
+    private readonly struct BoundConstant(object? value, ITypeSymbol? type)
+    {
+        public object? Value { get; } = value;
+
+        public ITypeSymbol? Type { get; } = type;
+    }
+
     private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs =
         ImmutableDictionary.Create<ISymbol, ProjectionInput>(SymbolEqualityComparer.Default);
 
@@ -1233,8 +1240,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesOpaqueProjection(invocation, filterType);
         }
 
-        var projected = BindProjection(selector.Symbol.Parameters[0], CreateProjectionInput(source));
-        return projected.ExposesProjectionValues(ReadProjectionValues(selector), filterType);
+        return ExposesForProjectionInputs(source, sourceElements, input =>
+            BindProjection(selector.Symbol.Parameters[0], input).ExposesProjectionValues(selector, filterType));
     }
 
     private bool ExposesFlattenedProjection(IInvocationOperation invocation, IAnonymousFunctionOperation? collectionSelector,
@@ -1247,25 +1254,23 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesOpaqueProjection(invocation, filterType);
         }
 
-        var sequences = collectionSelector is null ? [] : ReadProjectionValues(collectionSelector).ToArray();
-        var resultValues = resultSelector is null ? [] : ReadProjectionValues(resultSelector).ToArray();
         return ExposesForProjectionInputs(source, sourceElements, ExposesValues);
 
         bool ExposesValues(ProjectionInput outer)
         {
             var projected = collectionSelector is null ? this : BindProjection(collectionSelector.Symbol.Parameters[0], outer);
+            var sequences = collectionSelector is null ? [] : projected.ReadProjectionValues(collectionSelector).ToArray();
             if (returnsFlattened)
             {
                 return sequences.Any(value => projected.ExposesFlattenedValues(value, filterType));
             }
 
-            return projected.ExposesFlattenedResult(invocation, collectionSelector, resultSelector, sequences, resultValues, outer,
-                filterType);
+            return projected.ExposesFlattenedResult(invocation, collectionSelector, resultSelector, sequences, outer, filterType);
         }
     }
 
     private bool ExposesFlattenedResult(IInvocationOperation invocation, IAnonymousFunctionOperation? collectionSelector,
-        IAnonymousFunctionOperation? resultSelector, IOperation[] sequences, IOperation[] resultValues, ProjectionInput outer,
+        IAnonymousFunctionOperation? resultSelector, IOperation[] sequences, ProjectionInput outer,
         ITypeSymbol? filterType)
     {
         if (resultSelector is null)
@@ -1276,9 +1281,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var projected = BindProjection(resultSelector.Symbol.Parameters[0], outer);
         return collectionSelector is null
-            ? projected.ExposesProjectionValues(resultValues, filterType)
+            ? projected.ExposesProjectionValues(resultSelector, filterType)
             : sequences.Any(sequence => ExposesForProjectionInputs(sequence, ReadListElements(sequence), item =>
-                projected.BindProjection(resultSelector.Symbol.Parameters[1], item).ExposesProjectionValues(resultValues, filterType)));
+                projected.BindProjection(resultSelector.Symbol.Parameters[1], item).ExposesProjectionValues(resultSelector, filterType)));
     }
 
     private bool ExposesForProjectionInputs(IOperation source, List<IOperation>? elements, Func<ProjectionInput, bool> exposes)
@@ -1312,9 +1317,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && (filterType is null || IsTypeFilterConversion(compilation.ClassifyConversion(resultType, filterType)));
     }
 
-    private bool ExposesProjectionValues(IEnumerable<IOperation> values, ITypeSymbol? filterType)
+    private bool ExposesProjectionValues(IAnonymousFunctionOperation selector, ITypeSymbol? filterType)
     {
-        return values.Any(value => filterType is null ? ExposesUnprotectedCollection(value)
+        return ReadProjectionValues(selector).Any(value => filterType is null ? ExposesUnprotectedCollection(value)
             : ExposesTypeFilteredElement(value, filterType));
     }
 
@@ -1329,9 +1334,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ? selector : null;
     }
 
-    private static IEnumerable<IOperation> ReadProjectionValues(IAnonymousFunctionOperation selector)
+    private IEnumerable<IOperation> ReadProjectionValues(IAnonymousFunctionOperation selector)
     {
-        return ReadSelectorValues(selector.Body).SelectMany(value => ReadValueAlternatives(value));
+        return ReadSelectorValues(selector.Body).SelectMany(value => ReadValueAlternatives(value, ReadProjectionConstant));
+    }
+
+    private BoundConstant? ReadProjectionConstant(IParameterSymbol parameter)
+    {
+        return projectedInputs.TryGetValue(parameter, out var input) && input.Value is { } value
+            ? ReadBoundConstant(value, ReadProjectionConstant) : null;
     }
 
     private IOperation ResolveProjectionSource(IOperation operation)
@@ -1357,59 +1368,84 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private static IEnumerable<IOperation> ReadValueAlternatives(IOperation value,
-        ImmutableDictionary<ISymbol, Optional<object?>>? constants = null)
+        Func<IParameterSymbol, BoundConstant?>? readConstant)
     {
         return value switch
         {
-            IConversionOperation conversion when PreservesValue(conversion) => ReadValueAlternatives(conversion.Operand, constants),
-            IConditionalOperation conditional => ReadConditionalValues(conditional, constants),
-            ICoalesceOperation coalesce => ReadCoalescedValues(coalesce, constants),
-            ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => ReadValueAlternatives(arm.Value, constants)),
+            IConversionOperation { IsTryCast: true } conversion => ReadTryCastValues(conversion, readConstant),
+            IConversionOperation conversion when PreservesValue(conversion) => ReadValueAlternatives(conversion.Operand, readConstant),
+            IConditionalOperation conditional => ReadConditionalValues(conditional, readConstant),
+            ICoalesceOperation coalesce => ReadCoalescedValues(coalesce, readConstant),
+            ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => ReadValueAlternatives(arm.Value, readConstant)),
             _ => [value]
         };
     }
 
     private static IEnumerable<IOperation> ReadConditionalValues(IConditionalOperation conditional,
-        ImmutableDictionary<ISymbol, Optional<object?>>? constants)
+        Func<IParameterSymbol, BoundConstant?>? readConstant)
     {
-        if (ReadBoundConstant(conditional.Condition, constants).Value is bool selected)
+        if (ReadBoundConstant(conditional.Condition, readConstant) is { Value: bool selected })
         {
-            return ReadValueAlternatives(selected ? conditional.WhenTrue : conditional.WhenFalse!, constants);
+            return ReadValueAlternatives(selected ? conditional.WhenTrue : conditional.WhenFalse!, readConstant);
         }
 
-        return ReadValueAlternatives(conditional.WhenTrue, constants).Concat(ReadValueAlternatives(conditional.WhenFalse!, constants));
+        return ReadValueAlternatives(conditional.WhenTrue, readConstant).Concat(ReadValueAlternatives(conditional.WhenFalse!, readConstant));
     }
 
     private static IEnumerable<IOperation> ReadCoalescedValues(ICoalesceOperation coalesce,
-        ImmutableDictionary<ISymbol, Optional<object?>>? constants)
+        Func<IParameterSymbol, BoundConstant?>? readConstant)
     {
         var left = coalesce.Value;
-        if (ReadBoundConstant(left, constants) is { HasValue: true } constant)
+        if (ReadBoundConstant(left, readConstant) is { } constant)
         {
-            return ReadValueAlternatives(constant.Value is null ? coalesce.WhenNull : left, constants);
+            return ReadValueAlternatives(constant.Value is null ? coalesce.WhenNull : left, readConstant);
         }
 
-        return ReadValueAlternatives(left, constants).Concat(ReadValueAlternatives(coalesce.WhenNull, constants));
+        return ReadValueAlternatives(left, readConstant).Concat(ReadValueAlternatives(coalesce.WhenNull, readConstant));
     }
 
-    private static Optional<object?> ReadBoundConstant(IOperation value, ImmutableDictionary<ISymbol, Optional<object?>>? constants)
+    private static IEnumerable<IOperation> ReadTryCastValues(IConversionOperation conversion,
+        Func<IParameterSymbol, BoundConstant?>? readConstant)
+    {
+        return ReadTryCastConstant(conversion, readConstant) is { Value: null }
+            ? [] : ReadValueAlternatives(conversion.Operand, readConstant);
+    }
+
+    private static BoundConstant? ReadBoundConstant(IOperation value, Func<IParameterSymbol, BoundConstant?>? readConstant)
     {
         value = UnwrapPreservingConversions(value);
-        return value is IParameterReferenceOperation reference && constants is not null
-            && constants.TryGetValue(reference.Parameter.OriginalDefinition, out var constant) ? constant : value.ConstantValue;
+        return value switch
+        {
+            IParameterReferenceOperation reference => readConstant?.Invoke(reference.Parameter),
+            IConversionOperation { IsTryCast: true } conversion => ReadTryCastConstant(conversion, readConstant),
+            _ => value.ConstantValue is { HasValue: true } constant ? new BoundConstant(constant.Value, value.Type) : null
+        };
     }
 
-    private static ImmutableDictionary<ISymbol, Optional<object?>> ReadArgumentConstants(ImmutableArray<IArgumentOperation> arguments,
-        ImmutableDictionary<ISymbol, Optional<object?>>? constants = null)
+    private static BoundConstant? ReadTryCastConstant(IConversionOperation cast, Func<IParameterSymbol, BoundConstant?>? readConstant)
+    {
+        var source = ReadBoundConstant(cast.Operand, readConstant);
+        if (source is not { Value: not null } known)
+        {
+            return source;
+        }
+
+        var compilation = (CSharpCompilation)cast.SemanticModel!.Compilation;
+        var conversion = compilation.ClassifyConversion(known.Type!, UnwrapNullableType(cast.Type!));
+        return conversion.IsImplicit && IsTypeFilterConversion(conversion) ? source : new BoundConstant(null, cast.Type);
+    }
+
+    private static ImmutableDictionary<ISymbol, BoundConstant?> ReadArgumentConstants(ImmutableArray<IArgumentOperation> arguments,
+        Func<IParameterSymbol, BoundConstant?>? readConstant = null)
     {
         return arguments.Where(argument => argument.Parameter is not null).ToImmutableDictionary(
             argument => (ISymbol)argument.Parameter!.OriginalDefinition,
-            argument => ReadBoundConstant(argument.Value, constants), SymbolEqualityComparer.Default);
+            argument => ReadBoundConstant(argument.Value, readConstant), SymbolEqualityComparer.Default);
     }
 
     private static bool PreservesValue(IConversionOperation conversion)
     {
-        return conversion.OperatorMethod is null && (conversion.Conversion.IsIdentity || conversion.Conversion.IsReference
+        return !conversion.IsTryCast && conversion.OperatorMethod is null && (conversion.Conversion.IsIdentity || conversion.Conversion.IsReference
             || conversion.SemanticModel!.ClassifyConversion((ExpressionSyntax)conversion.Operand.Syntax, conversion.Type!).IsBoxing);
     }
 
@@ -2503,7 +2539,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return false;
     }
 
-    private bool ExposesRecordArgument(IArgumentOperation argument, ImmutableDictionary<ISymbol, Optional<object?>> constants,
+    private bool ExposesRecordArgument(IArgumentOperation argument, ImmutableDictionary<ISymbol, BoundConstant?> constants,
         ImmutableHashSet<ISymbol> replaced, bool hasErasedArguments)
     {
         var properties = GetPositionalProperties(argument, constants).ToArray();
@@ -2514,13 +2550,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private static IEnumerable<IPropertySymbol> GetPositionalProperties(IArgumentOperation argument,
-        ImmutableDictionary<ISymbol, Optional<object?>> constants)
+        ImmutableDictionary<ISymbol, BoundConstant?> constants)
     {
         return GetPositionalProperties(argument.Parameter, argument.SemanticModel!.Compilation, constants);
     }
 
     private static IEnumerable<IPropertySymbol> GetPositionalProperties(IParameterSymbol? parameter, Compilation compilation,
-        ImmutableDictionary<ISymbol, Optional<object?>> constants)
+        ImmutableDictionary<ISymbol, BoundConstant?> constants)
     {
         if (parameter is null)
         {
@@ -2536,7 +2572,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private static IEnumerable<IPropertySymbol> GetForwardedPositionalProperties(IParameterSymbol parameter, Compilation compilation,
-        ImmutableDictionary<ISymbol, Optional<object?>> constants)
+        ImmutableDictionary<ISymbol, BoundConstant?> constants)
     {
         var record = parameter.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax())
             .OfType<ParameterSyntax>().SelectMany(syntax => syntax.Ancestors().Take(2))
@@ -2552,10 +2588,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [];
         }
 
-        var baseConstants = ReadArgumentConstants(invocation.Arguments, constants);
-        return invocation.Arguments.Where(argument => ReadValueAlternatives(argument.Value, constants).OfType<IParameterReferenceOperation>()
+        var baseConstants = ReadArgumentConstants(invocation.Arguments, ReadConstant);
+        return invocation.Arguments.Where(argument => ReadValueAlternatives(argument.Value, ReadConstant).OfType<IParameterReferenceOperation>()
                 .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Parameter.OriginalDefinition, parameter.OriginalDefinition)))
             .SelectMany(argument => GetPositionalProperties(argument.Parameter, compilation, baseConstants));
+
+        BoundConstant? ReadConstant(IParameterSymbol input) => constants.GetValueOrDefault(input.OriginalDefinition);
     }
 
     private static ImmutableHashSet<ISymbol> WithAssignedMembers(
