@@ -642,7 +642,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         if (invocation.TargetMethod.Name == "Clear")
         {
-            return ([], false);
+            var defaultComparer = ReadDictionaryEntries(instance)?.DefaultComparer == true
+                || ReadDictionaryProjection(instance)?.MatchesKeys == true;
+            return ([], defaultComparer);
         }
 
         if (invocation.TargetMethod.Name is "Add" or SetItem && invocation.Arguments.Length == 2
@@ -1651,7 +1653,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesPreservedElements(IInvocationOperation invocation)
     {
-        return ReadOrderedElements(invocation) is { } elements
+        return invocation.TargetMethod.Name == "DistinctBy" && ReadOrderedElements(invocation) is { } elements
             ? elements.Any(ExposesUnprotectedCollection)
             : ExposesCopiedElements(GetArgument(invocation, 0));
     }
