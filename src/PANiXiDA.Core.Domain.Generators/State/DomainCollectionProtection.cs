@@ -547,10 +547,22 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 : ReadDictionaryInitializer(creation, type);
         }
 
-        if (source is IInvocationOperation copy && types.IsImmutableCollectionCopy(copy.TargetMethod)
-            && ReadDictionaryCopySource(GetArgument(copy, 0), materializing: true, out var keysKnown) is { } entries)
+        if (source is IInvocationOperation invocation)
         {
-            return (entries, keysKnown && UsesDefaultKeyEquality(copy));
+            return ReadDictionaryInvocationEntries(invocation, type);
+        }
+
+        return types.IsImmutableCollectionType(type) && IsFrameworkEmpty(source, type)
+            ? ([], type.Name == "ImmutableDictionary") : null;
+    }
+
+    private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInvocationEntries(
+        IInvocationOperation invocation, INamedTypeSymbol type)
+    {
+        if (types.IsImmutableCollectionCopy(invocation.TargetMethod)
+            && ReadDictionaryCopySource(GetArgument(invocation, 0), out var keysKnown) is { } entries)
+        {
+            return (entries, keysKnown && UsesDefaultKeyEquality(invocation));
         }
 
         if (!types.IsImmutableCollectionType(type))
@@ -558,23 +570,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        if (source is IInvocationOperation result && ReadBuilderSource(result) is { } original)
+        if (ReadBuilderSource(invocation) is { } original)
         {
             return ReadDictionaryEntries(original);
         }
 
-        if (IsFrameworkEmpty(source, type))
-        {
-            return ([], type.Name == "ImmutableDictionary");
-        }
-
-        if (source is IInvocationOperation { Instance: { } instance } invocation
-            && SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.ContainingType, type))
-        {
-            return ReadDictionaryUpdate(invocation, instance);
-        }
-
-        return null;
+        return invocation.Instance is { } instance && SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.ContainingType, type)
+            ? ReadDictionaryUpdate(invocation, instance) : null;
     }
 
     private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryUpdate(
@@ -607,7 +609,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         IObjectCreationOperation creation, INamedTypeSymbol type)
     {
         var source = creation.Arguments.FirstOrDefault(argument => types.IsCollection(argument.Parameter!.Type));
-        var entries = source is null ? [] : ReadDictionaryCopySource(source.Value, materializing: false, out _);
+        var keysKnown = true;
+        var entries = source is null ? [] : ReadDictionaryCopySource(source.Value, out keysKnown);
         if (entries is null)
         {
             return null;
@@ -632,17 +635,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             }
         }
 
-        var defaultComparer = type.Name == "Dictionary"
+        var defaultComparer = keysKnown && type.Name == "Dictionary"
             && creation.Arguments.All(argument => argument == source || argument.Parameter!.Type.SpecialType == SpecialType.System_Int32);
         return (entries, defaultComparer);
     }
 
-    private List<(IOperation Key, IOperation Value)>? ReadDictionaryCopySource(IOperation source, bool materializing, out bool keysKnown)
+    private List<(IOperation Key, IOperation Value)>? ReadDictionaryCopySource(IOperation source, out bool keysKnown)
     {
         keysKnown = true;
         if (ReadDictionaryEntries(source) is { } dictionary)
         {
-            if (!materializing || dictionary.Entries.Count <= 1)
+            if (dictionary.Entries.Count <= 1)
             {
                 return dictionary.Entries;
             }
@@ -1476,8 +1479,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private List<ProjectionInput>? ReadSequenceInputs(IOperation source, bool requireExact)
     {
         source = ResolveProjectionValue(source);
+        if (!requireExact && ReadRepeatedSequence(source) is { } repeated)
+        {
+            return repeated.Count == 0 ? [] : [CreateExactProjectionInput(repeated.Element)];
+        }
+
         return source switch
         {
+            IInvocationOperation invocation when !requireExact && types.IsEnumerableRepeat(invocation.TargetMethod) =>
+                [CreateExactProjectionInput(GetArgument(invocation, 0))],
             IInvocationOperation invocation when types.IsEnumerableProjection(invocation.TargetMethod) =>
                 ReadProjectionInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) => ReadWhereInputs(invocation, requireExact),
