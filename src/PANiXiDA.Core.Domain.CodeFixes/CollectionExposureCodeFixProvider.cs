@@ -31,12 +31,9 @@ public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
     /// <inheritdoc />
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {
-        var root = await context.Document.GetSyntaxRootAsync(context.CancellationToken).ConfigureAwait(false);
-        var model = await context.Document.GetSemanticModelAsync(context.CancellationToken).ConfigureAwait(false);
-        if (root is null || model is null)
-        {
-            return;
-        }
+        // C# documents support semantic models. Use the tree from the same model for both binding and editing.
+        var model = (await context.Document.GetSemanticModelAsync(context.CancellationToken).ConfigureAwait(false))!;
+        var root = await model.SyntaxTree.GetRootAsync(context.CancellationToken).ConfigureAwait(false);
 
         foreach (var diagnostic in context.Diagnostics)
         {
@@ -52,12 +49,8 @@ public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
     private static async Task<Document?> FixDocumentAsync(
         Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellationToken)
     {
-        var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
-        var model = await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
-        if (root is null || model is null)
-        {
-            return null;
-        }
+        var model = (await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false))!;
+        var root = await model.SyntaxTree.GetRootAsync(cancellationToken).ConfigureAwait(false);
 
         var replacements = new Dictionary<ExpressionSyntax, ExpressionSyntax>();
         foreach (var diagnostic in diagnostics)
@@ -106,7 +99,9 @@ public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
         if (method is not IMethodSymbol { ReturnType: INamedTypeSymbol view }
             || !SymbolEqualityComparer.Default.Equals(view.OriginalDefinition,
                 model.Compilation.GetTypeByMetadataName("System.Collections.ObjectModel.ReadOnlyCollection`1"))
-            || !model.Compilation.ClassifyConversion(view, target).IsImplicit)
+            || !model.Compilation.ClassifyConversion(view, target).IsImplicit
+            || !SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition,
+                model.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")))
         {
             return null;
         }

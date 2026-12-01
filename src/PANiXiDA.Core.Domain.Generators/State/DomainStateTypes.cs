@@ -4,6 +4,22 @@ namespace PANiXiDA.Core.Domain.Generators.State;
 
 internal sealed class DomainStateTypes(Compilation compilation)
 {
+    private static readonly HashSet<string> ImmutableCopyMethods = new(StringComparer.Ordinal)
+    {
+        "ToImmutableArray", "ToImmutableList", "ToImmutableHashSet", "ToImmutableSortedSet",
+        "ToImmutableDictionary", "ToImmutableSortedDictionary", "ToFrozenSet", "ToFrozenDictionary"
+    };
+
+    private static readonly HashSet<string> EnumerableElementMethods = new(StringComparer.Ordinal)
+    {
+        "First", "FirstOrDefault", "Last", "LastOrDefault", "Single", "SingleOrDefault", "ElementAt", "ElementAtOrDefault"
+    };
+
+    private static readonly HashSet<string> EnumerableReorderingMethods = new(StringComparer.Ordinal)
+    {
+        "AsEnumerable", "Reverse", "Order", "OrderDescending", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"
+    };
+
     private static readonly string[] ImmutableCollectionNames =
     [
         "System.Collections.Immutable.ImmutableArray`1",
@@ -218,8 +234,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool IsImmutableCollectionCopy(IMethodSymbol method)
     {
-        return method.Name is "ToImmutableArray" or "ToImmutableList" or "ToImmutableHashSet" or "ToImmutableSortedSet"
-            or "ToImmutableDictionary" or "ToImmutableSortedDictionary" or "ToFrozenSet" or "ToFrozenDictionary"
+        return ImmutableCopyMethods.Contains(method.Name)
             && (immutableFactories.Contains(method.ContainingType) || frozenFactories.Contains(method.ContainingType)
                 || SymbolEqualityComparer.Default.Equals(method.ContainingType, immutableArrayMethods))
             && IsProtectedCollectionType(method.ReturnType)
@@ -250,8 +265,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool IsEnumerableElementOperator(IMethodSymbol method)
     {
-        return method.Name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault"
-            or "Single" or "SingleOrDefault" or "ElementAt" or "ElementAtOrDefault"
+        return EnumerableElementMethods.Contains(method.Name)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 
@@ -268,8 +282,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool IsEnumerableReordering(IMethodSymbol method)
     {
-        return method.Name is "AsEnumerable" or "Reverse" or "Order" or "OrderDescending"
-            or "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending"
+        return EnumerableReorderingMethods.Contains(method.Name)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 

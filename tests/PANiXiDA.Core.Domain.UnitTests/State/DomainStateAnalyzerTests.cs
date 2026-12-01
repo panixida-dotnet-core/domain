@@ -121,6 +121,13 @@ public sealed class DomainStateAnalyzerTests
         {
             public static Box<object> Create(__arglist) => new();
         }
+
+        public static class CollectionPayload
+        {
+            public static Box<T> Capture<T>(IEnumerable<T> values) => new() { Value = values.FirstOrDefault()! };
+            public static Box<T> CaptureView<T>(ReadOnlySpan<T> values) => new() { Value = values.IsEmpty ? default! : values[0] };
+            public static Box<T> CaptureMutableView<T>(Span<T> values) => CaptureView<T>(values);
+        }
         """;
 
     private static readonly MetadataReference[] References =
@@ -588,6 +595,12 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => new object[] { _items, 1 }.ToImmutableArray()[1];", false)]
     [InlineData("public ImmutableArray<object> Items => Array.Empty<object>().Append(_items).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<object> Items => new object[] { _items }.Where(_ => true).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Items => new object[] { _items }.Where(_ => true).ToArray().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Items => new object[] { _items }.Where(_ => false).ToArray().ToImmutableArray();", false)]
+    [InlineData("public ReadOnlyCollection<object> Items => new(new object[] { 1 }.Append(_items).ToList());", true)]
+    [InlineData("public ImmutableArray<object> Items => new object[] { _items }.OrderBy(_ => 1).ToList().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<IReadOnlyCollection<Id>> Items => new IReadOnlyCollection<Id>[] { _items.AsReadOnly() }.ToList().ToImmutableArray();", false)]
+    [InlineData("public object Items => new object[] { _items, 1 }.Where(_ => true).ToArray().ToImmutableArray()[1];", false)]
     [InlineData("public ImmutableArray<object> Items => new object[] { _items }.OrderBy(_ => 0).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<object> Items => new object[] { _items }.OrderByDescending(_ => 0).ThenBy(_ => 1).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<object> Items => new object[] { 1 }.OrderBy(_ => _items).ToImmutableArray();", false)]
@@ -647,6 +660,11 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Items => GetProtected(); private ReadOnlyCollection<Id> GetProtected() => _items.AsReadOnly();", false)]
     [InlineData("public ReadOnlyMemory<Id> Items => new Memory<Id>(_items.ToArray());", false)]
     [InlineData("public ReadOnlyMemory<IReadOnlyCollection<Id>> Items => new(new IReadOnlyCollection<Id>[] { _items.AsReadOnly() });", false)]
+    [InlineData("public ReadOnlyMemory<IReadOnlyCollection<Id>> Items => ReadOnlyMemory<IReadOnlyCollection<Id>>.Empty;", false)]
+    [InlineData("public ReadOnlySpan<IReadOnlyCollection<Id>> Items => ReadOnlySpan<IReadOnlyCollection<Id>>.Empty;", false)]
+    [InlineData("public ReadOnlySpan<IReadOnlyCollection<Id>> Items => ReadOnlyMemory<IReadOnlyCollection<Id>>.Empty.Span;", false)]
+    [InlineData("public ReadOnlyMemory<IReadOnlyCollection<Id>> Items => default;", false)]
+    [InlineData("public ReadOnlyMemory<IReadOnlyCollection<Id>> Items => Empty; private readonly ReadOnlyMemory<IReadOnlyCollection<Id>> Empty = new(new IReadOnlyCollection<Id>[] { new List<Id>() });", true)]
     [InlineData("public ReadOnlyMemory<IReadOnlyCollection<Id>> Items => new(new IReadOnlyCollection<Id>[] { _items });", true)]
     [InlineData("public ReadOnlySpan<IReadOnlyCollection<Id>> Items => new(new IReadOnlyCollection<Id>[] { _items.AsReadOnly() });", false)]
     [InlineData("public ReadOnlySpan<IReadOnlyCollection<Id>> Items => new(in _view); private IReadOnlyCollection<Id> _view = new List<Id>();", true)]
@@ -713,6 +731,108 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public IReadOnlyCollection<Id> Items { get; private set; } = Array.AsReadOnly(Array.Empty<Id>()); private void Change() => Items = _items;", true)]
     [InlineData("public readonly IReadOnlyCollection<Id> Items = new List<Id>();", true)]
     [InlineData("public readonly IReadOnlyCollection<Id> Items = Array.AsReadOnly(Array.Empty<Id>());", false)]
+    [InlineData("public Task<List<Id>> Get() => Fetch(); private Task<List<Id>> Fetch() => Task.FromResult(_items);", true)]
+    [InlineData("public async Task<object> Get() => await Fetch(); private Task<object> Fetch() => Task.FromResult<object>(1);", false)]
+    [InlineData("public object Get(KeyValuePair<int, object> pair) => pair.Value;", false)]
+    [InlineData("public object Get() => ((KeyValuePair<int, object>)KeyValuePair.Create<int, object>(0, _items)).Value;", true)]
+    [InlineData("public object Get() => ReadPair().Value; private KeyValuePair<int, object> ReadPair() => new(0, 1);", false)]
+    [InlineData("public object Get(Tuple<object> tuple) => tuple.Item1;", false)]
+    [InlineData("public object Get() => new Tuple<int, int, int, int, int, int, int, Tuple<object>>(1, 2, 3, 4, 5, 6, 7, new Tuple<object>(_items)).Rest.Item1;", true)]
+    [InlineData("public object Get() => new ValueTuple<int, int, int, int, int, int, int, ValueTuple<object>>(1, 2, 3, 4, 5, 6, 7, new ValueTuple<object>(_items)).Item8;", true)]
+    [InlineData("public object Get(ValueTuple<object> rest) => new ValueTuple<int, int, int, int, int, int, int, ValueTuple<object>>(1, 2, 3, 4, 5, 6, 7, rest).Item8;", false)]
+    [InlineData("public object Get() => (((object)_items, 0), 0).Item1.Item1;", true)]
+    [InlineData("public object Get(int key) => new Dictionary<int, object> { [key] = _items, [1] = 0 }[2];", true)]
+    [InlineData("public object Get(int key) => new Dictionary<int, object> { [1] = _items, [key] = 0 }[2];", false)]
+    [InlineData("public object Get() => new Dictionary<object, object>(capacity: 3) { [1] = _items }[1L];", false)]
+    [InlineData("public object Get() => new Dictionary<int, object>(EqualityComparer<int>.Default) { [1] = _items }[2];", true)]
+    [InlineData("public object Get() => new Dictionary<int, object>(new Dictionary<int, object> { [0] = 1 })[0];", false)]
+    [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, _items).Clear()[0];", false)]
+    [InlineData("public object Get(ImmutableDictionary<int, object> original) => original.SetItem(0, _items)[0];", false)]
+    [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.SetItems(new Dictionary<int, object> { [0] = _items })[0];", true)]
+    [InlineData("public object Get() => ImmutableSortedDictionary<int, object>.Empty.SetItems(new Dictionary<int, object> { [0] = _items })[0];", true)]
+    [InlineData("public object Get(IEnumerable<KeyValuePair<int, object>> updates) => ImmutableDictionary<int, object>.Empty.SetItems(updates)[0];", false)]
+    [InlineData("public object Get() => ((IReadOnlyList<object>)[1, _items])[0];", false)]
+    [InlineData("public object Get() => Array.Empty<object>().ToList()[0];", false)]
+    [InlineData("public object Get() => new object[] { _items, 1 }.Reverse().ToList()[0];", false)]
+    [InlineData("public object Get(IEnumerable<object> values) => values.Reverse().ToList()[0];", false)]
+    [InlineData("public object Get() => new object[] { _items, 1 }.AsEnumerable().ToList()[1];", false)]
+    [InlineData("public object Get() => new object[] { _items }.OrderBy(_ => 0).ToList()[0];", true)]
+    [InlineData("public object Get() => new object[] { _items }.Where(_ => false).ToList()[0];", false)]
+    [InlineData("public object Get(int limit) => new object[] { _items }.Where(_ => limit > 0).ToList()[0];", true)]
+    [InlineData("public object Get() => new List<object> { _items, 1 }.AsReadOnly()[1];", false)]
+    [InlineData("public object Get() => Array.AsReadOnly(new object[] { _items, 1 })[1];", false)]
+    [InlineData("public object Get(IEnumerable<object> values) => values.Append(_items).First();", true)]
+    [InlineData("public object Get(IEnumerable<object> values) => new object[] { 1 }.Concat(values).First();", false)]
+    [InlineData("public object Get() => ImmutableHashSet.Create<object>(_items).First();", true)]
+    [InlineData("public object Get(ImmutableStack<object> values) => values.Peek();", false)]
+    [InlineData("public object Get(ImmutableStack<object> values) => values.First();", false)]
+    [InlineData("public object Get() => ImmutableStack<object>.Empty.Peek();", false)]
+    [InlineData("public object Get() => new object[] { 1, _items }.Single();", false)]
+    [InlineData("public object Get() => new object[] { 1 }.ElementAtOrDefault(2);", false)]
+    [InlineData("public object Get() => new object[] { _items, 1 }[1U];", false)]
+    [InlineData("public object Get() => new object[] { _items, 1 }[1L];", false)]
+    [InlineData("public object Get() => new object[] { _items, 1 }[1UL];", false)]
+    [InlineData("public object Get() => new object[] { _items, 1 }[ulong.MaxValue];", false)]
+    [InlineData("public object Get() => ((object[])[..new object[] { _items }])[0];", true)]
+    [InlineData("public object Get() => (new object[2])[0];", false)]
+    [InlineData("public object Get() => ReadOnlySpan<object>.Empty[0];", false)]
+    [InlineData("public object Get() => new ReadOnlySpan<object>()[0];", false)]
+    [InlineData("public object Get() => ((ReadOnlySpan<object>)new object[] { _items, 1 })[1];", false)]
+    [InlineData("public object Get() => ((ReadOnlySpan<object>)new object[] { _items }.AsSpan())[0];", true)]
+    [InlineData("public object Get() => new Memory<object>(new object[] { _items }).Span.Slice(2)[0];", false)]
+    [InlineData("public object Get() => new Memory<object>(new object[] { _items }).Span.Slice(0, 2)[0];", false)]
+    [InlineData("public object Get(int index) => new Memory<object>(new object[] { _items }).Span.Slice(index)[0];", true)]
+    [InlineData("public async Task<List<Id>> Get() => await Fetch(); private Task<List<Id>> Fetch() => Task.FromResult(_items);", true)]
+    [InlineData("public object Get() => Task.FromResult<object>(_items).Result;", true)]
+    [InlineData("public object Get() => Fetch().Result; private Task<object> Fetch() => Task.FromResult<object>(1);", false)]
+    [InlineData("public object Get() => new ValueTask<object>(Task.FromResult<object>(1)).Result;", false)]
+    [InlineData("public object Get() => Task.FromResult<object>(_items).ConfigureAwait(false).GetAwaiter().GetResult();", true)]
+    [InlineData("public object Get() { var local = new { Items = (object)_items }; return local.Items; }", false)]
+    [InlineData("public object Get() => (new { Inner = new { Items = (object)_items } }).Inner.Items;", true)]
+    [InlineData("public object Get() => (new RecordBox(_items) { Value = 1 }).Value;", false)]
+    [InlineData("public object Get() => (new RecordBox(_items) with { Value = 1 }).Value;", false)]
+    [InlineData("public object Get() => new RecordBox<RecordBox>(new RecordBox(_items)).Value.Value;", true)]
+    [InlineData("public RecordBoxWithField<IReadOnlyCollection<Id>> Get() => new(_items.AsReadOnly()); public sealed record RecordBoxWithField<T>(T Value) { public readonly IReadOnlyCollection<Id> Items = new List<Id>(); }", true)]
+    [InlineData("public IList<object> Get() => new Memory<object>(new object[] { _items }).Span.ToArray();", true)]
+    [InlineData("public Span<object> Get() => new Memory<object>(new object[] { _items }).Span;", true)]
+    [InlineData("public ImmutableArray<List<Id>> Get() => new[] { _items }.ToImmutableArray();", true)]
+    [InlineData("public ImmutableList<List<Id>> Get() => ImmutableList.Create(_items).ToBuilder().ToImmutable();", true)]
+    [InlineData("public ReadOnlyCollection<List<Id>> Get() => new(new[] { _items });", true)]
+    [InlineData("public ReadOnlyCollection<List<Id>> Get() => Array.AsReadOnly(new[] { _items });", true)]
+    [InlineData("public ImmutableList<List<Id>> Get() => ImmutableList.Create(_items).SetItem(0, _items);", true)]
+    [InlineData("public ImmutableList<List<Id>> Get(int index) => ImmutableList.Create(_items).SetItem(index, _items);", true)]
+    [InlineData("public ImmutableList<object> Get() => ImmutableList.Create<object>(1).Replace(1, _items, null);", true)]
+    [InlineData("public ImmutableList<object> Get() => ImmutableList.Create<object>(1).Replace(1, 2, null);", false)]
+    [InlineData("public ImmutableDictionary<int, object> Get(ImmutableDictionary<int, object> values) => values.SetItem(0, _items);", true)]
+    [InlineData("public ImmutableSortedDictionary<int, object> Get() => ImmutableSortedDictionary<int, object>.Empty.SetItem(0, _items);", true)]
+    [InlineData("public List<Id> Get(IEnumerable<List<Id>> values) => values.First();", true)]
+    [InlineData("public object Get() => new object[] { 1 }.FirstOrDefault(_ => true, _items);", true)]
+    [InlineData("public object Get() => new object[] { 1 }.FirstOrDefault(_ => true, 2);", false)]
+    [InlineData("public object Get() => new object[] { _items }.FirstOrDefault(_ => true, 2);", true)]
+    [InlineData("public object Get() => Array.Empty<object>().FirstOrDefault(_items);", true)]
+    [InlineData("public List<Id> Get(ImmutableStack<List<Id>> items) => items.Peek();", true)]
+    [InlineData("public object Get() => ImmutableQueue<object>.Empty.Dequeue().Peek();", false)]
+    [InlineData("public object Get(int i) => ImmutableList.Create<object>(1, _items).AddRange(new object[] { 2 })[i];", true)]
+    [InlineData("public Box<object> Get(bool select) => CollectionPayload.Capture(select ? new object[] { 1 } : new object[] { _items });", true)]
+    [InlineData("public Box<object> Get(bool select) => CollectionPayload.Capture(select ? new object[] { _items } : Array.Empty<object>());", true)]
+    [InlineData("public Box<object> Get(object[]? first) => CollectionPayload.Capture(first ?? new object[] { _items });", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture(new object[] { _items } ?? Array.Empty<object>());", true)]
+    [InlineData("public Box<object> Get(bool select) => CollectionPayload.Capture(select switch { true => new object[] { 1 }, _ => new object[] { _items } });", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture<object>([1, ..new object[] { _items }]);", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture(new List<object>(new object[] { _items }));", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture(new object[] { _items }.ToList());", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.CaptureView<object>(new Memory<object>(new object[] { _items }).Span);", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.CaptureView<object>(new ReadOnlySpan<object>(new object[] { _items }).Slice(1));", false)]
+    [InlineData("public Box<object> Get() => CollectionPayload.CaptureView<object>(new object[] { _items }.AsSpan(0, 0));", false)]
+    [InlineData("public Box<object> Get() => CollectionPayload.CaptureView<object>(new Holder<object>().Span);", false)]
+    [InlineData("public Box<object> Get() => CollectionPayload.CaptureMutableView(new object[] { _items }.AsSpan(0, 0));", false)]
+    [InlineData("public Box<object> Get() => CollectionPayload.CaptureMutableView(new object[] { _items }.AsSpan());", true)]
+    [InlineData("public object Get() => new SortedList<int, object> { Capacity = 1 }[0];", false)]
+    [InlineData("public object Get() => new List<object> { Capacity = 1 }[0];", false)]
+    [InlineData("public object Get() => new List<object>(CapacitySource())[0]; private IEnumerable<object> CapacitySource() => new object[] { 1 };", false)]
+    [InlineData("public object Get() => new DerivedRecord().Value; public record BaseRecord(object Value); public sealed record DerivedRecord() : BaseRecord(1);", false)]
+    [InlineData("public object Get() => _items.ToImmutableDictionary(id => id, id => id);", false)]
+    [InlineData("public object Get() => ToImmutableArray(); private ImmutableArray<Id> ToImmutableArray() => [];", false)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""
@@ -725,7 +845,7 @@ public sealed class DomainStateAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(CreateCompilation(source));
 
-        Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"));
+        Assert.True(reports == diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"), member);
     }
 
     [Theory(DisplayName = "Exposed out and ref parameter assignments are checked for collection protection")]
@@ -917,6 +1037,23 @@ public sealed class DomainStateAnalyzerTests
         var diagnostics = await compilation.WithAnalyzers([new DomainStateAnalyzer()]).GetAnalyzerDiagnosticsAsync(cancellationToken);
 
         Assert.Empty(diagnostics);
+    }
+
+    [Fact(DisplayName = "Incomplete array indexing does not crash analysis")]
+    public async Task Analyze_Should_HandleIncompleteArrayIndex_When_CodeDoesNotCompile()
+    {
+        var compilation = CreateCompilation("""
+            public sealed class Model : IEntity
+            {
+                public object Get() => ((object[])[new List<Id>()])[];
+            }
+            """);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.Contains(compilation.GetDiagnostics(cancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        var diagnostics = await compilation.WithAnalyzers([new DomainStateAnalyzer()]).GetAnalyzerDiagnosticsAsync(cancellationToken);
+
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
     }
 
     [Fact(DisplayName = "One diagnostic uses each source location when two derived entities share an invalid base")]

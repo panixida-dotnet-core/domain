@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
@@ -78,6 +79,31 @@ public sealed class CollectionExposureCodeFixTests
         Assert.Empty(actions);
     }
 
+    [Theory(DisplayName = "A stale code fix marker cannot produce an incompatible edit")]
+    [InlineData("public List<ItemId> Get() => _items;", true)]
+    [InlineData("public IComparable Get() { return 1; }", true)]
+    [InlineData("public IReadOnlyList<ItemId> Get() => Array.Empty<ItemId>();", true)]
+    [InlineData("public IReadOnlyList<ItemId> Get() => new CustomList(); public sealed class CustomList : List<ItemId> { public new string AsReadOnly() => string.Empty; }", true)]
+    [InlineData("public ISet<ItemId> Get() => new CustomSet(); public sealed class CustomSet : HashSet<ItemId> { public System.Collections.ObjectModel.ReadOnlyCollection<ItemId> AsReadOnly() => new List<ItemId>().AsReadOnly(); }", true)]
+    [InlineData("public IReadOnlyList<ItemId> Get() => _items;", false)]
+    public async Task CodeFix_Should_SkipStaleDiagnostic_When_ReplacementCannotBeVerified(string member, bool reportOnExpression)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddModel(CreateProject(workspace, "Models"), "Model", member);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var root = (await document.GetSyntaxRootAsync(cancellationToken))!;
+        var method = root.DescendantNodes().OfType<MethodDeclarationSyntax>().First(node => node.Identifier.ValueText == "Get");
+        var expression = method.ExpressionBody?.Expression ?? method.Body!.Statements.OfType<ReturnStatementSyntax>().Single().Expression!;
+        var location = reportOnExpression ? expression.GetLocation() : method.GetLocation();
+        var descriptor = new DomainStateAnalyzer().SupportedDiagnostics.Single(rule => rule.Id == "PDOMAIN005");
+        var properties = ImmutableDictionary<string, string?>.Empty.Add(nameof(List<object>.AsReadOnly), null);
+        var diagnostic = Diagnostic.Create(descriptor, location, properties, "Get");
+
+        var actions = await GetActionsAsync(new CollectionExposureCodeFixProvider(), document, diagnostic, cancellationToken);
+
+        Assert.Empty(actions);
+    }
+
     [Fact(DisplayName = "Fix All replaces eligible returns in multiple documents and projects")]
     public async Task FixAll_Should_WrapEligibleLists_When_ScopeIsSolution()
     {
@@ -91,7 +117,8 @@ public sealed class CollectionExposureCodeFixTests
         var second = AddModel(first.Project, "SecondModel", member);
         Assert.True(workspace.TryApplyChanges(second.Project.Solution));
         var third = AddModel(CreateProject(workspace, "Second"), "ThirdModel", member);
-        var solution = third.Project.Solution;
+        var unsafeDocument = AddModel(third.Project, "UnsafeModel", "public object Raw => _items;");
+        var solution = unsafeDocument.Project.Solution;
         var document = solution.GetDocument(first.Id)!;
         var cancellationToken = TestContext.Current.CancellationToken;
         var provider = new CollectionExposureCodeFixProvider();
@@ -116,6 +143,39 @@ public sealed class CollectionExposureCodeFixTests
             Assert.Contains("Raw => _items;", text);
             Assert.Single(await diagnostics.GetDocumentDiagnosticsAsync(fixedDocument, cancellationToken));
         }
+
+        var unchanged = fixedSolution.GetDocument(unsafeDocument.Id)!;
+        Assert.Equal((await unsafeDocument.GetTextAsync(cancellationToken)).ToString(),
+            (await unchanged.GetTextAsync(cancellationToken)).ToString());
+    }
+
+    [Fact(DisplayName = "A collection exposed by an entity's source base can be wrapped in its declaration")]
+    public async Task CodeFix_Should_WrapList_When_ReturnIsDeclaredOnSourceBase()
+    {
+        using var workspace = new AdhocWorkspace();
+        var project = CreateProject(workspace, "Models");
+        var document = project.AddDocument("Model.cs", """
+            using System.Collections.Generic;
+            using PANiXiDA.Core.Domain.Entities;
+
+            public abstract class Base
+            {
+                private readonly List<int> _items = [];
+                public IReadOnlyList<int> Items => _items;
+            }
+
+            public sealed class Model : Base, IEntity;
+            """);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var provider = new CollectionExposureCodeFixProvider();
+
+        var diagnostic = Assert.Single(await AnalyzeAsync(document.Project, cancellationToken));
+        var action = Assert.Single(await GetActionsAsync(provider, document, diagnostic, cancellationToken));
+        var fixedSolution = await ApplyAsync(action, cancellationToken);
+
+        var fixedDocument = fixedSolution.GetDocument(document.Id)!;
+        Assert.Contains("Items => _items.AsReadOnly();", (await fixedDocument.GetTextAsync(cancellationToken)).ToString());
+        Assert.Empty(await AnalyzeAsync(fixedDocument.Project, cancellationToken));
     }
 
     private static Project CreateProject(AdhocWorkspace workspace, string name)
