@@ -2402,11 +2402,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool HasUntrackedIndexedReceiverUse(IParameterSymbol receiver, IAnonymousFunctionOperation selector)
     {
-        return selector.Body.Descendants().OfType<IParameterReferenceOperation>().Any(reference =>
-                SymbolEqualityComparer.Default.Equals(reference.Parameter, receiver) && !IsTrackedUse(reference))
+        return selector.Body.Descendants().Where(reference => reference is IParameterReferenceOperation or ILocalReferenceOperation)
+            .Any(reference => ResolveIndexedReceiver(reference, selector) is IParameterReferenceOperation resolved
+                && SymbolEqualityComparer.Default.Equals(resolved.Parameter, receiver) && !IsTrackedUse(reference))
             || selector.Syntax.DescendantNodes().Any(node => node is RefExpressionSyntax or ArgumentSyntax { RefKindKeyword.RawKind: not 0 });
 
-        bool IsTrackedUse(IParameterReferenceOperation reference)
+        bool IsTrackedUse(IOperation reference)
         {
             if (FindEnclosingSelector(reference) != selector)
             {
@@ -2419,7 +2420,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 value = conversion;
             }
 
-            return value.Parent is IReturnOperation || ReadIndexedAccess(value.Parent!)?.Receiver == value;
+            return value.Parent is IReturnOperation || ReadIndexedAccess(value.Parent!)?.Receiver == value
+                || (value.Parent is IVariableInitializerOperation initializer
+                    && IsStableIndexedAlias(((IVariableDeclaratorOperation)initializer.Parent!).Symbol, selector));
         }
     }
 
@@ -2463,17 +2466,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ? target.Indices : [];
     }
 
-    private static IOperation ResolveIndexedReceiver(IOperation instance)
+    private static IOperation ResolveIndexedReceiver(IOperation instance, IAnonymousFunctionOperation? owner = null)
     {
         instance = UnwrapPreservingConversions(instance);
-        while (instance is ILocalReferenceOperation local && FindEnclosingSelector(local) is { } selector)
+        while (instance is ILocalReferenceOperation local && (owner ?? FindEnclosingSelector(local)) is { } selector)
         {
             var declaration = selector.Body.Descendants().OfType<IVariableDeclaratorOperation>().FirstOrDefault(candidate =>
                 candidate.Syntax.Span.End < local.Syntax.SpanStart
                 && SymbolEqualityComparer.Default.Equals(candidate.Symbol, local.Local));
-            if (declaration?.Initializer is not { } initializer || local.Local.RefKind != RefKind.None
-                || selector.Body.Descendants().OfType<ILocalReferenceOperation>().Any(reference =>
-                    SymbolEqualityComparer.Default.Equals(reference.Local, local.Local) && IsIndexedReceiverReassigned(reference)))
+            if (declaration?.Initializer is not { } initializer || !IsStableIndexedAlias(local.Local, selector))
             {
                 break;
             }
@@ -2490,6 +2491,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return instance;
+    }
+
+    private static bool IsStableIndexedAlias(ILocalSymbol alias, IAnonymousFunctionOperation selector)
+    {
+        return alias.RefKind == RefKind.None && !selector.Body.Descendants().OfType<ILocalReferenceOperation>().Any(reference =>
+            SymbolEqualityComparer.Default.Equals(reference.Local, alias) && IsIndexedReceiverReassigned(reference));
     }
 
     private static bool IsIndexedReceiverReassigned(IOperation reference)
