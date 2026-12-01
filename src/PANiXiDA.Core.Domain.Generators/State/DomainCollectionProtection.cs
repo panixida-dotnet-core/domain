@@ -119,7 +119,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private readonly struct TuplePayload(ImmutableArray<string> path, IOperation value, DomainCollectionProtection analysis,
-        bool? knownExposure = null, bool nonNull = false)
+        bool? knownExposure = null, bool nonNull = false, ITypeSymbol? boxedTupleType = null, int boxedTupleDepth = 0)
     {
         public ImmutableArray<string> Path { get; } = path;
 
@@ -131,6 +131,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         public bool NonNull { get; } = nonNull;
 
+        public ITypeSymbol? BoxedTupleType { get; } = boxedTupleType;
+
+        public int BoxedTupleDepth { get; } = boxedTupleDepth;
+
         public bool ExposesCollection() => KnownExposure ?? Analysis.ExposesUnprotectedCollection(Value);
 
         public bool IsKnownNonNull() => NonNull || KnownExposure is null && Analysis.IsKnownNonNullTupleValue(Value);
@@ -138,9 +142,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         public bool IsKnownNull() => KnownExposure is null
             && Analysis.ResolveProjectionValue(Value).ConstantValue is { HasValue: true, Value: null };
 
-        public TuplePayload WithPath(ImmutableArray<string> updatedPath) => new(updatedPath, Value, Analysis, KnownExposure, NonNull);
+        public TuplePayload WithPath(ImmutableArray<string> updatedPath)
+        {
+            var depth = BoxedTupleDepth + updatedPath.Length - Path.Length;
+            return new TuplePayload(updatedPath, Value, Analysis, KnownExposure, NonNull, depth >= 0 ? BoxedTupleType : null, depth);
+        }
 
-        public TuplePayload WithoutNull() => new(Path, Value, Analysis, KnownExposure, nonNull: true);
+        public TuplePayload WithoutNull() => new(Path, Value, Analysis, KnownExposure, nonNull: true, BoxedTupleType, BoxedTupleDepth);
+
+        public TuplePayload WithBoxedTuple(ITypeSymbol type, int depth) => new(Path, Value, Analysis, KnownExposure, NonNull, type, depth);
     }
 
     private sealed class TupleSnapshots
@@ -331,6 +341,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return leaf.ExposesCollection();
         }
 
+        if (leaf.BoxedTupleDepth == 0 && leaf.BoxedTupleType is { } boxedType)
+        {
+            var compilation = (CSharpCompilation)read.SemanticModel!.Compilation;
+            return IsTypeFilterConversion(compilation.ClassifyConversion(boxedType, filterType)) && leaf.ExposesCollection();
+        }
+
         if (!read.Type!.IsTupleType && leaf.Path.IsEmpty && leaf.KnownExposure is null)
         {
             return leaf.Analysis.ExposesTypeFilteredElement(leaf.Value, filterType);
@@ -401,9 +417,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return payloads;
         }
 
-        var seen = new HashSet<(string Path, IOperation Value, ImmutableDictionary<ISymbol, ProjectionInput> Bindings, bool? KnownExposure, bool NonNull)>();
+        var seen = new HashSet<(string Path, IOperation Value, ImmutableDictionary<ISymbol, ProjectionInput> Bindings, bool? KnownExposure,
+            bool NonNull, ITypeSymbol? BoxedTupleType, int BoxedTupleDepth)>();
         var snapshot = payloads.Where(leaf => seen.Add((string.Join(".", leaf.Path), leaf.Value, leaf.Analysis.projectedInputs,
-            leaf.KnownExposure, leaf.NonNull))).ToArray();
+            leaf.KnownExposure, leaf.NonNull, leaf.BoxedTupleType, leaf.BoxedTupleDepth))).ToArray();
         snapshots.Payloads.Add(key, snapshot);
         return snapshot;
 
@@ -502,7 +519,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private IEnumerable<TuplePayload> ReadTuplePayloads(IOperation value, ImmutableArray<string> path, TupleSnapshots snapshots)
     {
-        return ReadValueAlternatives(value, ReadProjectionConstant).SelectMany(alternative => ExpandTuplePayload(alternative, path, snapshots));
+        return ReadValueAlternatives(value, ReadProjectionConstant).SelectMany(alternative =>
+        {
+            var payloads = ExpandTuplePayload(alternative, path, snapshots);
+            return value.Type is { IsTupleType: false } && alternative.Type is { IsTupleType: true } boxedType
+                ? payloads.Select(leaf => leaf.WithBoxedTuple(boxedType, path.Length)) : payloads;
+        });
     }
 
     private IEnumerable<TuplePayload> ExpandTuplePayload(IOperation value, ImmutableArray<string> path, TupleSnapshots snapshots)
@@ -519,15 +541,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
             IEnumerable<TuplePayload> ReadConstructorField(string name, int index)
             {
-                var member = ReadTupleConstructionElement(creation, name, index);
-                return member is null ? [] : ReadTuplePayloads(member, path.Add(name), snapshots);
+                return ReadTupleConstructionElements(creation, name, index)
+                    .SelectMany(member => ReadTuplePayloads(member, path.Add(name), snapshots));
             }
         }
 
         if (GetTupleConversion(value) is { } conversion && conversion.Type!.IsTupleType)
         {
             return ReadTuplePayloads(conversion.Operand, path, snapshots).Select(leaf => ConvertTuplePayload(leaf,
-                value.SemanticModel!.Compilation, conversion.Operand.Type!, conversion.Type, path.Length));
+                (CSharpCompilation)value.SemanticModel!.Compilation, conversion.Operand.Type!, conversion.Type, path.Length));
         }
 
         var isTupleReference = value is ILocalReferenceOperation { Local.Type.IsTupleType: true }
@@ -537,7 +559,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             : [new TuplePayload(path, value, this)];
     }
 
-    private static TuplePayload ConvertTuplePayload(TuplePayload leaf, Compilation compilation, ITypeSymbol source, ITypeSymbol target,
+    private static TuplePayload ConvertTuplePayload(TuplePayload leaf, CSharpCompilation compilation, ITypeSymbol source, ITypeSymbol target,
         int depth)
     {
         while (depth < leaf.Path.Length && source.IsTupleType && target.IsTupleType)
@@ -548,10 +570,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             depth++;
         }
 
-        var conversion = compilation.ClassifyCommonConversion(source, target);
+        var conversion = compilation.ClassifyConversion(source, target);
         if (!conversion.IsUserDefined)
         {
-            return leaf;
+            return source.IsTupleType && conversion.IsBoxing ? leaf.WithBoxedTuple(source, depth) : leaf;
         }
 
         var exposes = !IsScalar(UnwrapNullableType(target)) && (leaf.KnownExposure is { } previous
@@ -623,27 +645,34 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             assignment.Target is IFieldReferenceOperation target && GetTupleFieldName(target.Field) == name)?.Value;
     }
 
-    private IOperation? ReadTupleConstructionElement(IObjectCreationOperation creation, string name, int ordinal)
+    private IEnumerable<IOperation> ReadTupleConstructionElements(IObjectCreationOperation creation, string name, int ordinal)
     {
         if (ordinal < TupleRestOrdinal)
         {
-            return ReadTupleInitializerElement(creation, name) ?? FindArgumentValue(creation.Arguments, ordinal);
+            var value = ReadTupleInitializerElement(creation, name) ?? FindArgumentValue(creation.Arguments, ordinal);
+            return value is null ? [] : [value];
         }
 
         var rest = ReadTupleInitializerElement(creation, "Rest") ?? FindArgumentValue(creation.Arguments, TupleRestOrdinal);
-        return rest is null ? null : ReadTupleRestElement(rest, ordinal - TupleRestOrdinal);
+        return rest is null ? [] : ReadValueAlternatives(rest, ReadProjectionConstant)
+            .SelectMany(alternative => ReadTupleRestElements(alternative, ordinal - TupleRestOrdinal));
     }
 
-    private IOperation? ReadTupleRestElement(IOperation rest, int ordinal)
+    private IEnumerable<IOperation> ReadTupleRestElements(IOperation rest, int ordinal)
     {
         var value = UnwrapTupleConversions(ResolveSelectorLocal(rest));
         if (value is IObjectCreationOperation creation)
         {
-            return ReadTupleConstructionElement(creation, $"Item{ordinal + 1}", ordinal);
+            return ReadTupleConstructionElements(creation, $"Item{ordinal + 1}", ordinal);
         }
 
         var elements = ReadTupleElements(value);
-        return elements.IsDefault ? ordinal == 0 ? value : null : elements.ElementAtOrDefault(ordinal);
+        if (elements.IsDefault)
+        {
+            return ordinal == 0 ? [value] : [];
+        }
+
+        return [elements[ordinal]];
     }
 
     private ImmutableArray<IOperation> ReadTupleElements(IOperation value)
@@ -2325,16 +2354,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesTypeFilteredElement(IOperation element, ITypeSymbol resultType)
     {
         element = ResolveSelectorLocal(UnwrapPreservingConversions(ResolveConditionalAccess(element)));
-        if (element is ISimpleAssignmentOperation assignment)
+        return element switch
         {
-            return ExposesTypeFilteredElement(assignment.Value, resultType);
-        }
+            ISimpleAssignmentOperation assignment => ExposesTypeFilteredElement(assignment.Value, resultType),
+            ICoalesceAssignmentOperation coalescing => ExposesCoalescingAssignment(coalescing, resultType),
+            _ => ExposesTypeFilteredValue(element, resultType)
+        };
+    }
 
-        if (element is ICoalesceAssignmentOperation coalescing)
-        {
-            return ExposesCoalescingAssignment(coalescing, resultType);
-        }
-
+    private bool ExposesTypeFilteredValue(IOperation element, ITypeSymbol resultType)
+    {
         if (ExposesSelectorTuple(element, resultType) is { } exposesTuple)
         {
             return exposesTuple;
