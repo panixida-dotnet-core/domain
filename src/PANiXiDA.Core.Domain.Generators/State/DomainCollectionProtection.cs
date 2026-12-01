@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -65,8 +66,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
             IArrayElementReferenceOperation element => ExposesArrayElement(element),
-            IFieldReferenceOperation field => ReadTupleElement(field) is { } value
-                ? ExposesUnprotectedCollection(value) : HasUnprotectedType(field.Type),
+            IFieldReferenceOperation field => ExposesField(field),
             IPropertyReferenceOperation property => ExposesProperty(property),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
             IAnonymousObjectCreationOperation anonymous => ExposesAnonymousInitializer(anonymous, NoReplacedMembers),
@@ -74,6 +74,46 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICollectionExpressionOperation collection => ExposesCollectionExpression(collection),
             _ => HasUnprotectedType(operation.Type)
         };
+    }
+
+    private bool ExposesField(IFieldReferenceOperation field)
+    {
+        if (ReadTupleElement(field) is not { } value)
+        {
+            return HasUnprotectedType(field.Type);
+        }
+
+        var target = GetTupleProjectionType(field);
+        if (!SymbolEqualityComparer.Default.Equals(value.Type, target))
+        {
+            var conversion = value.SemanticModel!.ClassifyConversion((ExpressionSyntax)value.Syntax, target, isExplicitInSource: true);
+            return ExposesConvertedValue(value, target, conversion.MethodSymbol);
+        }
+
+        return ExposesUnprotectedCollection(value);
+    }
+
+    private static ITypeSymbol GetTupleProjectionType(IFieldReferenceOperation field)
+    {
+        var name = GetTupleFieldName(field.Field);
+        var target = field.Field.Type;
+        var receiver = ResolveConditionalAccess(field.Instance!);
+        var compilation = field.SemanticModel!.Compilation;
+
+        while (GetTupleConversion(receiver) is { } conversion)
+        {
+            var tuple = (INamedTypeSymbol)conversion.Operand.Type!;
+            var source = tuple.TupleElements.First(element => GetTupleFieldName(element) == name).Type;
+            if (compilation.ClassifyCommonConversion(source, target).IsUserDefined)
+            {
+                return target;
+            }
+
+            receiver = ResolveConditionalAccess(conversion.Operand);
+            target = source;
+        }
+
+        return target;
     }
 
     private static IOperation? ReadTupleElement(IFieldReferenceOperation reference)
@@ -84,7 +124,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        if (ResolveConditionalAccess(instance) is IObjectCreationOperation { Initializer: { } initializer }
+        var tuple = UnwrapTupleConversions(instance);
+        if (tuple is IObjectCreationOperation { Initializer: { } initializer }
             && initializer.Initializers.OfType<ISimpleAssignmentOperation>().LastOrDefault(assignment =>
                 assignment.Target is IFieldReferenceOperation target && GetTupleFieldName(target.Field) == tupleField.Name)
                 is { } replacement)
@@ -92,7 +133,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return replacement.Value;
         }
 
-        var elements = ReadTupleElements(instance);
+        var elements = ReadTupleElements(tuple);
         if (elements.IsDefaultOrEmpty)
         {
             return null;
@@ -114,17 +155,32 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static ImmutableArray<IOperation> ReadTupleElements(IOperation value)
     {
-        return ResolveConditionalAccess(value) switch
+        return UnwrapTupleConversions(value) switch
         {
             ITupleOperation tuple => tuple.Elements,
             IObjectCreationOperation { Type: INamedTypeSymbol { IsTupleType: true } } creation =>
                 ReadTupleConstructorElements(creation),
-            IConversionOperation { OperatorMethod: null } conversion
-                when SymbolEqualityComparer.Default.Equals(conversion.Type, conversion.Operand.Type) =>
-                ReadTupleElements(conversion.Operand),
             IFieldReferenceOperation reference when ReadTupleElement(reference) is { } element => ReadTupleElements(element),
             _ => default
         };
+    }
+
+    private static IOperation UnwrapTupleConversions(IOperation value)
+    {
+        value = ResolveConditionalAccess(value);
+        while (GetTupleConversion(value) is { } conversion)
+        {
+            value = ResolveConditionalAccess(conversion.Operand);
+        }
+
+        return value;
+    }
+
+    private static IConversionOperation? GetTupleConversion(IOperation value)
+    {
+        return value is IConversionOperation { OperatorMethod: null, Operand.Type.IsTupleType: true } conversion
+            ? conversion
+            : null;
     }
 
     private static string GetTupleFieldName(IFieldSymbol field)
@@ -542,9 +598,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ReadConcatenatedElements(invocation);
         }
 
-        if (types.IsEnumerableReordering(method))
+        if (types.IsEnumerableElementPreserving(method))
         {
-            return ReadReorderedElements(invocation);
+            return ReadOrderedElements(invocation);
         }
 
         if (types.IsEnumerablePartition(method))
@@ -577,9 +633,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return method.Name == "Empty" && method.ContainingType.SpecialType == SpecialType.System_Array;
     }
 
-    private List<IOperation>? ReadReorderedElements(IInvocationOperation invocation)
+    private List<IOperation>? ReadOrderedElements(IInvocationOperation invocation)
     {
-        if (invocation.TargetMethod.Name is not ("AsEnumerable" or Reverse))
+        if (invocation.TargetMethod.Name is not ("AsEnumerable" or "Cast" or Reverse))
         {
             return null;
         }
@@ -1193,7 +1249,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ReadConstantPredicate(GetArgument(invocation, 1)) != false && ExposesCopiedElements(GetArgument(invocation, 0));
         }
 
-        if (types.IsEnumerableReordering(method))
+        if (types.IsEnumerableElementPreserving(method))
         {
             return ExposesCopiedElements(GetArgument(invocation, 0));
         }
@@ -1435,21 +1491,25 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesThroughConversion(IConversionOperation conversion)
     {
-        var target = conversion.Type!;
-        if (IsStandardReadOnlyConversion(target, conversion.OperatorMethod))
+        return ExposesConvertedValue(conversion.Operand, conversion.Type!, conversion.OperatorMethod);
+    }
+
+    private bool ExposesConvertedValue(IOperation operand, ITypeSymbol target, IMethodSymbol? operatorMethod)
+    {
+        if (IsStandardReadOnlyConversion(target, operatorMethod))
         {
             return types.ContainsMutableCollection(target)
-                || types.HasErasedType(target) && ExposesCopiedElements(conversion.Operand);
+                || types.HasErasedType(target) && ExposesCopiedElements(operand);
         }
 
-        if (conversion.OperatorMethod is not null)
+        if (operatorMethod is not null)
         {
             return types.ContainsCollection(target)
-                || (conversion.Operand.Type is { } operandType && types.ContainsCollection(operandType))
-                || ExposesUnprotectedCollection(conversion.Operand);
+                || (operand.Type is { } operandType && types.ContainsCollection(operandType))
+                || ExposesUnprotectedCollection(operand);
         }
 
-        return ExposesUnprotectedCollection(conversion.Operand);
+        return ExposesUnprotectedCollection(operand);
     }
 
     private bool IsStandardReadOnlyConversion(ITypeSymbol target, IMethodSymbol? operatorMethod)
@@ -1531,6 +1591,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocationElements(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (types.IsEnumerableElementPreserving(method))
+        {
+            return ExposesCopiedElements(GetArgument(invocation, 0));
+        }
+
         if (types.IsEnumerablePartition(method))
         {
             return ExposesPartitionElements(invocation);

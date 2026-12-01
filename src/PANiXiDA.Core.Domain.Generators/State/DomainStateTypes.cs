@@ -15,9 +15,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
         "First", "FirstOrDefault", "Last", "LastOrDefault", "Single", "SingleOrDefault", "ElementAt", "ElementAtOrDefault"
     };
 
-    private static readonly HashSet<string> EnumerableReorderingMethods = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> EnumerableElementPreservingMethods = new(StringComparer.Ordinal)
     {
-        "AsEnumerable", "Reverse", "Order", "OrderDescending", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"
+        "AsEnumerable", "Cast", "Reverse", "Order", "OrderDescending", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"
     };
 
     private static readonly HashSet<string> EnumerablePartitionMethods = new(StringComparer.Ordinal)
@@ -289,9 +289,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
         return method.Name == "Where" && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 
-    internal bool IsEnumerableReordering(IMethodSymbol method)
+    internal bool IsEnumerableElementPreserving(IMethodSymbol method)
     {
-        return EnumerableReorderingMethods.Contains(method.Name)
+        return EnumerableElementPreservingMethods.Contains(method.Name)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 

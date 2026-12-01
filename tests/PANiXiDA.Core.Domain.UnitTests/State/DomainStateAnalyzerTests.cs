@@ -935,6 +935,22 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Get() => new object[] { _items, 1 }.Take(1).First();", true)]
     [InlineData("public Box<object> Get() => CollectionPayload.Capture(new object[] { _items }.Take(1));", true)]
     [InlineData("public ImmutableArray<object> Get() => Skip(0).ToImmutableArray(); private IEnumerable<object> Skip(int count) => [1];", false)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items }.Cast<object>().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items.AsReadOnly() }.Cast<object>().ToImmutableArray();", false)]
+    [InlineData("public object Get() => new object[] { _items, 1 }.Cast<object>().Last();", false)]
+    [InlineData("public object Get() => new object[] { _items, 1 }.Cast<object>().First();", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture(new object[] { _items }.Cast<object>());", true)]
+    [InlineData("public object Get() => (((long, object))new ValueTuple<int, object>(0, _items)).Item2;", true)]
+    [InlineData("public object Get() => (((object, int))(_items, 1)).Item1;", true)]
+    [InlineData("public object Get() => ((((object, int), long))((_items, 0), 0)).Item1.Item1;", true)]
+    [InlineData("public object Get() => (((long, object))new ValueTuple<int, object>(0, _items) { Item2 = 1 }).Item2;", false)]
+    [InlineData("public object Get() => (((object, long))new ValueTuple<object, int>(1, 0) { Item1 = _items }).Item1;", true)]
+    [InlineData("public ReadOnlyMemory<Id> Get() => (((ReadOnlyMemory<Id>, long))new ValueTuple<Id[], int>(new Id[1], 0)).Item1;", false)]
+    [InlineData("public ReadOnlyMemory<object> Get() => (((ReadOnlyMemory<object>, long))new ValueTuple<object[], int>(new object[] { _items }, 0)).Item1;", true)]
+    [InlineData("public object Get() => (((object, long))(((ReadOnlyMemory<Id>, long))new ValueTuple<Id[], int>(new Id[1], 0))).Item1;", false)]
+    [InlineData("public object Get() => (((object, long))(((ReadOnlyMemory<object>, long))new ValueTuple<object[], int>(new object[] { _items }, 0))).Item1;", true)]
+    [InlineData("public object Get() => (((object, int))new CustomTuple()).Item1; public sealed class CustomTuple { public static implicit operator (object, int)(CustomTuple value) => (1, 2); }", false)]
+    [InlineData("public object Get() => (((object, int))(object)new ValueTuple<object, int>(1, 2)).Item1;", false)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""
