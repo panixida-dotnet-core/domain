@@ -11,6 +11,9 @@ namespace PANiXiDA.Core.Domain.UnitTests.State;
 
 public sealed class DomainStateAnalyzerTests
 {
+    private const string EqualListDeclaration =
+        " private sealed class EqualList : List<Id> { public override bool Equals(object? other) => true; public override int GetHashCode() => 0; }";
+
     private const string StateTypes = """
         using System;
         using System.Collections;
@@ -1301,6 +1304,27 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Get(IEqualityComparer<object> equalValues) => new List<int>(capacity: 1) { 0 }.ToImmutableDictionary(k => k, _ => (object)1, EqualityComparer<int>.Default, equalValues).Add(0, _items)[0];", false)]
     [InlineData("public object Get() => new List<int>(new[] { new[] { 0 } }.SelectMany(keys => { keys[0] = 1; return keys; })).ToImmutableDictionary(k => k, _ => (object)1).Add(0, _items)[0];", true)]
     [InlineData("public object Get(IEqualityComparer<object> equalValues) => ((int[])[0]).ToImmutableDictionary(k => k, _ => (object)1, EqualityComparer<int>.Default, equalValues).Add(0, _items)[0];", false)]
+    [InlineData("public object Get(IEqualityComparer<int> comparer, int key) => ImmutableDictionary<int, object>.Empty.WithComparers(comparer).Add(0, 1).Remove(key).WithComparers(EqualityComparer<int>.Default).Add(0, _items)[0];", true)]
+    [InlineData("public object Get(IEqualityComparer<int> comparer) => ImmutableDictionary<int, object>.Empty.WithComparers(comparer).Add(0, 1).Remove(0).WithComparers(EqualityComparer<int>.Default).Add(0, _items)[0];", true)]
+    [InlineData("public object Get(IEqualityComparer<int> comparer) => ImmutableDictionary<int, object>.Empty.WithComparers(comparer).Add(0, 1).RemoveRange(Array.Empty<int>()).WithComparers(EqualityComparer<int>.Default).Add(0, _items)[0];", false)]
+    [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, _custom).SetItem(0, 1)[0]; private readonly EqualList _custom = [];" + EqualListDeclaration, true)]
+    [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, new DerivedList()).SetItems(new[] { KeyValuePair.Create(0, (object)1) })[0]; private class EqualList : List<Id> { public override bool Equals(object? other) => true; public override int GetHashCode() => 0; } private sealed class DerivedList : EqualList;", true)]
+    [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.SetItems(new[] { KeyValuePair.Create(0, (object)new EqualList()), KeyValuePair.Create(0, (object)1) })[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, _items).Add(1, new EqualList()).SetItem(0, 1)[0];" + EqualListDeclaration, false)]
+    [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)new EqualList()).SetItem(0, 1)[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get() => Array.Empty<int>().ToImmutableDictionary(k => k, _ => (object)1).AddRange(new[] { KeyValuePair.Create(0, (object)new EqualList()) }).SetItem(0, 1)[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, new DerivedList()).SetItem(0, 1)[0]; private class HiddenList : List<Id> { public new virtual bool Equals(object? other) => true; } private sealed class DerivedList : HiddenList { public override bool Equals(object? other) => true; }", false)]
+    [InlineData("public object Get(int key) => ImmutableDictionary<int, object>.Empty.Add(0, new EqualList()).SetItem(key, 1)[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get(int key) => ImmutableDictionary<int, object>.Empty.Add(key, new EqualList()).SetItem(0, 1)[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, new Id[1]).SetItem(0, 1)[0];", false)]
+    [InlineData("public object Get() => Array.Empty<int>().ToImmutableDictionary(k => k, _ => (object)1).Add(0, new EqualList()).SetItem(0, 1)[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get() => Array.Empty<int>().ToImmutableDictionary(k => k, _ => (object)1).SetItem(0, new EqualList()).SetItem(0, 1)[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get() => Array.Empty<int>().ToImmutableDictionary(k => k, _ => (object)1).SetItems(new[] { KeyValuePair.Create(0, (object)new EqualList()) }).SetItem(0, 1)[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get() => Array.Empty<int>().ToImmutableDictionary(k => k, _ => (object)1).WithComparers(EqualityComparer<int>.Default).Add(1, new EqualList()).SetItem(0, 1)[0];" + EqualListDeclaration, false)]
+    [InlineData("public object Get(IEnumerable<KeyValuePair<int, object>> opaque) => Array.Empty<int>().ToImmutableDictionary(k => k, _ => (object)1).AddRange(opaque).SetItem(0, 1)[0];", false)]
+    [InlineData("public object Get() => new object[] { new EqualList() }.ToImmutableDictionary(_ => 0).SetItem(0, 1)[0];" + EqualListDeclaration, true)]
+    [InlineData("public object Get(IEnumerable<object> opaque) => opaque.ToImmutableDictionary(_ => 0).SetItem(0, 1)[0];", false)]
+    [InlineData("public object Get() => new[] { 1 }.ToImmutableDictionary(k => k, _ => (object)new EqualList()).SetItem(0, 1)[0];" + EqualListDeclaration, false)]
     [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)1).Clear().Add(0, _items).Values;", true)]
     [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)_items).Add(1, 1)[1];", false)]
     [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)1).Add(1, _items)[1];", true)]

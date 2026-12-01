@@ -649,7 +649,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && ReadDictionaryEntries(instance) is { } known)
         {
             var singleUpdate = ReadDictionaryReplacementCandidates(invocation,
-                [new DictionaryEntry(GetArgument(invocation, 0), GetArgument(invocation, 1))]);
+                [new DictionaryEntry(GetArgument(invocation, 0), GetArgument(invocation, 1))], known.DefaultComparer, known.Entries);
             ApplyDictionaryUpdates(known.Entries, singleUpdate,
                 add: invocation.TargetMethod.Name == "Add", known.DefaultComparer);
             return known;
@@ -659,7 +659,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && ReadDictionaryEntries(instance) is { } originalEntries
             && ReadDictionaryCopySource(invocation.Arguments[0].Value, out var updateKeysKnown) is { } updates)
         {
-            ApplyDictionaryUpdates(originalEntries.Entries, ReadDictionaryReplacementCandidates(invocation, updates),
+            var replacements = ReadDictionaryReplacementCandidates(invocation, updates, originalEntries.DefaultComparer, originalEntries.Entries);
+            ApplyDictionaryUpdates(originalEntries.Entries, replacements,
                 add: invocation.TargetMethod.Name == AddRange, originalEntries.DefaultComparer);
             return (originalEntries.Entries, originalEntries.DefaultComparer && updateKeysKnown);
         }
@@ -690,10 +691,62 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ReadDictionaryCopySource(instance, out var keysKnown) is { } entries ? (entries, keysKnown && defaultComparer) : null;
     }
 
-    private List<DictionaryEntry> ReadDictionaryReplacementCandidates(IInvocationOperation update, List<DictionaryEntry> entries)
+    private List<DictionaryEntry> ReadDictionaryReplacementCandidates(IInvocationOperation update, List<DictionaryEntry> entries,
+        bool matchesKeys, List<DictionaryEntry>? existing = null)
     {
-        return update.TargetMethod.Name is SetItem or SetItems && MayRetainDictionaryValue(update.Instance!)
-            ? [.. entries.Select(entry => new DictionaryEntry(entry.Key, entry.Value, replacesEarlierValue: false, entry.KeyMayBeAbsent))] : entries;
+        if (update.TargetMethod.Name is not (SetItem or SetItems))
+        {
+            return entries;
+        }
+
+        var customComparer = MayRetainDictionaryValue(update.Instance!);
+        var earlier = existing is null ? [] : ReadRetainedDictionaryEntries(existing, matchesKeys).ToList();
+        var replacements = new List<DictionaryEntry>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var retain = customComparer || EarlierDictionaryValueMayCompareEqual(earlier, entry.Key, matchesKeys)
+                || (existing is null && ProjectedDictionaryValueMayCompareEqual(update.Instance!, entry.Key));
+            replacements.Add(retain ? new DictionaryEntry(entry.Key, entry.Value, replacesEarlierValue: false, entry.KeyMayBeAbsent) : entry);
+            earlier.Add(entry);
+        }
+
+        return replacements;
+    }
+
+    private bool EarlierDictionaryValueMayCompareEqual(IEnumerable<DictionaryEntry> earlier, IOperation key, bool matchesKeys)
+    {
+        var requested = matchesKeys ? ReadBoundConstant(key, ReadProjectionConstant) : null;
+        return earlier.Any(entry => HasOverriddenValueEquality(entry.Value)
+            && (requested is null || ReadBoundConstant(entry.Key, ReadProjectionConstant) is not { } previous || requested.Value.Equals(previous)));
+    }
+
+    private bool HasOverriddenValueEquality(IOperation value)
+    {
+        return ReadValueAlternatives(value, ReadProjectionConstant).Any(candidate =>
+            HasOverriddenValueEquality(ResolveProjectionValue(candidate).Type as INamedTypeSymbol));
+    }
+
+    private static bool HasOverriddenValueEquality(INamedTypeSymbol? type)
+    {
+        for (var current = type; current is { SpecialType: SpecialType.None }; current = current.BaseType)
+        {
+            if (current.GetMembers(nameof(Equals)).OfType<IMethodSymbol>().Any(OverridesObjectEquals))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool OverridesObjectEquals(IMethodSymbol method)
+    {
+        while (method.OverriddenMethod is { } overridden)
+        {
+            method = overridden;
+        }
+
+        return method.ContainingType.SpecialType == SpecialType.System_Object;
     }
 
     private bool MayRetainDictionaryValue(IOperation source)
@@ -754,14 +807,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private void RemoveKnownDictionaryKeys(IInvocationOperation invocation, List<DictionaryEntry> entries,
         bool defaultComparer)
     {
-        if (!defaultComparer)
+        var (keys, complete) = ReadRemovedDictionaryKeys(invocation);
+        if (defaultComparer)
         {
-            return;
+            RemoveShadowedDictionaryEntries(entries, keys);
         }
 
-        var (keys, complete) = ReadRemovedDictionaryKeys(invocation);
-        RemoveShadowedDictionaryEntries(entries, keys);
-        if (!complete)
+        if (!complete || (!defaultComparer && keys.Count != 0))
         {
             MarkPotentialDictionaryRemovals(entries);
         }
@@ -1173,7 +1225,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             matchesKeys &= keysKnown;
             if (entries is not null)
             {
-                changes.Add((update, ReadDictionaryReplacementCandidates(update, entries)));
+                changes.Add((update, ReadDictionaryReplacementCandidates(update, entries, matchesKeys)));
             }
         }
 
@@ -1185,6 +1237,47 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         keysKnown = true;
         return update.TargetMethod.Name is AddRange or SetItems ? ReadDictionaryCopySource(GetArgument(update, 0), out keysKnown)
             : [new DictionaryEntry(GetArgument(update, 0), GetArgument(update, 1))];
+    }
+
+    private bool ProjectedDictionaryValueMayCompareEqual(IOperation source, IOperation key)
+    {
+        var invocation = (IInvocationOperation)ResolveProjectionValue(source);
+        if (types.IsDictionaryProjection(invocation.TargetMethod))
+        {
+            return MaterializedValueMayCompareEqual(invocation, key);
+        }
+
+        if (invocation.TargetMethod.Name is "Add" or AddRange or SetItem or SetItems
+            && ReadProjectedAddedEntries(invocation, out var keysKnown) is { } entries
+            && EarlierDictionaryValueMayCompareEqual(entries, key, keysKnown))
+        {
+            return true;
+        }
+
+        return ProjectedDictionaryValueMayCompareEqual(invocation.Instance!, key);
+    }
+
+    private bool MaterializedValueMayCompareEqual(IInvocationOperation invocation, IOperation key)
+    {
+        var source = GetArgument(invocation, 0);
+        var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
+        var matches = CreateDictionaryKeyFilter(invocation, keySelector, key, NoExcludedDictionaryKeys);
+        var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
+        var elements = ReadDictionaryProjectionInputs(invocation, source, keySelector);
+        var valueSelector = argument is null ? null : ReadProjectionSelector(argument.Value);
+        return ExposesForProjectionInputs(source, elements, input => matches(input) && InputMayCompareEqual(input));
+
+        bool InputMayCompareEqual(ProjectionInput input)
+        {
+            if (valueSelector is not null)
+            {
+                var projected = BindProjection(valueSelector, input);
+                return projected.ReadProjectionValues(valueSelector).Any(projected.HasOverriddenValueEquality);
+            }
+
+            var analysis = new DomainCollectionProtection(types, input.Bindings, activeIndexedAssignments);
+            return input.PossibleValue is { } value && analysis.HasOverriddenValueEquality(value);
+        }
     }
 
     private List<ProjectionInput>? ReadDictionaryViewInputs(IPropertyReferenceOperation property)
