@@ -445,6 +445,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IInvocationOperation invocation when types.IsKeyValuePairFactory(invocation.TargetMethod) =>
                 invocation.Arguments,
             IConversionOperation { OperatorMethod: null } conversion => ReadKeyValuePairArguments(conversion.Operand),
+            IPropertyReferenceOperation { Property.Name: "Value", Property.ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable =>
+                ReadKeyValuePairArguments(nullable.Instance!),
             _ => []
         };
     }
@@ -624,7 +626,30 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 && UsesDefaultKeyEquality(invocation));
         }
 
+        if (invocation.TargetMethod.Name is "Remove" or "RemoveRange" && ReadDictionaryEntries(instance) is { } beforeRemoval)
+        {
+            RemoveKnownDictionaryKeys(invocation, beforeRemoval.Entries, beforeRemoval.DefaultComparer);
+            return beforeRemoval;
+        }
+
         return null;
+    }
+
+    private void RemoveKnownDictionaryKeys(IInvocationOperation invocation, List<(IOperation Key, IOperation Value)> entries,
+        bool defaultComparer)
+    {
+        if (!defaultComparer)
+        {
+            return;
+        }
+
+        var argument = GetArgument(invocation, 0);
+        var keys = invocation.TargetMethod.Name == "Remove" ? [argument] : ReadListElements(argument);
+        if (keys is not null)
+        {
+            var removed = new HashSet<(ITypeSymbol Type, object Value)?>(keys.Select(ReadConstantKey));
+            entries.RemoveAll(entry => ReadConstantKey(entry.Key) is { } key && removed.Contains(key));
+        }
     }
 
     private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInitializer(
@@ -2334,9 +2359,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             .Select(assignment => (Assignment: assignment, Match: MatchIndexedWrite(indices, receiver, assignment)))
             .Where(write => write.Match != false).ToArray();
         var flow = new Lazy<ControlFlowGraph?>(() => ReadSelectorFlow(selector));
+        var trackedReceiver = new Lazy<bool>(() => !HasUntrackedIndexedReceiverUse(receiver.Parameter, selector));
         var overwrites = new Lazy<ILookup<BasicBlock, int>>(() =>
         {
-            var definite = projectedInputs.GetValueOrDefault(receiver.Parameter)?.IsExact == true
+            var definite = projectedInputs.GetValueOrDefault(receiver.Parameter)?.IsExact == true && trackedReceiver.Value
                 ? assignments.Where(write => write.Match == true && write.Assignment is ISimpleAssignmentOperation).Select(write => write.Assignment)
                 : [];
             return definite.SelectMany(assignment => FindFlowPositions(flow.Value!, assignment))
@@ -2356,7 +2382,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(assignment));
             var exposes = filterType is null ? analysis.ExposesUnprotectedCollection(assignment.Value)
                 : analysis.ExposesTypeFilteredElement(assignment.Value, filterType);
-            if (exposes || (match == true && IsImmediateIndexedReplacement(assignment, access)))
+            if (exposes || (match == true && IsImmediateIndexedReplacement(assignment, access) && trackedReceiver.Value))
             {
                 return exposes;
             }
