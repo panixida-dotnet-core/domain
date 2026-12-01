@@ -555,7 +555,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return captured.Select(leaf => leaf.WithPath(path.AddRange(leaf.Path)));
         }
 
-        return value.Type is { IsTupleType: true } type && HasUnprotectedType(type) && IsOpaqueTupleSource(value)
+        return value.Type is { IsTupleType: true } type && (HasUnprotectedType(type) || types.HasErasedType(type)) && IsOpaqueTupleSource(value)
             ? ReadOpaqueTupleFields(value, type, path) : [new TuplePayload(path, value, this)];
     }
 
