@@ -612,10 +612,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (invocation.TargetMethod.Name == "SetItems" && invocation.Arguments.Length == 1
             && ReadDictionaryEntries(instance) is { } originalEntries
-            && ReadDictionaryEntries(invocation.Arguments[0].Value) is { } updates)
+            && ReadDictionaryCopySource(invocation.Arguments[0].Value, out var updateKeysKnown) is { } updates)
         {
-            originalEntries.Entries.AddRange(updates.Entries);
-            return (originalEntries.Entries, originalEntries.DefaultComparer && updates.DefaultComparer);
+            originalEntries.Entries.AddRange(updates);
+            return (originalEntries.Entries, originalEntries.DefaultComparer && updateKeysKnown);
         }
 
         if (invocation.TargetMethod.Name == "WithComparers" && ReadDictionaryCopySource(instance, out var keysKnown) is { } entries)
@@ -1658,16 +1658,37 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var results = new List<ProjectionInput>();
         foreach (var input in inputs)
         {
-            var projected = BindProjection(selector, input);
-            if (projected.ReadSelectorOutputs(selector, requireExact) is not { } alternatives)
+            if (ReadSelectorInputOutputs(selector, input, requireExact) is not { } alternatives)
             {
                 return null;
             }
 
-            results.AddRange(alternatives.Select(projected.CreateExactProjectionInput));
+            results.AddRange(alternatives);
         }
 
         return results;
+    }
+
+    private List<ProjectionInput>? ReadSelectorInputOutputs(ProjectionSelector selector, ProjectionInput input, bool requireExact)
+    {
+        var projected = BindProjection(selector, input);
+        var outcomes = projected.ReadProjectionValues(selector).ToArray();
+        var receiver = selector.Operation.Symbol.Parameters[0];
+        var returned = outcomes.Where(value => ResolveIndexedReceiver(value) is IParameterReferenceOperation parameter
+            && SymbolEqualityComparer.Default.Equals(parameter.Parameter, receiver)).ToArray();
+        var updated = projected.CarryIndexedMutations(selector, input, returned);
+        if (ReferenceEquals(input, updated))
+        {
+            return projected.ReadSelectorOutputs(outcomes, requireExact)?.Select(projected.CreateExactProjectionInput).ToList();
+        }
+
+        if (returned.Length == outcomes.Length)
+        {
+            return [updated];
+        }
+
+        return requireExact ? null : [updated, .. outcomes.Except(returned).Select(projected.ResolveProjectionOutput)
+            .Distinct().Select(projected.CreateExactProjectionInput)];
     }
 
     private List<ProjectionInput>? ReadFlattenedInputs(IInvocationOperation invocation, List<ProjectionInput> inputs,
@@ -1731,7 +1752,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private IOperation[]? ReadSelectorOutputs(ProjectionSelector selector, bool requireExact)
     {
-        var outputs = ReadProjectionValues(selector).Select(ResolveProjectionOutput).Distinct().ToArray();
+        return ReadSelectorOutputs(ReadProjectionValues(selector), requireExact);
+    }
+
+    private IOperation[]? ReadSelectorOutputs(IEnumerable<IOperation> values, bool requireExact)
+    {
+        var outputs = values.Select(ResolveProjectionOutput).Distinct().ToArray();
         return outputs.Length == 0 || (requireExact && outputs.Length != 1) ? null : outputs;
     }
 
@@ -1754,6 +1780,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private ProjectionInput CarryPredicateMutations(ProjectionSelector selector, ProjectionInput input)
     {
+        var projected = BindProjection(selector, input);
+        var retained = projected.ReadProjectionValues(selector)
+            .Where(value => ReadBoundConstant(value, projected.ReadProjectionConstant) is not { Value: false });
+        return projected.CarryIndexedMutations(selector, input, retained);
+    }
+
+    private ProjectionInput CarryIndexedMutations(ProjectionSelector selector, ProjectionInput input, IEnumerable<IOperation> retainedValues)
+    {
         var receiver = selector.Operation.Symbol.Parameters[0];
         if (selector.WrittenVariables.Contains(receiver, SymbolEqualityComparer.Default))
         {
@@ -1770,24 +1804,27 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return input;
         }
 
-        var projected = BindProjection(selector, input);
-        var retained = projected.ReadProjectionValues(selector)
-            .Where(value => ReadBoundConstant(value, projected.ReadProjectionConstant) is not { Value: false }).ToArray();
+        var retained = retainedValues.ToArray();
+        if (retained.Length == 0)
+        {
+            return input;
+        }
+
         var flow = ReadSelectorFlow(selector.Operation);
         var mutations = ImmutableArray.CreateBuilder<IndexedMutation>();
         foreach (var (assignment, indices) in assignments)
         {
             var overwrites = new Lazy<ILookup<BasicBlock, int>>(() => assignments
-                .Where(write => write.Assignment is ISimpleAssignmentOperation && projected.MatchIndices(indices, write.Indices) == true)
+                .Where(write => write.Assignment is ISimpleAssignmentOperation && MatchIndices(indices, write.Indices) == true)
                 .SelectMany(write => FindFlowPositions(flow!, write.Assignment))
                 .ToLookup(position => position.Block, position => position.Index));
             if (retained.Any(outcome => CanReachIndexedRead(flow, assignment, outcome, overwrites))
-                && (assignment is not ICoalesceAssignmentOperation || !projected.HasNonNullIndexedCell(receiver, indices, selector.Operation,
-                    assignments.Where(write => projected.MatchIndices(indices, write.Indices) != false).Select(write => write.Assignment))))
+                && (assignment is not ICoalesceAssignmentOperation || !HasNonNullIndexedCell(receiver, indices, selector.Operation,
+                    assignments.Where(write => MatchIndices(indices, write.Indices) != false).Select(write => write.Assignment))))
             {
-                var analysis = new DomainCollectionProtection(types, projected.projectedInputs, activeIndexedAssignments.Add(assignment));
+                var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(assignment));
                 var replacesPrevious = flow is not null && retained.All(outcome => !CanReachIndexedReadFromEntry(flow, outcome, overwrites));
-                mutations.Add(new IndexedMutation([.. indices.Select(projected.ResolveProjectionValue)], assignment.Value, analysis,
+                mutations.Add(new IndexedMutation([.. indices.Select(ResolveProjectionValue)], assignment.Value, analysis,
                     replacesPrevious));
             }
         }
@@ -1950,7 +1987,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool RequiresAdditionalBinding(ProjectionInput input)
     {
-        return input.Value!.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference =>
+        return !input.IndexedMutations.IsEmpty || input.Value!.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference =>
             !ReferenceEquals(input.Bindings.GetValueOrDefault(reference.Parameter), projectedInputs.GetValueOrDefault(reference.Parameter)));
     }
 
@@ -2059,7 +2096,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private IOperation ResolveProjectionOutput(IOperation operation)
     {
-        var value = UnwrapPreservingConversions(operation);
+        var value = ResolveIndexedReceiver(operation);
         return ReadIndexedReceiverInputs(value).Any(input => !input.IndexedMutations.IsEmpty)
             ? value : ResolveProjectionValue(operation);
     }
