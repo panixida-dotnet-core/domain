@@ -289,6 +289,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 
+    internal bool IsEnumerableRepeat(IMethodSymbol method)
+    {
+        return method.Name == nameof(Enumerable.Repeat) && Matches(method.ContainingType, enumerableMethods);
+    }
+
     internal bool IsEnumerableWhere(IMethodSymbol method)
     {
         return method.Name == "Where" && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);

@@ -593,6 +593,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [];
         }
 
+        if (types.IsEnumerableRepeat(method))
+        {
+            return ReadRangeBound(invocation.Arguments, ordinal: 1, defaultValue: 0) switch
+            {
+                <= 0 => [],
+                1 => [GetArgument(invocation, 0)],
+                _ => null
+            };
+        }
+
         if (types.IsEnumerableElementAddition(method))
         {
             return ReadAddedElements(invocation);
@@ -719,6 +729,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesTypeFilteredInvocation(IInvocationOperation invocation, ITypeSymbol resultType)
     {
         var method = invocation.TargetMethod;
+        if (types.IsEnumerableRepeat(method))
+        {
+            return ExposesRepeatedElements(invocation, element => ExposesTypeFilteredElement(element, resultType));
+        }
+
         if (types.IsEnumerableElementAddition(method))
         {
             return ExposesAddedElements(invocation,
@@ -883,9 +898,20 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return elements.Count != 0;
         }
 
-        return ResolveConditionalAccess(source) is IInvocationOperation invocation
-            && types.IsEnumerableElementAddition(invocation.TargetMethod)
-            && invocation.TargetMethod.Name != nameof(Enumerable.Concat);
+        if (ResolveConditionalAccess(source) is not IInvocationOperation invocation)
+        {
+            return false;
+        }
+
+        var method = invocation.TargetMethod;
+        return (types.IsEnumerableElementAddition(method) && method.Name != nameof(Enumerable.Concat))
+            || (types.IsEnumerableRepeat(method) && ReadRangeBound(invocation.Arguments, ordinal: 1, defaultValue: 0) is > 0);
+    }
+
+    private static bool ExposesRepeatedElements(IInvocationOperation invocation, Func<IOperation, bool> exposesElement)
+    {
+        return ReadRangeBound(invocation.Arguments, ordinal: 1, defaultValue: 0) is not <= 0
+            && exposesElement(GetArgument(invocation, 0));
     }
 
     private List<IOperation>? ReadListConstructorElements(IObjectCreationOperation creation)
@@ -1401,6 +1427,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return false;
         }
 
+        if (types.IsEnumerableRepeat(method))
+        {
+            return ExposesRepeatedElements(invocation, ExposesUnprotectedCollection);
+        }
+
         if (types.IsEnumerableElementAddition(method))
         {
             return ExposesAddedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);
@@ -1753,6 +1784,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocationElements(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (types.IsEnumerableRepeat(method))
+        {
+            return ExposesRepeatedElements(invocation, ExposesUnprotectedCollection);
+        }
+
         if (types.IsEnumerableElementAddition(method))
         {
             return ExposesAddedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);

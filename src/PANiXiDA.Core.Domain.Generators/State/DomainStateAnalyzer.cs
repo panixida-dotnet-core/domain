@@ -86,7 +86,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
 
         private readonly DomainCollectionProtection protection = new(types);
         private readonly ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported = new();
-        private readonly ConcurrentDictionary<ISymbol, byte> sourceBases = new(SymbolEqualityComparer.Default);
+        private readonly ConcurrentDictionary<ISymbol, byte> effectiveSourceBaseMembers = new(SymbolEqualityComparer.Default);
         private readonly ConcurrentQueue<(ISymbol Member, Location Location, bool CanWrapReturn)> pendingBaseViolations = new();
 
         public void AnalyzeType(SymbolAnalysisContext context)
@@ -98,9 +98,33 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             }
 
             var isAggregate = types.IsAggregateRoot(type);
+            var overrides = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
             for (var current = type; current.BaseType is not null; current = current.BaseType)
             {
+                TrackEffectiveBaseMembers(context.Compilation, current, overrides);
                 AnalyzeDeclaredMembers(context, current, type, isAggregate);
+            }
+        }
+
+        private void TrackEffectiveBaseMembers(Compilation compilation, INamedTypeSymbol declaration, HashSet<ISymbol> overrides)
+        {
+            var isSourceBase = SymbolEqualityComparer.Default.Equals(declaration.ContainingAssembly, compilation.Assembly)
+                && !types.IsEntity(declaration);
+            foreach (var member in declaration.GetMembers())
+            {
+                if (member is IMethodSymbol { OverriddenMethod: { } overridden })
+                {
+                    overrides.Add(overridden.OriginalDefinition);
+                }
+
+                if (isSourceBase)
+                {
+                    var accessor = member is IPropertySymbol property ? property.GetMethod : member;
+                    if (accessor is not null && !overrides.Contains(accessor.OriginalDefinition))
+                    {
+                        effectiveSourceBaseMembers.TryAdd(member.OriginalDefinition, 0);
+                    }
+                }
             }
         }
 
@@ -163,7 +187,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
         {
             foreach (var (member, location, canWrapReturn) in pendingBaseViolations)
             {
-                if (sourceBases.ContainsKey(member.ContainingType.OriginalDefinition))
+                if (effectiveSourceBaseMembers.ContainsKey(member.OriginalDefinition))
                 {
                     Report(context.ReportDiagnostic, UnprotectedCollection, location, member,
                         properties: canWrapReturn ? WrapReturnProperties : null);
@@ -175,11 +199,6 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             SymbolAnalysisContext context, INamedTypeSymbol declaration, INamedTypeSymbol entity, bool isAggregate)
         {
             var isSource = SymbolEqualityComparer.Default.Equals(declaration.ContainingAssembly, context.Compilation.Assembly);
-            if (isSource && !types.IsEntity(declaration))
-            {
-                sourceBases.TryAdd(declaration.OriginalDefinition, 0);
-            }
-
             var members = declaration.GetMembers();
             var backedProperties = new HashSet<ISymbol>(
                 members.OfType<IFieldSymbol>().Select(field => field.AssociatedSymbol).OfType<IPropertySymbol>(),
