@@ -550,9 +550,28 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var isTupleReference = value is ILocalReferenceOperation { Local.Type.IsTupleType: true }
             or IParameterReferenceOperation { Parameter.Type.IsTupleType: true } or IFieldReferenceOperation { Field.Type.IsTupleType: true };
-        return isTupleReference && ReadSelectorTuplePayloads(value, snapshots) is { } captured
-            ? captured.Select(leaf => leaf.WithPath(path.AddRange(leaf.Path)))
-            : [new TuplePayload(path, value, this)];
+        if (isTupleReference && ReadSelectorTuplePayloads(value, snapshots) is { } captured)
+        {
+            return captured.Select(leaf => leaf.WithPath(path.AddRange(leaf.Path)));
+        }
+
+        return value.Type is { IsTupleType: true } type && HasUnprotectedType(type) && IsOpaqueTupleSource(value)
+            ? ReadOpaqueTupleFields(value, type, path) : [new TuplePayload(path, value, this)];
+    }
+
+    private bool IsOpaqueTupleSource(IOperation value) => value switch
+    {
+        IInvocationOperation invocation => GetKnownTaskResult(invocation) is null && ExposesKnownInvocation(invocation) is null,
+        IParameterReferenceOperation parameter => !projectedInputs.ContainsKey(parameter.Parameter),
+        ILocalReferenceOperation or IFieldReferenceOperation { Field.CorrespondingTupleField: null } => true,
+        _ => false
+    };
+
+    private IEnumerable<TuplePayload> ReadOpaqueTupleFields(IOperation value, ITypeSymbol type, ImmutableArray<string> path)
+    {
+        return type.IsTupleType
+            ? ((INamedTypeSymbol)type).TupleElements.SelectMany(field => ReadOpaqueTupleFields(value, field.Type, path.Add(GetTupleFieldName(field))))
+            : [new TuplePayload(path, value, this, HasUnprotectedType(type))];
     }
 
     private static TuplePayload ConvertTuplePayload(TuplePayload leaf, CSharpCompilation compilation, ITypeSymbol source, ITypeSymbol target,
@@ -4080,7 +4099,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 && types.IsTaskType(configured.TargetMethod.ContainingType);
     }
 
-    private bool ExposesInvocation(IInvocationOperation invocation)
+    private bool ExposesInvocation(IInvocationOperation invocation) =>
+        ExposesKnownInvocation(invocation) ?? ExposesOpaqueInvocation(invocation);
+
+    private bool? ExposesKnownInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
         if (types.IsReferenceTupleFactory(method) || types.IsKeyValuePairFactory(method))
@@ -4121,7 +4143,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesDictionaryProjection(invocation);
         }
 
-        return ExposesImmutableInvocation(invocation) ?? ExposesOpaqueInvocation(invocation);
+        return ExposesImmutableInvocation(invocation);
     }
 
     private bool? ExposesImmutableInvocation(IInvocationOperation invocation)
