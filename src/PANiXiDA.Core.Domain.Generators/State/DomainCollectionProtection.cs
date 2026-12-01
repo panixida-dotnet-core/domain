@@ -35,8 +35,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         "Add", "Push", "Enqueue", "Pop", "Dequeue", SetItem, Replace, GetRange, Slice
     };
 
-    private sealed class ProjectionInput(Func<bool> exposesCollection, Func<ITypeSymbol, bool> exposesFilteredCollection)
+    private sealed class ProjectionInput(Func<bool> exposesCollection, Func<ITypeSymbol, bool> exposesFilteredCollection,
+        IOperation? value = null)
     {
+        public IOperation? Value { get; } = value;
+
         public bool ExposesCollection() => exposesCollection();
 
         public bool ExposesFilteredCollection(ITypeSymbol type) => exposesFilteredCollection(type);
@@ -223,9 +226,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesProperty(IPropertyReferenceOperation property)
     {
-        if (ReadKnownPropertyValue(property) is { } value)
+        var values = ReadKnownPropertyValues(property).ToArray();
+        if (values.Length != 0)
         {
-            return ExposesUnprotectedCollection(value);
+            return values.Any(ExposesUnprotectedCollection);
         }
 
         if (ExposesIndexedProperty(property) is { } indexed)
@@ -265,21 +269,25 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             : null;
     }
 
-    private IOperation? ReadKnownPropertyValue(IPropertyReferenceOperation property)
+    private IEnumerable<IOperation> ReadKnownPropertyValues(IPropertyReferenceOperation property)
     {
-        var value = ReadAnonymousProperty(property) ?? ReadRecordProperty(property);
-        if (value is not null)
+        if (property.Instance is { } receiver && IsPositionalRecordProperty(property.Property))
         {
-            return value;
+            return ReadRecordMember(receiver, property.Property);
         }
 
+        IOperation? value;
         if (property.Instance is { } pair && types.IsKeyValuePair(property.Property.ContainingType))
         {
             var ordinal = property.Property.Name == "Key" ? 0 : 1;
-            return ReadKeyValuePairMember(pair, ordinal);
+            value = ReadKeyValuePairMember(pair, ordinal);
+        }
+        else
+        {
+            value = ReadAnonymousProperty(property) ?? ReadReferenceTupleMember(property);
         }
 
-        return ReadReferenceTupleMember(property);
+        return value is null ? [] : [value];
     }
 
     private static IOperation? ReadAnonymousProperty(IPropertyReferenceOperation property)
@@ -308,15 +316,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IsRetainedInitializerMember(assignment.Target, replaced) && ExposesUnprotectedCollection(assignment.Value));
     }
 
-    private static IOperation? ReadRecordProperty(IPropertyReferenceOperation property)
+    private static bool IsPositionalRecordProperty(IPropertySymbol property)
     {
-        return property.Instance is { } receiver && property.Property.ContainingType.IsRecord
-            && property.Property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax)
-            ? ReadRecordMember(receiver, property.Property)
-            : null;
+        return property.ContainingType.IsRecord
+            && property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax);
     }
 
-    private static IOperation? ReadRecordMember(IOperation receiver, IPropertySymbol member)
+    private static IEnumerable<IOperation> ReadRecordMember(IOperation receiver, IPropertySymbol member)
     {
         receiver = ResolveConditionalAccess(receiver);
         if (receiver is IConversionOperation { OperatorMethod: null } conversion)
@@ -326,21 +332,29 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (!HasRecordDeclaringType(receiver.Type, member.ContainingType))
         {
-            return null;
+            return [];
         }
 
         return receiver switch
         {
-            IObjectCreationOperation creation => (creation.Initializer is { } initializer
-                ? ReadAssignedProperty(initializer.Initializers, member) : null)
-                ?? creation.Arguments.FirstOrDefault(argument =>
-                    GetPositionalProperties(argument).Any(property => SameProperty(property, member)))?.Value,
-            IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member)
-                ?? ReadRecordMember(copy.Operand, member),
-            IPropertyReferenceOperation property when ReadRecordProperty(property) is { } value =>
-                ReadRecordMember(value, member),
-            _ => null
+            IObjectCreationOperation creation => ReadCreatedRecordMember(creation, member),
+            IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member) is { } assigned
+                ? [assigned] : ReadRecordMember(copy.Operand, member),
+            IPropertyReferenceOperation { Instance: { } instance } property when IsPositionalRecordProperty(property.Property) =>
+                ReadRecordMember(instance, property.Property).SelectMany(value => ReadRecordMember(value, member)),
+            _ => []
         };
+    }
+
+    private static IEnumerable<IOperation> ReadCreatedRecordMember(IObjectCreationOperation creation, IPropertySymbol member)
+    {
+        if (creation.Initializer is { } initializer && ReadAssignedProperty(initializer.Initializers, member) is { } assigned)
+        {
+            return [assigned];
+        }
+
+        return creation.Arguments.Where(argument => GetPositionalProperties(argument).Any(property => SameProperty(property, member)))
+            .Select(argument => argument.Value);
     }
 
     private static bool HasRecordDeclaringType(ITypeSymbol? receiverType, INamedTypeSymbol declaringType)
@@ -649,7 +663,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private List<IOperation>? ReadListElements(IOperation source)
     {
-        source = ResolveConditionalAccess(source);
+        source = ResolveProjectionSource(source);
         if (source.Type is INamedTypeSymbol immutableType && types.IsImmutableCollectionType(immutableType))
         {
             if (immutableType.Name is not ("ImmutableArray" or "ImmutableList" or "ImmutableQueue" or "ImmutableStack"))
@@ -952,7 +966,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesTypeFilteredSource(IOperation source, ITypeSymbol resultType)
     {
-        source = ResolveConditionalAccess(source);
+        source = ResolveProjectionSource(source);
         if (ReadListElements(source) is { } candidates)
         {
             return candidates.Any(element => ExposesTypeFilteredElement(element, resultType));
@@ -1021,15 +1035,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return input.ExposesFilteredCollection(resultType);
         }
 
-        var resolved = element switch
+        IEnumerable<IOperation> resolved = element switch
         {
-            IPropertyReferenceOperation property => ReadKnownPropertyValue(property),
-            IFieldReferenceOperation field => ReadTupleElement(field),
-            _ => null
+            IPropertyReferenceOperation property => ReadKnownPropertyValues(property),
+            IFieldReferenceOperation field when ReadTupleElement(field) is { } value => [value],
+            _ => []
         };
-        if (resolved is not null && SymbolEqualityComparer.Default.Equals(element.Type, resolved.Type))
+        var matches = resolved.Where(value => SymbolEqualityComparer.Default.Equals(element.Type, value.Type)).ToArray();
+        if (matches.Length != 0)
         {
-            return ExposesTypeFilteredElement(resolved, resultType);
+            return matches.Any(value => ExposesTypeFilteredElement(value, resultType));
         }
 
         return ExposesUnprotectedCollection(element) && ReadTypeFilterMatch(element, resultType) != false;
@@ -1216,34 +1231,46 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var input = new ProjectionInput(() => ExposesCopiedElements(source), type => ExposesTypeFilteredSource(source, type));
         var parameter = selector.Symbol.Parameters[0];
-        var projected = new DomainCollectionProtection(types, projectedInputs.SetItem(parameter, input));
-        var values = ReadSelectorValues(selector.Body).SelectMany(ReadProjectedValues);
+        var values = ReadSelectorValues(selector.Body).SelectMany(ReadValueAlternatives);
         if (invocation.TargetMethod.Name == nameof(Enumerable.SelectMany))
         {
-            return values.Any(value => projected.ExposesFlattenedValue(value, parameter, sourceElements, filterType));
+            return ExposesFlattenedSelector(source, sourceElements, parameter, values, input, filterType);
         }
 
+        var projected = new DomainCollectionProtection(types, projectedInputs.SetItem(parameter, input));
         return values
             .Any(value => filterType is null
                 ? projected.ExposesUnprotectedCollection(value)
                 : projected.ExposesTypeFilteredElement(value, filterType));
     }
 
-    private bool ExposesFlattenedValue(IOperation value, IParameterSymbol parameter,
-        List<IOperation>? sourceElements, ITypeSymbol? filterType)
+    private bool ExposesFlattenedSelector(IOperation source, List<IOperation>? sourceElements, IParameterSymbol parameter,
+        IEnumerable<IOperation> values, ProjectionInput input, ITypeSymbol? filterType)
     {
-        if (value is IParameterReferenceOperation reference && SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter)
-            && sourceElements is not null)
-        {
-            return sourceElements.Any(element => ExposesFlattenedElements(element, filterType));
-        }
+        var sequences = values.ToArray();
+        sourceElements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : null;
+        return sourceElements is null ? ExposesValues(input) : sourceElements.Any(element =>
+            ExposesValues(new ProjectionInput(() => ExposesUnprotectedCollection(element),
+                type => ExposesTypeFilteredElement(element, type), element)));
 
-        return ExposesFlattenedElements(value, filterType);
+        bool ExposesValues(ProjectionInput binding)
+        {
+            var projected = new DomainCollectionProtection(types, projectedInputs.SetItem(parameter, binding));
+            return sequences.Any(value => filterType is null ? projected.ExposesCopiedElements(value)
+                : projected.ExposesTypeFilteredSource(value, filterType));
+        }
     }
 
-    private bool ExposesFlattenedElements(IOperation value, ITypeSymbol? filterType)
+    private IOperation ResolveProjectionSource(IOperation operation)
     {
-        return filterType is null ? ExposesCopiedElements(value) : ExposesTypeFilteredSource(value, filterType);
+        operation = ResolveConditionalAccess(operation);
+        while (operation is IParameterReferenceOperation parameter && projectedInputs.TryGetValue(parameter.Parameter, out var input)
+            && input.Value is { } value)
+        {
+            operation = ResolveConditionalAccess(value);
+        }
+
+        return operation;
     }
 
     private static IEnumerable<IOperation> ReadSelectorValues(IOperation operation)
@@ -1256,16 +1283,29 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         };
     }
 
-    private static IEnumerable<IOperation> ReadProjectedValues(IOperation value)
+    private static IEnumerable<IOperation> ReadValueAlternatives(IOperation value)
     {
         return value switch
         {
-            IConversionOperation conversion when PreservesValue(conversion) => ReadProjectedValues(conversion.Operand),
-            IConditionalOperation conditional => ReadProjectedValues(conditional.WhenTrue).Concat(ReadProjectedValues(conditional.WhenFalse!)),
-            ICoalesceOperation coalesce => ReadProjectedValues(coalesce.Value).Concat(ReadProjectedValues(coalesce.WhenNull)),
-            ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => ReadProjectedValues(arm.Value)),
+            IConversionOperation conversion when PreservesValue(conversion) => ReadValueAlternatives(conversion.Operand),
+            IConditionalOperation { Condition.ConstantValue.Value: bool selected } conditional =>
+                ReadValueAlternatives(selected ? conditional.WhenTrue : conditional.WhenFalse!),
+            IConditionalOperation conditional => ReadValueAlternatives(conditional.WhenTrue).Concat(ReadValueAlternatives(conditional.WhenFalse!)),
+            ICoalesceOperation coalesce => ReadCoalescedValues(coalesce),
+            ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => ReadValueAlternatives(arm.Value)),
             _ => [value]
         };
+    }
+
+    private static IEnumerable<IOperation> ReadCoalescedValues(ICoalesceOperation coalesce)
+    {
+        var left = UnwrapPreservingConversions(coalesce.Value);
+        if (left.ConstantValue is { HasValue: true } constant)
+        {
+            return ReadValueAlternatives(constant.Value is null ? coalesce.WhenNull : left);
+        }
+
+        return ReadValueAlternatives(left).Concat(ReadValueAlternatives(coalesce.WhenNull));
     }
 
     private static bool PreservesValue(IConversionOperation conversion)
@@ -1758,7 +1798,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCopiedElements(IOperation source)
     {
-        source = ResolveConditionalAccess(source);
+        source = ResolveProjectionSource(source);
         if (IsKnownEmpty(source))
         {
             return false;
@@ -2403,8 +2443,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var model = compilation.GetSemanticModel(initializer.SyntaxTree);
         return model.GetOperation(initializer) is IInvocationOperation invocation
-            ? invocation.Arguments.Where(argument => UnwrapPreservingConversions(argument.Value) is IParameterReferenceOperation reference
-                && SymbolEqualityComparer.Default.Equals(reference.Parameter.OriginalDefinition, parameter.OriginalDefinition))
+            ? invocation.Arguments.Where(argument => ReadValueAlternatives(argument.Value).OfType<IParameterReferenceOperation>()
+                    .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Parameter.OriginalDefinition, parameter.OriginalDefinition)))
                 .SelectMany(argument => GetPositionalProperties(argument.Parameter, compilation))
             : [];
     }
