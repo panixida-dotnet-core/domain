@@ -119,6 +119,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             IConversionOperation conversion => ExposesThroughConversion(conversion),
             ISimpleAssignmentOperation assignment => ExposesUnprotectedCollection(assignment.Value),
+            ICoalesceAssignmentOperation assignment => ExposesCoalescingAssignment(assignment, filterType: null),
             IConditionalOperation conditional => ExposesUnprotectedCollection(conditional.WhenTrue)
                 || ExposesUnprotectedCollection(conditional.WhenFalse!),
             ICoalesceOperation coalesce => ExposesUnprotectedCollection(coalesce.Value)
@@ -617,6 +618,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             originalEntries.Entries.AddRange(updates.Entries);
             return (originalEntries.Entries, originalEntries.DefaultComparer && updates.DefaultComparer);
+        }
+
+        if (invocation.TargetMethod.Name == "WithComparers" && ReadDictionaryCopySource(instance, out var keysKnown) is { } entries)
+        {
+            return (entries, keysKnown && invocation.TargetMethod.ContainingType.Name == "ImmutableDictionary"
+                && UsesDefaultKeyEquality(invocation));
         }
 
         return null;
@@ -1253,6 +1260,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesTypeFilteredElement(assignment.Value, resultType);
         }
 
+        if (element is ICoalesceAssignmentOperation coalescing)
+        {
+            return ExposesCoalescingAssignment(coalescing, resultType);
+        }
+
         if (element is IParameterReferenceOperation parameter && projectedInputs.TryGetValue(parameter.Parameter, out var input))
         {
             return input.ExposesCollection(resultType) || (!input.IsExact && HasUnprotectedType(parameter.Type)
@@ -1282,6 +1294,28 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return ExposesUnprotectedCollection(element) && ReadTypeFilterMatch(element, resultType) != false;
+    }
+
+    private bool ExposesCoalescingAssignment(ICoalesceAssignmentOperation assignment, ITypeSymbol? filterType)
+    {
+        return Exposes(assignment.Target) || (CanStoreCoalescingValue(assignment) && Exposes(assignment.Value));
+
+        bool Exposes(IOperation value) => filterType is null
+            ? ExposesUnprotectedCollection(value) : ExposesTypeFilteredElement(value, filterType);
+    }
+
+    private bool CanStoreCoalescingValue(ICoalesceAssignmentOperation assignment)
+    {
+        if (ReadIndexedAccess(assignment.Target) is not { } target
+            || ResolveIndexedReceiver(target.Receiver) is not IParameterReferenceOperation receiver
+            || FindEnclosingSelector(assignment) is not { } selector)
+        {
+            return true;
+        }
+
+        var writes = selector.Body.Descendants().OfType<IAssignmentOperation>()
+            .Where(write => FindEnclosingSelector(write) == selector && MatchIndexedWrite(target.Indices, receiver, write) != false);
+        return !HasNonNullIndexedCell(receiver.Parameter, target.Indices, selector, writes);
     }
 
     private bool ExposesUnknownTypeFilteredSource(IOperation source, ITypeSymbol resultType)
@@ -2246,7 +2280,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var source = ResolveProjectionValue(value);
         var invocation = (IInvocationOperation)selector.Parent!.Parent!.Parent!;
-        if (UnwrapPreservingConversions(GetArgument(invocation, 0)) is not IArrayCreationOperation { Initializer: { } input }
+        if (ReadUnfilteredInitializerSource(invocation) is not IArrayCreationOperation { Initializer: { } input }
             || !input.ElementValues.Any(element => ReferenceEquals(UnwrapPreservingConversions(element), source))
             || selector.Body.Descendants().OfType<IParameterReferenceOperation>().Any(reference =>
                 SymbolEqualityComparer.Default.Equals(reference.Parameter, receiver)
@@ -2264,6 +2298,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             _ => null
         };
         return elements?.All(IsKnownNonNull) == true;
+    }
+
+    private IOperation ReadUnfilteredInitializerSource(IInvocationOperation invocation)
+    {
+        var source = UnwrapPreservingConversions(GetArgument(invocation, 0));
+        while (source is IInvocationOperation filter && types.IsEnumerableWhere(filter.TargetMethod)
+            && ReadConstantPredicate(GetArgument(filter, 1)) == true)
+        {
+            source = UnwrapPreservingConversions(GetArgument(filter, 0));
+        }
+
+        return source;
     }
 
     private bool IsKnownNonNull(IOperation value)
