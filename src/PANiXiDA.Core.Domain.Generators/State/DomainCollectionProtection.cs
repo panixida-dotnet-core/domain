@@ -70,7 +70,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs = NoProjectionInputs;
-    private readonly ImmutableHashSet<IOperation> activeArrayAssignments = ImmutableHashSet<IOperation>.Empty;
+    private readonly ImmutableHashSet<IOperation> activeArrayAssignments = [];
 
     private DomainCollectionProtection(DomainStateTypes types, ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs,
         ImmutableHashSet<IOperation> activeArrayAssignments)
@@ -1996,21 +1996,22 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var assignments = selector.Body.Descendants().OfType<IAssignmentOperation>()
-            .Where(assignment => !activeArrayAssignments.Contains(assignment) && FindEnclosingSelector(assignment) == selector)
-            .Select(assignment => (Assignment: assignment, Immediate: IsImmediateArrayReplacement(assignment, access)))
-            .OrderByDescending(write => write.Immediate);
+            .Where(assignment => FindEnclosingSelector(assignment) == selector)
+            .Select(assignment => (Assignment: assignment, Match: MatchArrayWrite(access, receiver, assignment)))
+            .Where(write => write.Match != false).ToArray();
         var flow = new Lazy<ControlFlowGraph?>(() => ReadSelectorFlow(selector));
-        foreach (var (assignment, immediate) in assignments)
+        var overwrites = new Lazy<ILookup<BasicBlock, int>>(() =>
         {
-            if (assignment.Target is not IArrayElementReferenceOperation target
-                || UnwrapPreservingConversions(target.ArrayReference) is not IParameterReferenceOperation array
-                || !SymbolEqualityComparer.Default.Equals(array.Parameter, receiver.Parameter))
-            {
-                continue;
-            }
+            var definite = projectedInputs.GetValueOrDefault(receiver.Parameter)?.IsExact == true
+                ? assignments.Where(write => write.Match == true && write.Assignment is ISimpleAssignmentOperation).Select(write => write.Assignment)
+                : [];
+            return definite.SelectMany(assignment => FindFlowPositions(flow.Value!, assignment))
+                .ToLookup(position => position.Block, position => position.Index);
+        });
 
-            var match = MatchArrayIndices(access.Indices, target.Indices);
-            if (match == false || !CanReachArrayRead(flow.Value, assignment, access))
+        foreach (var (assignment, match) in assignments.OrderByDescending(write => IsImmediateArrayReplacement(write.Assignment, access)))
+        {
+            if (activeArrayAssignments.Contains(assignment) || !CanReachArrayRead(flow.Value, assignment, access, overwrites))
             {
                 continue;
             }
@@ -2018,13 +2019,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             var analysis = new DomainCollectionProtection(types, projectedInputs, activeArrayAssignments.Add(assignment));
             var exposes = filterType is null ? analysis.ExposesUnprotectedCollection(assignment.Value)
                 : analysis.ExposesTypeFilteredElement(assignment.Value, filterType);
-            if (exposes || (match == true && immediate))
+            if (exposes || (match == true && IsImmediateArrayReplacement(assignment, access)))
             {
                 return exposes;
             }
         }
 
         return null;
+    }
+
+    private bool? MatchArrayWrite(IArrayElementReferenceOperation access, IParameterReferenceOperation receiver, IAssignmentOperation assignment)
+    {
+        return assignment.Target is IArrayElementReferenceOperation target
+            && UnwrapPreservingConversions(target.ArrayReference) is IParameterReferenceOperation array
+            && SymbolEqualityComparer.Default.Equals(array.Parameter, receiver.Parameter)
+            ? MatchArrayIndices(access.Indices, target.Indices) : false;
     }
 
     private static ControlFlowGraph? ReadSelectorFlow(IAnonymousFunctionOperation selector)
@@ -2059,10 +2068,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private static IEnumerable<IOperation> ReadBlockOperations(BasicBlock block)
     {
         var operations = block.BranchValue is { } branch ? block.Operations.Add(branch) : block.Operations;
-        return operations.SelectMany(operation => operation.DescendantsAndSelf());
+        return operations.SelectMany(ReadEvaluationOperations);
     }
 
-    private static bool CanReachArrayRead(ControlFlowGraph? graph, IAssignmentOperation assignment, IArrayElementReferenceOperation access)
+    private static IEnumerable<IOperation> ReadEvaluationOperations(IOperation operation)
+    {
+        return operation.ChildOperations.SelectMany(child => ReadEvaluationOperations(child)).Append(operation);
+    }
+
+    private static bool CanReachArrayRead(ControlFlowGraph? graph, IAssignmentOperation assignment, IArrayElementReferenceOperation access,
+        Lazy<ILookup<BasicBlock, int>> overwrites)
     {
         var precedes = assignment.Syntax.Span.End <= access.Syntax.SpanStart;
         if (graph is null)
@@ -2070,58 +2085,49 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return precedes;
         }
 
-        var writes = FindFlowBlocks(graph, assignment).Concat(FindFlowBlocks(graph, assignment.Value)).Take(1);
-        var reads = FindFlowBlocks(graph, access).Take(1);
+        var writes = FindFlowPositions(graph, assignment).Concat(FindFlowPositions(graph, assignment.Value)).Take(1);
+        var reads = FindFlowPositions(graph, access).Take(1);
         return writes.SelectMany(write => reads.Select(read =>
-                write.IsReachable && read.IsReachable && CanReachBlock(write, read, precedes)))
+                write.Block.IsReachable && read.Block.IsReachable && CanReachPosition(write, read, overwrites.Value)))
             .DefaultIfEmpty(precedes).All(reachable => reachable);
     }
 
-    private static IEnumerable<BasicBlock> FindFlowBlocks(ControlFlowGraph graph, IOperation operation)
+    private static IEnumerable<(BasicBlock Block, int Index)> FindFlowPositions(ControlFlowGraph graph, IOperation operation)
     {
-        return graph.Blocks.Where(block => ReadBlockOperations(block).Any(candidate =>
-            candidate.Kind == operation.Kind && candidate.Syntax.Span == operation.Syntax.Span));
+        return graph.Blocks.SelectMany(block => ReadBlockOperations(block).Select((candidate, index) => (candidate, index))
+            .Where(entry => entry.candidate.Kind == operation.Kind && entry.candidate.Syntax.Span == operation.Syntax.Span)
+            .Select(entry => (block, entry.index)));
     }
 
-    private static bool CanReachBlock(BasicBlock start, BasicBlock target, bool precedes)
+    private static bool CanReachPosition((BasicBlock Block, int Index) start, (BasicBlock Block, int Index) target,
+        ILookup<BasicBlock, int> overwrites)
     {
-        var pending = new Stack<BasicBlock>();
-        var visited = new HashSet<int>();
-        if (start == target && !precedes)
-        {
-            PushSuccessors(start);
-        }
-        else
-        {
-            pending.Push(start);
-        }
+        var pending = new Stack<(BasicBlock Block, int After)>();
+        var visited = new HashSet<(BasicBlock Block, int After)>();
+        pending.Push(start);
         while (pending.Count > 0)
         {
-            var current = pending.Pop();
-            if (current == target)
+            var (block, after) = pending.Pop();
+            var overwrite = overwrites[block].Where(index => index > after).DefaultIfEmpty(int.MaxValue).Min();
+            if (block == target.Block && target.Index > after && target.Index < overwrite)
             {
                 return true;
             }
 
-            if (visited.Add(current.Ordinal))
+            if (overwrite == int.MaxValue && visited.Add((block, after)))
             {
-                PushSuccessors(current);
+                Push(block.FallThroughSuccessor);
+                Push(block.ConditionalSuccessor);
             }
         }
 
         return false;
 
-        void PushSuccessors(BasicBlock block)
-        {
-            Push(block.FallThroughSuccessor);
-            Push(block.ConditionalSuccessor);
-        }
-
         void Push(ControlFlowBranch? branch)
         {
             if (branch?.Destination is { } destination)
             {
-                pending.Push(destination);
+                pending.Push((destination, -1));
             }
         }
     }
