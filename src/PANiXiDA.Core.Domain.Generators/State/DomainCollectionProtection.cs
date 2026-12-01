@@ -1746,6 +1746,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return exact;
         }
 
+        if (!requireExact && HasKnownElements(source))
+        {
+            return ReadSequenceInputs(source, requireExact: false);
+        }
+
         if (invocation.Arguments.Length != 2)
         {
             return null;
@@ -2024,13 +2029,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesPositionalElement(IPropertyReferenceOperation access, ITypeSymbol? filterType = null)
     {
         var index = access.Arguments[0].Value;
+        var instance = ResolveIndexedReceiver(access.Instance!);
         if (types.IsListType(access.Property.ContainingType)
-            && ExposesWrittenIndexedElement(access, access.Instance!, [index], filterType) is bool written)
+            && ExposesWrittenIndexedElement(access, instance, [index], filterType) is bool written)
         {
             return written;
         }
 
-        var receiver = ResolveProjectionSource(access.Instance!);
+        var receiver = ResolveProjectionSource(instance);
         return ReadPositionalInputs(receiver) is { } elements
             ? SelectIndexedElements(elements, index).Any(element => element.ExposesCollection(filterType))
             : (HasUnprotectedType(access.Type) && (filterType is null || ReadTypeFilterMatch(access, filterType) != false))
@@ -2039,12 +2045,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null)
     {
-        if (ExposesWrittenIndexedElement(access, access.ArrayReference, access.Indices, filterType) is bool written)
+        var instance = ResolveIndexedReceiver(access.ArrayReference);
+        if (ExposesWrittenIndexedElement(access, instance, access.Indices, filterType) is bool written)
         {
             return written;
         }
 
-        var source = ResolveProjectionValue(access.ArrayReference);
+        var source = ResolveProjectionValue(instance);
         if (source is IArrayCreationOperation creation)
         {
             return creation.Initializer is { } initializer && ReadArrayInitializerElements(initializer, access.Indices, 0).Any(ExposesValue);
@@ -2076,7 +2083,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool? ExposesWrittenIndexedElement(IOperation access, IOperation instance, ImmutableArray<IOperation> indices,
         ITypeSymbol? filterType)
     {
-        if (UnwrapPreservingConversions(instance) is not IParameterReferenceOperation receiver
+        if (instance is not IParameterReferenceOperation receiver
             || FindEnclosingSelector(access) is not { } selector)
         {
             return null;
@@ -2166,9 +2173,42 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool? MatchIndexedWrite(ImmutableArray<IOperation> indices, IParameterReferenceOperation receiver, IAssignmentOperation assignment)
     {
         return ReadIndexedAccess(assignment.Target) is { } target
-            && UnwrapPreservingConversions(target.Receiver) is IParameterReferenceOperation parameter
+            && ResolveIndexedReceiver(target.Receiver) is IParameterReferenceOperation parameter
             && SymbolEqualityComparer.Default.Equals(parameter.Parameter, receiver.Parameter)
             ? MatchIndices(indices, target.Indices) : false;
+    }
+
+    private static IOperation ResolveIndexedReceiver(IOperation instance)
+    {
+        instance = UnwrapPreservingConversions(instance);
+        while (instance is ILocalReferenceOperation local && FindEnclosingSelector(local) is { } selector)
+        {
+            var declaration = selector.Body.Descendants().OfType<IVariableDeclaratorOperation>().FirstOrDefault(candidate =>
+                candidate.Syntax.Span.End < local.Syntax.SpanStart
+                && SymbolEqualityComparer.Default.Equals(candidate.Symbol, local.Local));
+            if (declaration?.Initializer is not { } initializer || local.Local.RefKind != RefKind.None
+                || selector.Body.Descendants().OfType<ILocalReferenceOperation>().Any(reference =>
+                    SymbolEqualityComparer.Default.Equals(reference.Local, local.Local) && IsIndexedReceiverReassigned(reference)))
+            {
+                break;
+            }
+
+            instance = UnwrapPreservingConversions(initializer.Value);
+        }
+
+        return instance;
+    }
+
+    private static bool IsIndexedReceiverReassigned(ILocalReferenceOperation reference)
+    {
+        IOperation target = reference;
+        while (target.Parent is ITupleOperation tuple)
+        {
+            target = tuple;
+        }
+
+        return (target.Parent is IAssignmentOperation assignment && assignment.Target == target)
+            || reference.Syntax.Parent is RefExpressionSyntax or ArgumentSyntax { RefKindKeyword.RawKind: not 0 };
     }
 
     private (IOperation Receiver, ImmutableArray<IOperation> Indices)? ReadIndexedAccess(IOperation operation)
