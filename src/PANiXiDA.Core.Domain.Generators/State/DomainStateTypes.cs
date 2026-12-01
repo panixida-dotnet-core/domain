@@ -32,6 +32,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
         "System.Collections.Immutable.ImmutableStack`1"
     ];
 
+    private static readonly string[] ImmutableFactoryNames = ImmutableCollectionNames
+        .Select(name => name.Substring(0, name.IndexOf('`'))).ToArray();
+
     private static readonly string[] ReadOnlyWrapperNames =
     [
         "System.Collections.ObjectModel.ReadOnlyCollection`1",
@@ -103,10 +106,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> readOnlyWrappers = ResolveTypes(compilation, ReadOnlyWrapperNames);
     private readonly HashSet<ISymbol> elementRetainingCollections = ResolveTypes(compilation, ElementRetainingCollectionNames);
     private readonly HashSet<ISymbol> immutableCollections = ResolveTypes(compilation, ImmutableCollectionNames);
-    private readonly HashSet<ISymbol> immutableFactories = ResolveTypes(compilation,
-        ImmutableCollectionNames.Select(name => name.Substring(0, name.IndexOf('`'))));
-    private readonly HashSet<ISymbol> frozenFactories = ResolveTypes(compilation,
-        ["System.Collections.Frozen.FrozenSet", "System.Collections.Frozen.FrozenDictionary"]);
+    private readonly HashSet<ISymbol> immutableFactories = ResolveTypes(compilation, ImmutableFactoryNames);
+    private readonly HashSet<ISymbol> protectedCopyFactories = ResolveTypes(compilation,
+        [.. ImmutableFactoryNames, "System.Collections.Frozen.FrozenSet", "System.Collections.Frozen.FrozenDictionary", "System.Linq.ImmutableArrayExtensions"]);
     private readonly HashSet<ISymbol> readOnlyInterfaces = ResolveTypes(compilation, ReadOnlyInterfaceNames);
     private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, ["System.ReadOnlySpan`1", "System.ReadOnlyMemory`1"]);
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, ["System.Span`1", "System.Memory`1"]);
@@ -119,6 +121,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> comparerTypes = ResolveTypes(compilation,
         ["System.Collections.Generic.Comparer`1", "System.Collections.Generic.EqualityComparer`1"]);
     private readonly INamedTypeSymbol? listType = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
+    private readonly HashSet<ISymbol> indexedConstructorTypes = ResolveTypes(compilation,
+        ["System.Collections.Generic.List`1", "System.Collections.ObjectModel.ReadOnlyCollection`1",
+            "System.Collections.ObjectModel.ReadOnlyObservableCollection`1"]);
     private readonly INamedTypeSymbol? enumerableMethods = compilation.GetTypeByMetadataName("System.Linq.Enumerable");
     private readonly INamedTypeSymbol? immutableArrayMethods = compilation.GetTypeByMetadataName("System.Linq.ImmutableArrayExtensions");
     private readonly INamedTypeSymbol? memoryExtensions = compilation.GetTypeByMetadataName("System.MemoryExtensions");
@@ -235,8 +240,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsImmutableCollectionCopy(IMethodSymbol method)
     {
         return ImmutableCopyMethods.Contains(method.Name)
-            && (immutableFactories.Contains(method.ContainingType) || frozenFactories.Contains(method.ContainingType)
-                || SymbolEqualityComparer.Default.Equals(method.ContainingType, immutableArrayMethods))
+            && protectedCopyFactories.Contains(method.ContainingType)
             && IsProtectedCollectionType(method.ReturnType)
             && method.Parameters.All(parameter => parameter.Type.TypeKind != TypeKind.Delegate);
     }
@@ -294,6 +298,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsListType(INamedTypeSymbol type)
     {
         return Matches(type, listType);
+    }
+
+    internal bool HasIndexedConstructor(ITypeSymbol type)
+    {
+        return indexedConstructorTypes.Contains(type.OriginalDefinition);
     }
 
     internal bool IsReadOnlyCollectionInterface(INamedTypeSymbol type)

@@ -127,6 +127,14 @@ public sealed class DomainStateAnalyzerTests
             public static Box<T> Capture<T>(IEnumerable<T> values) => new() { Value = values.FirstOrDefault()! };
             public static Box<T> CaptureView<T>(ReadOnlySpan<T> values) => new() { Value = values.IsEmpty ? default! : values[0] };
             public static Box<T> CaptureMutableView<T>(Span<T> values) => CaptureView<T>(values);
+            public static void Add(this SortedList<int, object> values, string key, object value) => values.Add(int.Parse(key), value);
+        }
+
+        [System.Runtime.CompilerServices.CollectionBuilder(typeof(PatternCollection), nameof(PatternCollection.Create))]
+        public sealed class PatternCollection(object[] values)
+        {
+            public IEnumerator<object> GetEnumerator() => ((IEnumerable<object>)values).GetEnumerator();
+            public static PatternCollection Create(ReadOnlySpan<object> values) => new(values.ToArray());
         }
         """;
 
@@ -833,6 +841,81 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Get() => new DerivedRecord().Value; public record BaseRecord(object Value); public sealed record DerivedRecord() : BaseRecord(1);", false)]
     [InlineData("public object Get() => _items.ToImmutableDictionary(id => id, id => id);", false)]
     [InlineData("public object Get() => ToImmutableArray(); private ImmutableArray<Id> ToImmutableArray() => [];", false)]
+    [InlineData("public IReadOnlyCollection<Id> Get(List<IReadOnlyCollection<Id>> items) => items[0];", true)]
+    [InlineData("public object Get() => new RecordBox(_items) { Other = 1 }.Value;", true)]
+    [InlineData("public object Get() => (new RecordBox(_items) with { Other = 1 }).Value;", true)]
+    [InlineData("public object Get(Box<RecordBox> holder) => holder.Value.Value;", false)]
+    [InlineData("public object Get() { var local = new { Inner = new { Items = (object)_items } }; return local.Inner.Items; }", false)]
+    [InlineData("public object Get() => new KeyValuePair<int, object>().Value;", false)]
+    [InlineData("public object Get() => new KeyValuePair<int, object>(value: _items, key: 0).Key;", false)]
+    [InlineData("public object Get() => KeyValuePair.Create<int, object>(value: _items, key: 0).Key;", false)]
+    [InlineData("public object Get() => ReadTuple().Item1; private Tuple<object> ReadTuple() => new(1);", false)]
+    [InlineData("public object Get() => new DerivedTuple().Item1; public sealed class DerivedTuple() : Tuple<object>(1);", false)]
+    [InlineData("public object Get(Box<Tuple<object>> source) => source.Value.Item1;", false)]
+    [InlineData("public object Get() => new Tuple<object, object>(2, _items).Item1;", false)]
+    [InlineData("public object Get() => Tuple.Create<object, object>(2, _items).Item1;", false)]
+    [InlineData("public object Get() => new Box<object>()[0]; public sealed class Box<T> { public object this[int index] => index; }", false)]
+    [InlineData("public object Get() => new Box<object, object>()[0]; public sealed class Box<T, U> { public object this[int index] => index; }", false)]
+    [InlineData("public object Get() => new List<object>(capacity: 1)[0];", false)]
+    [InlineData("public object Get() => new ReadOnlyCollection<object>(new List<object> { _items, 1 })[1];", false)]
+    [InlineData("public object Get() => new Dictionary<int, object> { [0] = _items }[0];", true)]
+    [InlineData("public object Get() => new SortedList<int, object>(capacity: 1) { {0, _items} }[1];", true)]
+    [InlineData("public object Get() => new ValueTask<object>().Result;", false)]
+    [InlineData("public object Get() => new TaskCompletionSource<object>().Task.Result;", false)]
+    [InlineData("public object Get() => new CustomResult().Result; public sealed class CustomResult { public object Result => 1; }", false)]
+    [InlineData("public object Get() => Task.FromResult<object>(_items).GetAwaiter().GetResult();", true)]
+    [InlineData("public object Get() => new CustomAwaitable().GetAwaiter().GetResult(); public sealed class CustomAwaitable { public CustomAwaitable GetAwaiter() => this; public object GetResult() => 1; }", false)]
+    [InlineData("public Span<object> Get() => new Span<object>(new object[] { _items }).Slice(0);", true)]
+    [InlineData("public Memory<object> Get() => new Memory<object>(new object[] { _items }).Slice(0);", true)]
+    [InlineData("public ImmutableHashSet<List<Id>> Get() => ImmutableHashSet.Create(_items).Remove(_items);", true)]
+    [InlineData("public object Get(IEnumerable<object> items) => items.FirstOrDefault(_items);", true)]
+    [InlineData("public object Get() => Array.Empty<object>().FirstOrDefault(1);", false)]
+    [InlineData("public object Get() => new object[] { 1 }.First(_ => true);", false)]
+    [InlineData("public object Get(int start) => new ReadOnlySpan<object>(new object[] { _items }).Slice(start)[0];", true)]
+    [InlineData("public object Get() => new ReadOnlySpan<object>(new object[] { _items }).Slice(-1)[0];", false)]
+    [InlineData("public object Get() => new object[] { _items }.AsSpan().ToArray()[0];", true)]
+    [InlineData("public object Get() => new object[] { _items, 1 }.AsSpan().ToArray()[1];", false)]
+    [InlineData("public object Get(IEnumerable<object> items) => items.Append(_items).ToArray()[0];", true)]
+    [InlineData("public IReadOnlyCollection<Id> Get(IEnumerable<IReadOnlyCollection<Id>> items) => items.ToArray()[0];", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture<object>(ImmutableArray.Create<object>(_items));", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture<object>(new List<object>(capacity: 1));", false)]
+    [InlineData("public object Get() => (new ValueTuple<object, int>(_items, 1) { Item2 = 2 }).Item1;", true)]
+    [InlineData("public object Get(((object, int), int) pair) => pair.Item1.Item1;", false)]
+    [InlineData("public object Get() => (((object, int))((object)_items, 1)).Item1;", true)]
+    [InlineData("public object Get() => new RecordBox(_items) { Field = 0 }.Value;", true)]
+    [InlineData("public object Get() => ((KeyValuePair<int, object>)(object)new Box<object>()).Value;", false)]
+    [InlineData("public object Get() => new ReadOnlyDictionary<int, object>(null!)[0];", false)]
+    [InlineData("public object Get() => (new object[2]).ToList()[0];", false)]
+    [InlineData("public ImmutableArray<List<Id>> Get() => [_items];", true)]
+    [InlineData("public ReadOnlySpan<int> Get() => [1, 2];", false)]
+    [InlineData("public object Get() => Array.Empty<object>().First();", false)]
+    [InlineData("public object Get() => FromValue(_items).ConfigureAwait(false); private Task<object> FromValue(object value) => Task.FromResult(value);", true)]
+    [InlineData("public object Get() => Empty[0]; private static ImmutableArray<object> Empty { get; set; } = [];", false)]
+    [InlineData("public object Get() => Empty[0]; private static ImmutableArray<object> Empty = [];", false)]
+    [InlineData("public object Get() => GetMemory().Span[0]; private ReadOnlyMemory<object> GetMemory() => default;", false)]
+    [InlineData("public object Get(ReadOnlyMemory<object> memory) => memory.Span[0];", false)]
+    [InlineData("public object Get(int start) => Array.Empty<object>().AsSpan(start)[0];", false)]
+    [InlineData("public object Get() => ((ReadOnlySpan<object>)new CustomSpan()).Slice(0)[0]; public sealed class CustomSpan { public static implicit operator ReadOnlySpan<object>(CustomSpan value) => default; }", false)]
+    [InlineData("public Box<object> Get() => CollectionPayload.CaptureView<object>(new CustomSpan()); public sealed class CustomSpan { public static implicit operator ReadOnlySpan<object>(CustomSpan value) => default; }", false)]
+    [InlineData("public object Get() => ImmutableArray.Create<object>(new Span<object>(new object[] { _items }))[0];", true)]
+    [InlineData("public Box<object> Get(object[] items) => CollectionPayload.CaptureMutableView(items.AsSpan());", false)]
+    [InlineData("public ImmutableDictionary<int, object> Get() => ImmutableDictionary<int, object>.Empty.SetItem(0, 1);", false)]
+    [InlineData("public object Get() => new ValueTuple<object, int, int, int, int, int, int, ValueTuple<object>>(_items, 2, 3, 4, 5, 6, 7, new ValueTuple<object>(1)) { Rest = new ValueTuple<object>(2) }.Item1;", true)]
+    [InlineData("public object Get() => new RecordBox<object>(1, _items).Value;", false)]
+    [InlineData("public object Get() => new SortedList<int, object> { {\"0\", _items} }[0];", false)]
+    [InlineData("public object Get() => new ObservableCollection<object> { 1, _items }.First();", true)]
+    [InlineData("public object Get() => ImmutableArray.Create<object>(new object[] { _items }, 0, 1)[0];", true)]
+    [InlineData("public object Get() => new Holder<object>().Span[0];", false)]
+    [InlineData("public object Get() => ((ReadOnlySpan<object>)(object[])null!)[0];", false)]
+    [InlineData("public Tuple<object> Get() => new(_items);", true)]
+    [InlineData("public RecordBox<List<Id>> Get() => new(_items);", true)]
+    [InlineData("public object Get() => (((long, object))new ValueTuple<int, object>(0, 1)).Item2;", false)]
+    [InlineData("public object Get() => ((KeyValuePair<int, object>)new CustomPair()).Value; public sealed class CustomPair { public static implicit operator KeyValuePair<int, object>(CustomPair value) => new(0, 1); }", false)]
+    [InlineData("public object Get() => ((ReadOnlySpan<object>)null)[0];", false)]
+    [InlineData("public ImmutableArray<object> Get() => Empty().ToImmutableArray(); private object[] Empty() => [];", false)]
+    [InlineData("public PatternCollection Get() => [1, _items];", true)]
+    [InlineData("public PatternCollection Get() => [1, _items.AsReadOnly()];", false)]
+    [InlineData("public int[] Get() => [1, 2];", true)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""
@@ -1039,13 +1122,16 @@ public sealed class DomainStateAnalyzerTests
         Assert.Empty(diagnostics);
     }
 
-    [Fact(DisplayName = "Incomplete array indexing does not crash analysis")]
-    public async Task Analyze_Should_HandleIncompleteArrayIndex_When_CodeDoesNotCompile()
+    [Theory(DisplayName = "Incomplete expressions do not crash collection analysis")]
+    [InlineData("((object[])[new List<Id>()])[]")]
+    [InlineData("(new ValueTuple<object, int>(new List<Id>(), 1) { Unknown = 1 }).Item1")]
+    [InlineData("unknown with { }")]
+    public async Task Analyze_Should_HandleIncompleteExpressions_When_CodeDoesNotCompile(string expression)
     {
-        var compilation = CreateCompilation("""
+        var compilation = CreateCompilation($$"""
             public sealed class Model : IEntity
             {
-                public object Get() => ((object[])[new List<Id>()])[];
+                public object Get() => {{expression}};
             }
             """);
         var cancellationToken = TestContext.Current.CancellationToken;

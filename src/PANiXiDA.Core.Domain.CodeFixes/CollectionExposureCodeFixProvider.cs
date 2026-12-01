@@ -86,9 +86,10 @@ public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
         }
 
         var type = model.GetTypeInfo(expression, cancellationToken);
+        var target = type.ConvertedType!;
         if ((model.GetNullableContext(expression.SpanStart) & NullableContext.Enabled) != NullableContext.Enabled
-            || type.Nullability is not { Annotation: NullableAnnotation.NotAnnotated, FlowState: NullableFlowState.NotNull }
-            || type.ConvertedType is not { TypeKind: TypeKind.Interface } target)
+            || type.Nullability.FlowState != NullableFlowState.NotNull
+            || target.TypeKind != TypeKind.Interface)
         {
             return null;
         }
@@ -102,6 +103,19 @@ public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
             || !model.Compilation.ClassifyConversion(view, target).IsImplicit
             || !SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition,
                 model.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")))
+        {
+            return null;
+        }
+
+        // Flow analysis can treat a reference from an oblivious declaration as non-null.
+        var declarationAnnotation = model.GetSymbolInfo(expression, cancellationToken).Symbol switch
+        {
+            IFieldSymbol field => field.NullableAnnotation,
+            ILocalSymbol local => local.NullableAnnotation,
+            IParameterSymbol parameter => parameter.NullableAnnotation,
+            _ => NullableAnnotation.None
+        };
+        if (declarationAnnotation == NullableAnnotation.None)
         {
             return null;
         }

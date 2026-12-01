@@ -9,6 +9,8 @@ namespace PANiXiDA.Core.Domain.Generators.State;
 internal sealed class DomainCollectionProtection(DomainStateTypes types)
 {
     private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
+    private static readonly ImmutableArray<string> ReferenceTupleMemberNames =
+        ["Item1", "Item2", "Item3", "Item4", "Item5", "Item6", "Item7", "Rest"];
 
     private static readonly HashSet<string> ImmutableMethodsRetainingElements = new(StringComparer.Ordinal)
     {
@@ -19,6 +21,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private static readonly HashSet<string> ImmutableRemovingMethods = new(StringComparer.Ordinal)
     {
         "Remove", "RemoveAll", "RemoveAt", "RemoveRange", "RemoveWhere", "Except", "Intersect", "Dequeue", "Pop"
+    };
+
+    private static readonly HashSet<string> IndexedImmutableUpdates = new(StringComparer.Ordinal)
+    {
+        "Add", "Push", "Enqueue", "Pop", "Dequeue", "SetItem", "Replace", "GetRange", "Slice"
     };
 
     internal bool ExposesUnprotectedCollection(IOperation operation)
@@ -73,7 +80,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (ResolveConditionalAccess(instance) is IObjectCreationOperation { Initializer: { } initializer }
             && initializer.Initializers.OfType<ISimpleAssignmentOperation>().LastOrDefault(assignment =>
-                (GetAssignedMember(assignment.Target) as IFieldSymbol)?.CorrespondingTupleField?.Name == tupleField.Name)
+                assignment.Target is IFieldReferenceOperation target && GetTupleFieldName(target.Field) == tupleField.Name)
                 is { } replacement)
         {
             return replacement.Value;
@@ -112,6 +119,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IFieldReferenceOperation reference when ReadTupleElement(reference) is { } element => ReadTupleElements(element),
             _ => default
         };
+    }
+
+    private static string GetTupleFieldName(IFieldSymbol field)
+    {
+        return (field.CorrespondingTupleField ?? field).Name;
     }
 
     private static ImmutableArray<IOperation> ReadTupleConstructorElements(IObjectCreationOperation creation)
@@ -200,7 +212,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private static IOperation? ReadAssignedMember(ImmutableArray<IOperation> initializers, string name)
     {
         return initializers.OfType<ISimpleAssignmentOperation>()
-            .LastOrDefault(assignment => GetAssignedMember(assignment.Target)?.Name == name)?.Value;
+            .LastOrDefault(assignment => assignment.Target is IPropertyReferenceOperation property && property.Property.Name == name)?.Value;
     }
 
     private bool ExposesAnonymousInitializer(IAnonymousObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
@@ -248,10 +260,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         return ResolveConditionalAccess(receiver) switch
         {
-            IObjectCreationOperation { Type: { } type } creation when types.IsKeyValuePair(type) =>
-                creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value,
+            IObjectCreationOperation creation when types.IsKeyValuePair(creation.Type!) =>
+                FindArgumentValue(creation.Arguments, ordinal),
             IInvocationOperation invocation when types.IsKeyValuePairFactory(invocation.TargetMethod) =>
-                invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value,
+                FindArgumentValue(invocation.Arguments, ordinal),
             IConversionOperation { OperatorMethod: null } conversion => ReadKeyValuePairMember(conversion.Operand, ordinal),
             _ => null
         };
@@ -264,15 +276,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        var name = property.Property.Name;
-        if (name == "Rest")
-        {
-            return ReadReferenceTupleArgument(receiver, 7);
-        }
-
-        return name.Length == 5 && name.StartsWith("Item", StringComparison.Ordinal) && name[4] is >= '1' and <= '7'
-            ? ReadReferenceTupleArgument(receiver, name[4] - '1')
-            : null;
+        var ordinal = ReferenceTupleMemberNames.IndexOf(property.Property.Name);
+        return ReadReferenceTupleArgument(receiver, ordinal);
     }
 
     private IOperation? ReadReferenceTupleArgument(IOperation receiver, int ordinal)
@@ -290,14 +295,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return receiver switch
         {
             IObjectCreationOperation { Type: { } type } creation when types.IsReferenceTuple(type) =>
-                creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value,
+                FindArgumentValue(creation.Arguments, ordinal),
             IInvocationOperation invocation when types.IsReferenceTupleFactory(invocation.TargetMethod) =>
-                invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value,
+                FindArgumentValue(invocation.Arguments, ordinal),
             IConversionOperation { OperatorMethod: null } conversion => ReadReferenceTupleArgument(conversion.Operand, ordinal),
             IPropertyReferenceOperation property when ReadReferenceTupleMember(property) is { } value =>
                 ReadReferenceTupleArgument(value, ordinal),
             _ => null
         };
+    }
+
+    private static IOperation? FindArgumentValue(ImmutableArray<IArgumentOperation> arguments, int ordinal)
+    {
+        return arguments.FirstOrDefault(argument => argument.Parameter!.Ordinal == ordinal)?.Value;
     }
 
     private bool IsDictionaryType(INamedTypeSymbol type)
@@ -369,7 +379,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (source is IObjectCreationOperation creation)
         {
-            return types.IsReadOnlyWrapper(type) && creation.Arguments.Length == 1
+            return types.IsReadOnlyWrapper(type)
                 ? ReadDictionaryEntries(creation.Arguments[0].Value)
                 : ReadDictionaryInitializer(creation, type);
         }
@@ -419,8 +429,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInitializer(
         IObjectCreationOperation creation, INamedTypeSymbol type)
     {
-        if (!IsMutableDictionary(type)
-            || creation.Arguments.Any(argument => argument.Parameter is { Type: var parameter } && types.IsCollection(parameter)))
+        if (creation.Arguments.Any(argument => types.IsCollection(argument.Parameter!.Type)))
         {
             return null;
         }
@@ -435,7 +444,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                     case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Arguments.Length: 1 } target } assignment:
                         entries.Add((target.Arguments[0].Value, assignment.Value));
                         break;
-                    case IInvocationOperation { TargetMethod.Name: "Add", Arguments.Length: 2 } addition
+                    case IInvocationOperation addition
                         when SymbolEqualityComparer.Default.Equals(addition.TargetMethod.ContainingType, type):
                         entries.Add((GetArgument(addition, 0), GetArgument(addition, 1)));
                         break;
@@ -446,7 +455,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var defaultComparer = type.Name == "Dictionary"
-            && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32);
+            && creation.Arguments.All(argument => argument.Parameter!.Type.SpecialType == SpecialType.System_Int32);
         return (entries, defaultComparer);
     }
 
@@ -486,12 +495,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return source switch
         {
             IConversionOperation { OperatorMethod: null } conversion => ReadListElements(conversion.Operand),
-            IArrayCreationOperation { Type: IArrayTypeSymbol { Rank: 1 }, Initializer: { } initializer } =>
-                initializer.ElementValues.ToList(),
+            IArrayCreationOperation array => array.Initializer?.ElementValues.ToList(),
             IInvocationOperation invocation => ReadListInvocationElements(invocation),
-            IObjectCreationOperation { Type: INamedTypeSymbol type } creation
-                when type.Arity == 1 && (types.IsListType(type) || types.IsReadOnlyWrapper(type)) =>
-                ReadListConstructorElements(creation),
+            IObjectCreationOperation creation when types.HasIndexedConstructor(creation.Type!) => ReadListConstructorElements(creation),
             _ => null
         };
     }
@@ -499,7 +505,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private List<IOperation>? ReadListInvocationElements(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
-        if (method is { Name: "Empty", ContainingType.SpecialType: SpecialType.System_Array })
+        if (IsArrayEmpty(method))
         {
             return [];
         }
@@ -532,6 +538,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return IsReadOnlyWrapperFactory(method)
             ? ReadListElements(invocation.Instance ?? invocation.Arguments[0].Value)
             : null;
+    }
+
+    private static bool IsArrayEmpty(IMethodSymbol method)
+    {
+        return method.Name == "Empty" && method.ContainingType.SpecialType == SpecialType.System_Array;
     }
 
     private List<IOperation>? ReadReorderedElements(IInvocationOperation invocation)
@@ -592,7 +603,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private List<IOperation>? ReadListConstructorElements(IObjectCreationOperation creation)
     {
-        var source = creation.Arguments.FirstOrDefault(argument => argument.Parameter is { Type: var type } && types.IsCollection(type));
+        var source = creation.Arguments.FirstOrDefault(argument => types.IsCollection(argument.Parameter!.Type));
         var elements = source is null ? [] : ReadListElements(source.Value);
         if (elements is null || creation.Initializer is null)
         {
@@ -628,6 +639,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 : SelectIndexedElements(literal.Elements, access.Indices[0]).Any(ExposesUnprotectedCollection);
         }
 
+        if (source is IInvocationOperation invocation && IsCollectionCopy(invocation.TargetMethod))
+        {
+            return ReadCollectionCopy(invocation) is { } elements
+                ? SelectIndexedElements(elements, access.Indices[0]).Any(ExposesUnprotectedCollection)
+                : HasUnprotectedType(access.Type) || ExposesCopiedElements(GetCollectionCopySource(invocation));
+        }
+
         return HasUnprotectedType(access.Type);
     }
 
@@ -660,34 +678,50 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCollectionExpression(ICollectionExpressionOperation collection)
     {
-        return collection.Type is INamedTypeSymbol type && types.IsImmutableCollectionType(type)
-            ? types.ContainsMutableCollection(type) || collection.Elements.Any(ExposesCopiedElement)
-            : HasUnprotectedType(collection.Type) || collection.Elements.Any(ExposesElement);
+        if (collection.Type is INamedTypeSymbol type && types.IsImmutableCollectionType(type))
+        {
+            return types.ContainsMutableCollection(type) || collection.Elements.Any(ExposesCopiedElement);
+        }
+
+        return HasUnprotectedType(collection.Type) || collection.Elements.Any(ExposesElement);
     }
 
     private IOperation? GetKnownTaskResult(IOperation operation)
     {
         return operation switch
         {
-            IInvocationOperation { Arguments.Length: 1 } invocation when types.IsTaskResultFactory(invocation.TargetMethod)
-                => invocation.Arguments[0].Value,
+            IInvocationOperation invocation => GetKnownInvocationTaskResult(invocation),
             IObjectCreationOperation { Constructor: { } constructor, Arguments.Length: 1 } creation
                 when types.IsValueTaskResultConstructor(constructor) => creation.Arguments[0].Value,
-            IInvocationOperation { Instance: { } receiver } invocation when IsTaskForwarder(invocation.TargetMethod)
-                => GetKnownTaskResult(ResolveConditionalAccess(receiver)),
-            IPropertyReferenceOperation { Property.Name: "Result", Instance: { } receiver } property
-                when types.IsTaskType(property.Property.ContainingType)
-                => GetKnownTaskResult(ResolveConditionalAccess(receiver)),
-            IInvocationOperation
-            {
-                TargetMethod.Name: "GetResult",
-                Instance: IInvocationOperation { TargetMethod.Name: "GetAwaiter", Instance: { } receiver } awaiter
-            } completion when IsTaskAwaiter(awaiter)
-                && SymbolEqualityComparer.Default.Equals(completion.TargetMethod.ContainingType, awaiter.TargetMethod.ReturnType)
-                => GetKnownTaskResult(ResolveConditionalAccess(receiver)),
+            IPropertyReferenceOperation property when property.Property.Name == "Result" && types.IsTaskType(property.Property.ContainingType)
+                => GetKnownTaskResult(ResolveConditionalAccess(property.Instance!)),
             IAwaitOperation awaited => GetKnownTaskResult(ResolveConditionalAccess(awaited.Operation)),
             _ => null
         };
+    }
+
+    private IOperation? GetKnownInvocationTaskResult(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        if (invocation.Arguments.Length == 1 && types.IsTaskResultFactory(method))
+        {
+            return invocation.Arguments[0].Value;
+        }
+
+        if (IsTaskForwarder(method))
+        {
+            return GetKnownTaskResult(ResolveConditionalAccess(invocation.Instance!));
+        }
+
+        if (method.Name == "GetResult"
+            && invocation.Instance is IInvocationOperation { TargetMethod.Name: "GetAwaiter", Instance: { } receiver } awaiter
+            && IsTaskAwaiter(awaiter)
+            && SymbolEqualityComparer.Default.Equals(method.ContainingType, awaiter.TargetMethod.ReturnType))
+        {
+            return GetKnownTaskResult(ResolveConditionalAccess(receiver));
+        }
+
+        return null;
     }
 
     private bool IsTaskAwaiter(IInvocationOperation awaiter)
@@ -740,7 +774,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 return types.ContainsMutableCollection(method.ReturnType);
             }
 
-            if (method.Name is "Peek" or "PeekRef" && method.ContainingType.Name is "ImmutableStack" or "ImmutableQueue")
+            if (method.Name is "Peek" or "PeekRef")
             {
                 return ExposesImmutablePeek(invocation);
             }
@@ -873,7 +907,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         // Replace's old value is used for lookup only.
         var values = method.Name == "Replace"
-            ? invocation.Arguments.Where(argument => argument.Parameter?.Ordinal == 1)
+            ? invocation.Arguments.Where(argument => argument.Parameter!.Ordinal == 1)
             : invocation.Arguments;
         return HasUnprotectedType(method.ReturnType) || values.Any(ExposesErasedArgument)
             || ExposesUnprotectedCollection(invocation.Instance!);
@@ -938,13 +972,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (types.IsImmutableElementFactory(method) || types.IsImmutableCollectionCopy(method))
         {
             if (invocation.Arguments.Length == 1
-                && invocation.Arguments[0].Parameter?.OriginalDefinition.Type is { TypeKind: not TypeKind.TypeParameter } input
+                && invocation.Arguments[0].Parameter!.OriginalDefinition.Type is { TypeKind: not TypeKind.TypeParameter } input
                 && types.IsCollection(input))
             {
                 return ReadListElements(invocation.Arguments[0].Value);
             }
 
-            return invocation.Arguments.All(argument => argument.Parameter?.OriginalDefinition.Type is ITypeParameterSymbol)
+            return invocation.Arguments.All(argument => argument.Parameter!.OriginalDefinition.Type is ITypeParameterSymbol)
                 ? invocation.Arguments.OrderBy(argument => argument.Parameter!.Ordinal).Select(argument => argument.Value).ToList()
                 : null;
         }
@@ -954,7 +988,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [];
         }
 
-        if (method.Name is not ("Add" or "Push" or "Enqueue" or "Pop" or "Dequeue" or "SetItem" or "Replace" or "GetRange" or "Slice")
+        if (!IndexedImmutableUpdates.Contains(method.Name)
             || !SymbolEqualityComparer.Default.Equals(method.ContainingType, collectionType)
             || ReadIndexedElements(invocation.Instance, collectionType) is not { } elements)
         {
@@ -963,7 +997,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         switch (method.Name)
         {
-            case "Add" or "Push" or "Enqueue" when invocation.Arguments.Length == 1:
+            case "Add" or "Push" or "Enqueue":
                 elements.Add(invocation.Arguments[0].Value);
                 return elements;
             case "Pop" or "Dequeue" when invocation.Arguments.IsEmpty && elements.Count != 0:
@@ -996,13 +1030,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static IOperation GetArgument(IInvocationOperation invocation, int ordinal)
     {
-        return invocation.Arguments.First(argument => argument.Parameter?.Ordinal == ordinal).Value;
+        return invocation.Arguments.First(argument => argument.Parameter!.Ordinal == ordinal).Value;
     }
 
     private bool ExposesCollectionArgument(IArgumentOperation argument)
     {
-        var parameterType = argument.Parameter?.OriginalDefinition.Type;
-        return parameterType is { TypeKind: not TypeKind.TypeParameter } && types.IsCollection(parameterType)
+        var parameterType = argument.Parameter!.OriginalDefinition.Type;
+        return parameterType.TypeKind != TypeKind.TypeParameter && types.IsCollection(parameterType)
             ? ExposesCopiedElements(argument.Value)
             : ExposesUnprotectedCollection(argument.Value);
     }
@@ -1020,11 +1054,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return literal.Elements.Any(ExposesCopiedElement);
         }
 
+        if (source is IConversionOperation { IsImplicit: true } conversion && PreservesCollectionElements(conversion))
+        {
+            return ExposesCopiedElements(conversion.Operand);
+        }
+
+        if (source is IPropertyReferenceOperation property && IsMemorySpan(property))
+        {
+            return ExposesCopiedElements(property.Instance!);
+        }
+
         return source switch
         {
-            IConversionOperation { IsImplicit: true } conversion
-                when conversion.OperatorMethod is null || IsStandardReadOnlyConversion(conversion.Type!, conversion.OperatorMethod)
-                => ExposesCopiedElements(conversion.Operand),
             IConditionalOperation conditional => ExposesCopiedElements(conditional.WhenTrue)
                 || ExposesCopiedElements(conditional.WhenFalse!),
             ICoalesceOperation coalesce => ExposesCopiedElements(coalesce.Value) || ExposesCopiedElements(coalesce.WhenNull),
@@ -1033,30 +1074,55 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 initializer.ElementValues.Any(ExposesUnprotectedCollection),
             IObjectCreationOperation { Type: { } type } creation when types.RetainsConstructorElements(type) =>
                 ExposesCopiedConstructorElements(creation),
-            IInvocationOperation { TargetMethod: { Name: "Empty", ContainingType.SpecialType: SpecialType.System_Array } } =>
-                false,
-            IInvocationOperation invocation when types.IsEnumerableConcatenation(invocation.TargetMethod) =>
-                ExposesCopiedElements(GetArgument(invocation, 0)) || (invocation.TargetMethod.Name == "Concat"
-                    ? ExposesCopiedElements(GetArgument(invocation, 1))
-                    : ExposesUnprotectedCollection(GetArgument(invocation, 1))),
-            IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) =>
-                ReadConstantPredicate(GetArgument(invocation, 1)) != false && ExposesCopiedElements(GetArgument(invocation, 0)),
-            IInvocationOperation invocation when types.IsEnumerableReordering(invocation.TargetMethod) =>
-                ExposesCopiedElements(GetArgument(invocation, 0)),
-            IInvocationOperation invocation when IsCollectionCopy(invocation.TargetMethod) =>
-                ExposesCopiedElements(GetCollectionCopySource(invocation)),
-            IInvocationOperation invocation when IsMemorySlice(invocation.TargetMethod) =>
-                ExposesSliceElements(invocation),
-            IInvocationOperation invocation when types.IsMemoryProjection(invocation.TargetMethod) =>
-                ExposesMemoryProjectionElements(invocation),
-            IPropertyReferenceOperation property when IsMemorySpan(property) =>
-                ExposesMemorySpanElements(property),
-            IInvocationOperation invocation when (invocation.Type is INamedTypeSymbol result
-                && types.IsImmutableCollectionType(result))
-                || IsReadOnlyWrapperFactory(invocation.TargetMethod) || types.IsImmutableCollectionCopy(invocation.TargetMethod) =>
-                ExposesInvocation(invocation),
+            IInvocationOperation invocation => ExposesCopiedInvocationElements(invocation),
             _ => ExposesCollectionElements(source)
         };
+    }
+
+    private bool ExposesCopiedInvocationElements(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        if (IsArrayEmpty(method))
+        {
+            return false;
+        }
+
+        if (types.IsEnumerableConcatenation(method))
+        {
+            return ExposesCopiedElements(GetArgument(invocation, 0)) || (method.Name == "Concat"
+                ? ExposesCopiedElements(GetArgument(invocation, 1))
+                : ExposesUnprotectedCollection(GetArgument(invocation, 1)));
+        }
+
+        if (types.IsEnumerableWhere(method))
+        {
+            return ReadConstantPredicate(GetArgument(invocation, 1)) != false && ExposesCopiedElements(GetArgument(invocation, 0));
+        }
+
+        if (types.IsEnumerableReordering(method))
+        {
+            return ExposesCopiedElements(GetArgument(invocation, 0));
+        }
+
+        if (IsCollectionCopy(method))
+        {
+            return ExposesCopiedElements(GetCollectionCopySource(invocation));
+        }
+
+        if (IsMemorySlice(method))
+        {
+            return ExposesSliceElements(invocation);
+        }
+
+        if (types.IsMemoryProjection(method))
+        {
+            return ExposesMemoryProjectionElements(invocation);
+        }
+
+        return (invocation.Type is INamedTypeSymbol result && types.IsImmutableCollectionType(result))
+            || IsReadOnlyWrapperFactory(method) || types.IsImmutableCollectionCopy(method)
+                ? ExposesInvocation(invocation)
+                : ExposesCollectionElements(invocation);
     }
 
     private bool ExposesCopiedConstructorElements(IObjectCreationOperation creation)
@@ -1165,6 +1231,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private List<IOperation>? ReadMemoryElements(IOperation operation)
     {
         operation = ResolveConditionalAccess(operation);
+        if (operation is IConversionOperation conversion && PreservesCollectionElements(conversion))
+        {
+            return ReadMemoryElements(conversion.Operand);
+        }
+
+        if (operation.Type is not { } type || !types.IsMemoryView(type))
+        {
+            return ReadListElements(operation);
+        }
+
         if (IsKnownEmpty(operation))
         {
             return [];
@@ -1172,26 +1248,40 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         return operation switch
         {
-            IConversionOperation conversion when conversion.OperatorMethod is null
-                || IsStandardReadOnlyConversion(conversion.Type!, conversion.OperatorMethod) =>
-                ReadMemoryElements(conversion.Operand),
-            IObjectCreationOperation { Type: { } type, Arguments.IsEmpty: true } when types.IsMemoryView(type) => [],
-            IObjectCreationOperation { Type: { } type, Arguments.Length: 1 } creation
-                when types.IsMemoryView(type)
-                    && creation.Constructor?.OriginalDefinition.Parameters[0] is
-                    { RefKind: not RefKind.None, Type: ITypeParameterSymbol } =>
-                [creation.Arguments[0].Value],
-            IObjectCreationOperation { Type: { } type } creation when types.IsMemoryView(type) =>
-                ReadMemoryRange(ReadListElements(creation.Arguments.First(argument => argument.Parameter?.Ordinal == 0).Value),
-                    creation.Arguments, offsetOrdinal: 1),
-            IInvocationOperation { Instance: { } receiver } invocation when IsMemorySlice(invocation.TargetMethod) =>
-                ReadMemoryRange(ReadMemoryElements(receiver), invocation.Arguments, offsetOrdinal: 0),
-            IInvocationOperation invocation when types.IsMemoryProjection(invocation.TargetMethod) =>
-                ReadMemoryRange(ReadListElements(GetArgument(invocation, 0)), invocation.Arguments, offsetOrdinal: 1),
-            IPropertyReferenceOperation { Instance: { } receiver } property when IsMemorySpan(property) =>
-                ReadMemoryElements(receiver),
+            IObjectCreationOperation creation => ReadMemoryConstructorElements(creation),
+            IInvocationOperation invocation => ReadMemoryInvocationElements(invocation),
+            IPropertyReferenceOperation property when IsMemorySpan(property) => ReadMemoryElements(property.Instance!),
             _ => ReadListElements(operation)
         };
+    }
+
+    private List<IOperation>? ReadMemoryConstructorElements(IObjectCreationOperation creation)
+    {
+        if (creation.Arguments.IsEmpty)
+        {
+            return [];
+        }
+
+        if (creation.Arguments.Length == 1 && creation.Constructor!.OriginalDefinition.Parameters[0] is
+            { RefKind: not RefKind.None, Type: ITypeParameterSymbol })
+        {
+            return [creation.Arguments[0].Value];
+        }
+
+        var source = creation.Arguments.First(argument => argument.Parameter!.Ordinal == 0).Value;
+        return ReadMemoryRange(ReadListElements(source), creation.Arguments, offsetOrdinal: 1);
+    }
+
+    private List<IOperation>? ReadMemoryInvocationElements(IInvocationOperation invocation)
+    {
+        if (IsMemorySlice(invocation.TargetMethod))
+        {
+            return ReadMemoryRange(ReadMemoryElements(invocation.Instance!), invocation.Arguments, offsetOrdinal: 0);
+        }
+
+        return types.IsMemoryProjection(invocation.TargetMethod)
+            ? ReadMemoryRange(ReadListElements(GetArgument(invocation, 0)), invocation.Arguments, offsetOrdinal: 1)
+            : null;
     }
 
     private static List<IOperation>? ReadMemoryRange(
@@ -1269,6 +1359,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && (operatorMethod is null || types.IsMemoryView(operatorMethod.ContainingType));
     }
 
+    private bool PreservesCollectionElements(IConversionOperation conversion)
+    {
+        return conversion.OperatorMethod is null || IsStandardReadOnlyConversion(conversion.Type!, conversion.OperatorMethod);
+    }
+
     private bool ExposesErasedPayload(ITypeSymbol resultType, ImmutableArray<IArgumentOperation> arguments)
     {
         if (!DomainStateTypes.GetTypeArguments(resultType).Any(types.HasErasedType))
@@ -1297,9 +1392,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         return operation switch
         {
-            IConversionOperation conversion
-                when conversion.OperatorMethod is null || IsStandardReadOnlyConversion(conversion.Type!, conversion.OperatorMethod)
-                => ExposesCollectionElements(conversion.Operand),
+            IConversionOperation conversion when PreservesCollectionElements(conversion) => ExposesCollectionElements(conversion.Operand),
             IConditionalOperation conditional => ExposesCollectionElements(conditional.WhenTrue)
                 || ExposesCollectionElements(conditional.WhenFalse!),
             ICoalesceOperation coalesce => ExposesCollectionElements(coalesce.Value)
@@ -1395,8 +1488,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCopy(IWithOperation copy, ImmutableHashSet<ISymbol> replaced)
     {
+        var type = copy.Type!;
         if (ExposesInitializer(copy.Initializer, replaced)
-            || copy.Type is { } type && (type.IsRecord ? types.ContainsMutableCollection(type) : HasUnprotectedType(type)))
+            || (type.IsRecord ? types.ContainsMutableCollection(type) : HasUnprotectedType(type)))
         {
             return true;
         }
@@ -1433,8 +1527,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (types.IsReferenceTuple(type) || types.IsKeyValuePair(type))
         {
-            return ExposesInitializer(creation.Initializer, replaced)
-                || creation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
+            return creation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
         }
 
         if (types.IsReadOnlyWrapper(type) || types.IsReadOnlyView(type))
@@ -1472,7 +1565,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var overwritten = WithAssignedMembers(replaced, creation.Initializer);
         return creation.Arguments.Any(argument => !overwritten.OfType<IFieldSymbol>().Any(field =>
-                string.Equals((field.CorrespondingTupleField ?? field).Name, argument.Parameter?.Name, StringComparison.OrdinalIgnoreCase))
+                string.Equals(GetTupleFieldName(field), argument.Parameter!.Name, StringComparison.OrdinalIgnoreCase))
             && ExposesUnprotectedCollection(argument.Value));
     }
 
