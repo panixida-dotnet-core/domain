@@ -2055,7 +2055,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         foreach (var (assignment, indices) in assignments)
         {
             var overwrites = new Lazy<ILookup<BasicBlock, int>>(() => assignments
-                .Where(write => write.Assignment is ISimpleAssignmentOperation && MatchIndices(indices, write.Indices) == true)
+                .Where(write => IsDefiniteIndexedStore(write.Assignment, receiver, sequenceRead) && MatchIndices(indices, write.Indices) == true)
                 .SelectMany(write => FindFlowPositions(flow!, write.Assignment))
                 .ToLookup(position => position.Block, position => position.Index));
             if (retained.Any(outcome => CanReachIndexedRead(flow, assignment, outcome, overwrites))
@@ -2071,6 +2071,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return mutations.Count == 0 ? input : input.WithIndexedMutations(mutations.ToImmutable());
+    }
+
+    private bool IsDefiniteIndexedStore(IAssignmentOperation assignment, IParameterSymbol receiver, IOperation? sequenceRead)
+    {
+        return assignment is ISimpleAssignmentOperation && (sequenceRead is null || !assignment.Value.DescendantsAndSelf().Any(value =>
+            ReadIndexedAccess(value) is { } cell && IsIndexedReceiver(cell.Receiver, receiver)));
     }
 
     private bool? ReadPredicate(ProjectionSelector selector)
@@ -2645,38 +2651,39 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         return selector.Body.Descendants().Where(reference => reference is IParameterReferenceOperation or ILocalReferenceOperation)
             .Any(reference => ResolveIndexedReceiver(reference, selector) is IParameterReferenceOperation resolved
-                && SymbolEqualityComparer.Default.Equals(resolved.Parameter, receiver) && !IsTrackedUse(reference))
+                && SymbolEqualityComparer.Default.Equals(resolved.Parameter, receiver) && !IsTrackedIndexedReceiverUse(reference, selector, sequenceRead))
             || selector.Syntax.DescendantNodes().Any(node => node is RefExpressionSyntax or ArgumentSyntax { RefKindKeyword.RawKind: not 0 });
+    }
 
-        bool IsTrackedUse(IOperation reference)
+    private bool IsTrackedIndexedReceiverUse(IOperation reference, IAnonymousFunctionOperation selector, IOperation? sequenceRead)
+    {
+        if (reference == sequenceRead)
         {
-            if (reference == sequenceRead)
-            {
-                return true;
-            }
-
-            if (FindEnclosingSelector(reference) != selector)
-            {
-                return false;
-            }
-
-            IOperation value = reference;
-            while (value.Parent is IConversionOperation conversion && PreservesValue(conversion))
-            {
-                value = conversion;
-            }
-
-            if (ReadIndexedAccess(value.Parent!)?.Receiver == value)
-            {
-                return sequenceRead is null || !IsUnsupportedIndexedWrite(value.Parent!);
-            }
-
-            return value.Parent is IReturnOperation
-                || IsIndexedReceiverMetadataRead(value.Parent!)
-                || (sequenceRead is not null && IsDictionarySequenceArgument(value.Parent!))
-                || (value.Parent is IVariableInitializerOperation initializer
-                    && IsStableIndexedAlias(((IVariableDeclaratorOperation)initializer.Parent!).Symbol, selector));
+            return true;
         }
+
+        if (FindEnclosingSelector(reference) != selector)
+        {
+            return false;
+        }
+
+        IOperation value = reference;
+        while (value.Parent is IConversionOperation conversion && PreservesValue(conversion))
+        {
+            value = conversion;
+        }
+
+        var use = value.Parent!;
+        if (ReadIndexedAccess(use)?.Receiver == value)
+        {
+            return sequenceRead is null || !IsUnsupportedIndexedWrite(use);
+        }
+
+        return use is IReturnOperation
+            || IsIndexedReceiverMetadataRead(use)
+            || (sequenceRead is not null && IsDictionarySequenceArgument(use))
+            || (use is IVariableInitializerOperation initializer
+                && IsStableIndexedAlias(((IVariableDeclaratorOperation)initializer.Parent!).Symbol, selector));
     }
 
     private static bool IsUnsupportedIndexedWrite(IOperation cell)
@@ -2751,10 +2758,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private ImmutableArray<IOperation> ReadIndexedWriteIndices(IParameterSymbol receiver, IAssignmentOperation assignment)
     {
-        return ReadIndexedAccess(assignment.Target) is { } target
-            && ResolveIndexedReceiver(target.Receiver) is IParameterReferenceOperation parameter
-            && SymbolEqualityComparer.Default.Equals(parameter.Parameter, receiver)
+        return ReadIndexedAccess(assignment.Target) is { } target && IsIndexedReceiver(target.Receiver, receiver)
             ? target.Indices : [];
+    }
+
+    private static bool IsIndexedReceiver(IOperation instance, IParameterSymbol receiver)
+    {
+        return ResolveIndexedReceiver(instance) is IParameterReferenceOperation parameter
+            && SymbolEqualityComparer.Default.Equals(parameter.Parameter, receiver);
     }
 
     private static IOperation ResolveIndexedReceiver(IOperation instance, IAnonymousFunctionOperation? owner = null)
