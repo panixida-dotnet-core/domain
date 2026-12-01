@@ -658,13 +658,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private List<IOperation>? ReadPartitionElements(IInvocationOperation invocation)
     {
-        if (GetArgument(invocation, 1).ConstantValue is not { HasValue: true, Value: int count })
-        {
-            return null;
-        }
-
         var methodName = invocation.TargetMethod.Name;
-        if (count <= 0 && methodName is nameof(Enumerable.Take) or "TakeLast")
+        if (GetArgument(invocation, 1).ConstantValue.Value is int count && count <= 0
+            && methodName is nameof(Enumerable.Take) or "TakeLast")
         {
             return [];
         }
@@ -679,12 +675,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             };
         }
 
-        if (ReadListElements(GetArgument(invocation, 0)) is not { } elements)
+        if (ReadListElements(GetArgument(invocation, 0)) is not { } elements
+            || ReadPartitionRange(invocation, elements.Count) is not { } range)
         {
             return null;
         }
 
-        var (start, length) = GetPartitionRange(methodName, elements.Count, count);
+        var (start, length) = range;
         return elements.GetRange(start, length);
     }
 
@@ -696,8 +693,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ReadRepeatedSequence(conversion.Operand);
         }
 
-        if (source is not IInvocationOperation invocation
-            || ReadRangeBound(invocation.Arguments, ordinal: 1, defaultValue: 0) is not int count)
+        if (source is not IInvocationOperation invocation)
         {
             return null;
         }
@@ -705,16 +701,48 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var method = invocation.TargetMethod;
         if (types.IsEnumerableRepeat(method))
         {
-            return (GetArgument(invocation, 0), Math.Max(0, count));
+            return ReadRangeBound(invocation.Arguments, ordinal: 1, defaultValue: 0) is int count
+                ? (GetArgument(invocation, 0), Math.Max(0, count))
+                : null;
         }
 
         if (types.IsEnumerableSelection(method) && method.Name != nameof(Enumerable.OfType)
-            && ReadRepeatedSequence(GetArgument(invocation, 0)) is { } repeated)
+            && ReadRepeatedSequence(GetArgument(invocation, 0)) is { } repeated
+            && ReadPartitionRange(invocation, repeated.Count) is { } range)
         {
-            return (repeated.Element, GetPartitionRange(method.Name, repeated.Count, count).Count);
+            return (repeated.Element, range.Count);
         }
 
         return null;
+    }
+
+    private static (int Start, int Count)? ReadPartitionRange(IInvocationOperation invocation, int length)
+    {
+        var bound = GetArgument(invocation, 1);
+        if (bound.ConstantValue.Value is int count)
+        {
+            return GetPartitionRange(invocation.TargetMethod.Name, length, count);
+        }
+
+        if (bound is not IRangeOperation range)
+        {
+            return null;
+        }
+
+        var start = ReadRangeEndpoint(range.LeftOperand, length, defaultValue: 0);
+        var end = ReadRangeEndpoint(range.RightOperand, length, defaultValue: length);
+        return start is int first && end is int last ? (first, Math.Max(0, last - first)) : null;
+    }
+
+    private static int? ReadRangeEndpoint(IOperation? endpoint, int length, int defaultValue)
+    {
+        return endpoint switch
+        {
+            null => defaultValue,
+            IUnaryOperation { Operand.ConstantValue.Value: int distance } => Math.Max(0, length - Math.Max(0, distance)),
+            IConversionOperation { Operand.ConstantValue.Value: int offset } => Math.Min(length, Math.Max(0, offset)),
+            _ => null
+        };
     }
 
     private static (int Start, int Count) GetPartitionRange(string methodName, int length, int count)
@@ -986,9 +1014,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 && (filterType is null || IsTypeFilterConversion(compilation.ClassifyConversion(resultType, filterType)));
         }
 
-        return ReadSelectorValues(selector.Body).Any(value => IsProjectedSource(value, selector.Symbol.Parameters[0])
-            ? exposesSource(source)
-            : exposesElement(value));
+        return ReadSelectorValues(selector.Body).SelectMany(ReadProjectedValues)
+            .Any(value => value is IParameterReferenceOperation parameter
+                && SymbolEqualityComparer.Default.Equals(parameter.Parameter, selector.Symbol.Parameters[0])
+                    ? exposesSource(source)
+                    : exposesElement(value));
     }
 
     private static IEnumerable<IOperation> ReadSelectorValues(IOperation operation)
@@ -1001,14 +1031,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         };
     }
 
-    private static bool IsProjectedSource(IOperation value, IParameterSymbol source)
+    private static IEnumerable<IOperation> ReadProjectedValues(IOperation value)
     {
-        while (value is IConversionOperation conversion && PreservesValue(conversion))
+        return value switch
         {
-            value = conversion.Operand;
-        }
-
-        return value is IParameterReferenceOperation parameter && SymbolEqualityComparer.Default.Equals(parameter.Parameter, source);
+            IConversionOperation conversion when PreservesValue(conversion) => ReadProjectedValues(conversion.Operand),
+            IConditionalOperation conditional => ReadProjectedValues(conditional.WhenTrue).Concat(ReadProjectedValues(conditional.WhenFalse!)),
+            ICoalesceOperation coalesce => ReadProjectedValues(coalesce.Value).Concat(ReadProjectedValues(coalesce.WhenNull)),
+            ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => ReadProjectedValues(arm.Value)),
+            _ => [value]
+        };
     }
 
     private static bool PreservesValue(IConversionOperation conversion)
