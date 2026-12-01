@@ -75,9 +75,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         public long? SequenceIndex { get; } = sequenceIndex;
 
-        public bool ExposesCollection(ITypeSymbol? filterType) => filterType is null
-            ? Analysis.ExposesUnprotectedCollection(Value) : Analysis.ExposesTypeFilteredElement(Value, filterType);
-
         public IOperation Value { get; } = value;
 
         public DomainCollectionProtection Analysis { get; } = analysis;
@@ -315,7 +312,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return values.Any(ExposesUnprotectedCollection);
         }
 
-        if (ExposesIndexedProperty(property) is { } indexed)
+        if ((ExposesIndexedProperty(property) ?? ExposesIndexedPairMember(property, filterType: null)) is { } indexed)
         {
             return indexed;
         }
@@ -468,6 +465,26 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         var ordinal = property.Property.Name == "Key" ? 0 : 1;
         return FindArgumentValue(ReadKeyValuePairArguments(property.Instance!), ordinal);
+    }
+
+    private bool? ExposesIndexedPairMember(IPropertyReferenceOperation property, ITypeSymbol? filterType)
+    {
+        if (property.Instance is null || !types.IsKeyValuePair(property.Property.ContainingType))
+        {
+            return null;
+        }
+
+        var access = ResolveIndexedReceiver(ResolveProjectionValue(property.Instance));
+        return ReadIndexedAccess(access) is { } cell ? CheckKnownIndexedValues(access, cell, ExposesMember) : null;
+
+        bool ExposesMember(DomainCollectionProtection analysis, IOperation value)
+        {
+            var ordinal = property.Property.Name == "Key" ? 0 : 1;
+            var member = FindArgumentValue(analysis.ReadKeyValuePairArguments(value), ordinal);
+            return member is null ? HasUnprotectedType(property.Type)
+                && (filterType is null || ReadTypeFilterMatch(property, filterType) != false)
+                : analysis.ExposesIndexedValue(member, filterType);
+        }
     }
 
     private ImmutableArray<IArgumentOperation> ReadKeyValuePairArguments(IOperation receiver)
@@ -1955,6 +1972,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return matches.Any(value => ExposesTypeFilteredElement(value, resultType));
         }
 
+        if (element is IPropertyReferenceOperation member && ExposesIndexedPairMember(member, resultType) is bool exposesMember)
+        {
+            return exposesMember;
+        }
+
         return ExposesUnprotectedCollection(element) && ReadTypeFilterMatch(element, resultType) != false;
     }
 
@@ -2531,14 +2553,36 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool IsDefiniteIndexedStore(IAssignmentOperation assignment, IParameterSymbol receiver)
     {
+        var replacement = UnwrapPreservingConversions(assignment.Value);
         return assignment is ISimpleAssignmentOperation && !assignment.Value.DescendantsAndSelf().Any(value =>
-            ReadIndexedAccess(value) is { } cell && IsIndexedReceiver(cell.Receiver, receiver) && !IsScalarPairKeyRead(value));
+            ReadIndexedAccess(value) is { } cell && IsIndexedReceiver(cell.Receiver, receiver) && CarriesIndexedPayload(value, assignment.Value)
+            && (value != replacement || CheckKnownIndexedValues(value, cell, IsNonScalarValue) != false));
+
+        static bool IsNonScalarValue(DomainCollectionProtection analysis, IOperation value)
+        {
+            var resolved = analysis.ResolveProjectionValue(value);
+            return resolved.ConstantValue is not { HasValue: true, Value: null }
+                && !IsScalar(UnwrapNullableType(resolved.Type!));
+        }
     }
 
-    private bool IsScalarPairKeyRead(IOperation value)
+    private static bool CarriesIndexedPayload(IOperation read, IOperation result)
     {
-        return value.Parent is IPropertyReferenceOperation { Property.Name: "Key" } property
-            && types.IsKeyValuePair(property.Property.ContainingType) && IsScalar(UnwrapNullableType(property.Type!));
+        for (var operation = read; operation != result.Parent; operation = operation.Parent!)
+        {
+            if (operation is IAssignmentOperation || operation is IIsPatternOperation pattern
+                && pattern.Pattern.Syntax.DescendantNodes().OfType<SingleVariableDesignationSyntax>().Any())
+            {
+                return true;
+            }
+
+            if (operation.Type is { } type && IsScalar(UnwrapNullableType(type)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private bool? ReadPredicate(ProjectionSelector selector)
@@ -2956,7 +3000,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var index = access.Arguments[0].Value;
         var instance = ResolveIndexedReceiver(access.Instance!);
         if (types.IsListType(access.Property.ContainingType)
-            && ExposesChangedIndexedElement(access, instance, [index], filterType) is bool written)
+            && ExposesChangedIndexedElement(access, instance, [index], (analysis, value) => analysis.ExposesIndexedValue(value, filterType)) is bool written)
         {
             return written;
         }
@@ -2971,7 +3015,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null)
     {
         var instance = ResolveIndexedReceiver(access.ArrayReference);
-        if (ExposesChangedIndexedElement(access, instance, access.Indices, filterType) is bool written)
+        if (ExposesChangedIndexedElement(access, instance, access.Indices, (analysis, value) => analysis.ExposesIndexedValue(value, filterType)) is bool written)
         {
             return written;
         }
@@ -3005,10 +3049,32 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && (filterType is null || ReadTypeFilterMatch(access, filterType) != false);
     }
 
-    private bool? ExposesChangedIndexedElement(IOperation access, IOperation instance, ImmutableArray<IOperation> indices,
-        ITypeSymbol? filterType)
+    private bool ExposesIndexedValue(IOperation value, ITypeSymbol? filterType) => filterType is null
+        ? ExposesUnprotectedCollection(value) : ExposesTypeFilteredElement(value, filterType);
+
+    private bool? CheckKnownIndexedValues(IOperation access, (IOperation Receiver, ImmutableArray<IOperation> Indices) cell,
+        Func<DomainCollectionProtection, IOperation, bool> matches)
     {
-        var current = ExposesWrittenIndexedElement(access, instance, indices, filterType);
+        var receiver = ResolveIndexedReceiver(cell.Receiver);
+        if (ExposesChangedIndexedElement(access, receiver, cell.Indices, matches) is bool written)
+        {
+            return written;
+        }
+
+        return ResolveProjectionValue(receiver) switch
+        {
+            IArrayCreationOperation { Initializer: { } initializer } =>
+                ReadArrayInitializerElements(initializer, cell.Indices, 0).Any(value => matches(this, value)),
+            IObjectCreationOperation creation when types.IsListType(creation.Constructor!.ContainingType)
+                && ReadListConstructorElements(creation) is { } values => SelectIndexedElements(values, cell.Indices[0]).Any(value => matches(this, value)),
+            _ => null
+        };
+    }
+
+    private bool? ExposesChangedIndexedElement(IOperation access, IOperation instance, ImmutableArray<IOperation> indices,
+        Func<DomainCollectionProtection, IOperation, bool> matches)
+    {
+        var current = ExposesWrittenIndexedElement(access, instance, indices, matches);
         if (current is not null)
         {
             return current;
@@ -3016,7 +3082,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         foreach (var mutations in ReadIndexedReceiverInputs(instance).SelectMany(input => input.IndexedMutations.Reverse()))
         {
-            if (mutations.Any(write => MatchIndices(indices, write.Indices) != false && write.ExposesCollection(filterType)))
+            if (mutations.Any(write => MatchIndices(indices, write.Indices) != false && matches(write.Analysis, write.Value)))
             {
                 return true;
             }
@@ -3040,7 +3106,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private bool? ExposesWrittenIndexedElement(IOperation access, IOperation instance, ImmutableArray<IOperation> indices,
-        ITypeSymbol? filterType)
+        Func<DomainCollectionProtection, IOperation, bool> matches)
     {
         if (instance is not IParameterReferenceOperation receiver
             || FindEnclosingSelector(access) is not { } selector)
@@ -3074,8 +3140,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         foreach (var (assignment, match) in reachingWrites)
         {
             var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(assignment));
-            var exposes = filterType is null ? analysis.ExposesUnprotectedCollection(assignment.Value)
-                : analysis.ExposesTypeFilteredElement(assignment.Value, filterType);
+            var exposes = matches(analysis, assignment.Value);
             if (exposes || (match == true && IsImmediateIndexedReplacement(assignment, access) && trackedReceiver.Value))
             {
                 return exposes;
