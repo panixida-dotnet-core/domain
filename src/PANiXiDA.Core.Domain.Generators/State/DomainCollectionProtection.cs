@@ -35,6 +35,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         "Add", "Push", "Enqueue", "Pop", "Dequeue", SetItem, Replace, GetRange, Slice
     };
 
+    private readonly ImmutableDictionary<ISymbol, Func<bool>> projectedInputs =
+        ImmutableDictionary.Create<ISymbol, Func<bool>>(SymbolEqualityComparer.Default);
+
+    private DomainCollectionProtection(DomainStateTypes types, ImmutableDictionary<ISymbol, Func<bool>> projectedInputs)
+        : this(types)
+    {
+        this.projectedInputs = projectedInputs;
+    }
+
     internal bool ExposesUnprotectedCollection(IOperation operation)
     {
         operation = ResolveConditionalAccess(operation);
@@ -66,6 +75,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
             IArrayElementReferenceOperation element => ExposesArrayElement(element),
+            IParameterReferenceOperation reference => projectedInputs.TryGetValue(reference.Parameter, out var exposes)
+                ? exposes() : HasUnprotectedType(reference.Type),
             IFieldReferenceOperation field => ExposesField(field),
             IPropertyReferenceOperation property => ExposesProperty(property),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
@@ -642,13 +653,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private List<IOperation>? ReadOrderedElements(IInvocationOperation invocation)
     {
-        if (invocation.TargetMethod.Name is not ("AsEnumerable" or "Cast" or Reverse))
+        var name = invocation.TargetMethod.Name;
+        if (name is nameof(Enumerable.Distinct) or "DistinctBy")
+        {
+            return ReadListElements(GetArgument(invocation, 0)) is { Count: <= 1 } known ? known : null;
+        }
+
+        if (name is not ("AsEnumerable" or "Cast" or Reverse))
         {
             return null;
         }
 
         var elements = ReadListElements(GetArgument(invocation, 0));
-        if (invocation.TargetMethod.Name == Reverse)
+        if (name == Reverse)
         {
             elements?.Reverse();
         }
@@ -809,9 +826,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (types.IsEnumerableProjection(method))
         {
-            return ExposesProjectedElements(invocation,
-                source => ExposesTypeFilteredSource(source, resultType),
-                element => ExposesTypeFilteredElement(element, resultType), resultType);
+            return ExposesProjectedElements(invocation, resultType);
         }
 
         if (types.IsEnumerableElementAddition(method))
@@ -996,9 +1011,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && exposesElement(GetArgument(invocation, 0));
     }
 
-    private bool ExposesProjectedElements(
-        IInvocationOperation invocation, Func<IOperation, bool> exposesSource, Func<IOperation, bool> exposesElement,
-        ITypeSymbol? filterType = null)
+    private bool ExposesProjectedElements(IInvocationOperation invocation, ITypeSymbol? filterType = null)
     {
         var source = GetArgument(invocation, 0);
         if (ReadListElements(source) is { Count: 0 })
@@ -1014,11 +1027,23 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 && (filterType is null || IsTypeFilterConversion(compilation.ClassifyConversion(resultType, filterType)));
         }
 
+        var parameter = selector.Symbol.Parameters[0];
+        var projected = new DomainCollectionProtection(types, projectedInputs.SetItem(parameter, () => ExposesCopiedElements(source)));
         return ReadSelectorValues(selector.Body).SelectMany(ReadProjectedValues)
-            .Any(value => value is IParameterReferenceOperation parameter
-                && SymbolEqualityComparer.Default.Equals(parameter.Parameter, selector.Symbol.Parameters[0])
-                    ? exposesSource(source)
-                    : exposesElement(value));
+            .Any(value => ExposesProjectedValue(value, source, parameter, projected, filterType));
+    }
+
+    private bool ExposesProjectedValue(IOperation value, IOperation source, IParameterSymbol parameter,
+        DomainCollectionProtection projected, ITypeSymbol? filterType)
+    {
+        if (filterType is not null && value is IParameterReferenceOperation reference
+            && SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter))
+        {
+            return ExposesTypeFilteredSource(source, filterType);
+        }
+
+        return projected.ExposesUnprotectedCollection(value)
+            && (filterType is null || ReadTypeFilterMatch(value, filterType) != false);
     }
 
     private static IEnumerable<IOperation> ReadSelectorValues(IOperation operation)
@@ -1569,7 +1594,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (types.IsEnumerableProjection(method))
         {
-            return ExposesProjectedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);
+            return ExposesProjectedElements(invocation);
         }
 
         if (types.IsEnumerableElementAddition(method))
@@ -1931,7 +1956,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (types.IsEnumerableProjection(method))
         {
-            return ExposesProjectedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);
+            return ExposesProjectedElements(invocation);
         }
 
         if (types.IsEnumerableElementAddition(method))

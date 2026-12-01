@@ -17,7 +17,8 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     private static readonly HashSet<string> EnumerableElementPreservingMethods = new(StringComparer.Ordinal)
     {
-        "AsEnumerable", "Cast", "Reverse", "Order", "OrderDescending", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"
+        "AsEnumerable", "Cast", nameof(Enumerable.Distinct), "DistinctBy", "Reverse", "Order", "OrderDescending",
+        "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"
     };
 
     private static readonly HashSet<string> EnumerableSelectionMethods = new(StringComparer.Ordinal)
