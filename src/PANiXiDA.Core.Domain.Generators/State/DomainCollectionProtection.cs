@@ -70,14 +70,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs = NoProjectionInputs;
-    private readonly ImmutableHashSet<IOperation> activeArrayAssignments = [];
+    private readonly ImmutableHashSet<IOperation> activeIndexedAssignments = [];
 
     private DomainCollectionProtection(DomainStateTypes types, ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs,
-        ImmutableHashSet<IOperation> activeArrayAssignments)
+        ImmutableHashSet<IOperation> activeIndexedAssignments)
         : this(types)
     {
         this.projectedInputs = projectedInputs;
-        this.activeArrayAssignments = activeArrayAssignments;
+        this.activeIndexedAssignments = activeIndexedAssignments;
     }
 
     internal bool ExposesUnprotectedCollection(IOperation operation)
@@ -284,17 +284,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        var receiver = ResolveProjectionSource(property.Instance!);
         var type = property.Property.ContainingType;
-        var index = property.Arguments[0].Value;
         if (types.IsMemoryView(type) || IsListIndexer(property.Property))
         {
-            var elements = ReadPositionalInputs(receiver);
-            return elements is not null
-                ? SelectIndexedElements(elements, index).Any(element => element.ExposesCollection())
-                : HasUnprotectedType(property.Type) || ExposesCopiedElements(receiver);
+            return ExposesPositionalElement(property);
         }
 
+        var receiver = ResolveProjectionSource(property.Instance!);
+        var index = property.Arguments[0].Value;
         if (IsDictionaryType(type) && ReadDictionaryEntries(receiver) is { } known)
         {
             return ExposesDictionaryValue(known.Entries, known.DefaultComparer, index);
@@ -479,7 +476,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool IsDictionaryType(INamedTypeSymbol type)
     {
         return type.Arity == 2 && (IsMutableDictionary(type) || types.IsReadOnlyWrapper(type)
-            || types.IsImmutableCollectionType(type) || types.IsReadOnlyCollectionInterface(type));
+            || types.IsProtectedCollectionType(type) || types.IsReadOnlyCollectionInterface(type));
     }
 
     private bool IsMutableDictionary(INamedTypeSymbol type)
@@ -548,6 +545,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return types.IsReadOnlyWrapper(type)
                 ? ReadDictionaryEntries(creation.Arguments[0].Value)
                 : ReadDictionaryInitializer(creation, type);
+        }
+
+        if (source is IInvocationOperation copy && types.IsImmutableCollectionCopy(copy.TargetMethod)
+            && ReadDictionaryCopySource(GetArgument(copy, 0)) is { } entries)
+        {
+            return (entries, UsesDefaultKeyEquality(copy));
         }
 
         if (!types.IsImmutableCollectionType(type))
@@ -788,7 +791,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool IsListIndexer(IPropertySymbol property)
     {
         var type = property.ContainingType;
-        return type.Arity == 1 && property.Parameters.Length == 1
+        return property.IsIndexer && type.Arity == 1 && property.Parameters.Length == 1
             && property.OriginalDefinition.Parameters[0].Type.SpecialType == SpecialType.System_Int32
             && (types.IsImmutableCollectionType(type) || types.IsListType(type)
                 || types.IsReadOnlyWrapper(type) || types.IsReadOnlyCollectionInterface(type));
@@ -1195,6 +1198,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesArrayElement(access, resultType);
         }
 
+        if (element is IPropertyReferenceOperation list && IsListIndexer(list.Property))
+        {
+            return ExposesPositionalElement(list, resultType);
+        }
+
         IEnumerable<IOperation> resolved = element switch
         {
             IPropertyReferenceOperation property => ReadKnownPropertyValues(property),
@@ -1584,7 +1592,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             var resultType = UnwrapNullableType(invocation.TargetMethod.TypeArguments[0]);
             return ReadSequenceInputs(source, requireExact) is { } inputs ? FilterInputs(inputs, requireExact,
-                input => ReadTypeFilterMatch(new DomainCollectionProtection(types, input.Bindings, activeArrayAssignments)
+                input => ReadTypeFilterMatch(new DomainCollectionProtection(types, input.Bindings, activeIndexedAssignments)
                     .ResolveProjectionValue(input.Value!), resultType)) : null;
         }
 
@@ -1752,7 +1760,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             }
         }
 
-        return new DomainCollectionProtection(types, bindings, activeArrayAssignments);
+        return new DomainCollectionProtection(types, bindings, activeIndexedAssignments);
     }
 
     private bool ExposesOpaqueProjection(IInvocationOperation invocation, ITypeSymbol? filterType)
@@ -1957,9 +1965,25 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return elements;
     }
 
+    private bool ExposesPositionalElement(IPropertyReferenceOperation access, ITypeSymbol? filterType = null)
+    {
+        var index = access.Arguments[0].Value;
+        if (types.IsListType(access.Property.ContainingType)
+            && ExposesWrittenIndexedElement(access, access.Instance!, [index], filterType) is bool written)
+        {
+            return written;
+        }
+
+        var receiver = ResolveProjectionSource(access.Instance!);
+        return ReadPositionalInputs(receiver) is { } elements
+            ? SelectIndexedElements(elements, index).Any(element => element.ExposesCollection(filterType))
+            : (HasUnprotectedType(access.Type) && (filterType is null || ReadTypeFilterMatch(access, filterType) != false))
+                || ExposesFlattenedValues(receiver, filterType);
+    }
+
     private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null)
     {
-        if (ExposesWrittenArrayElement(access, filterType) is bool written)
+        if (ExposesWrittenIndexedElement(access, access.ArrayReference, access.Indices, filterType) is bool written)
         {
             return written;
         }
@@ -1967,7 +1991,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var source = ResolveProjectionValue(access.ArrayReference);
         if (source is IArrayCreationOperation creation)
         {
-            return creation.Initializer is { } initializer && ExposesArrayInitializer(initializer, access.Indices, 0, ExposesValue);
+            return creation.Initializer is { } initializer && ReadArrayInitializerElements(initializer, access.Indices, 0).Any(ExposesValue);
         }
 
         if (GetCollectionExpression(source) is { } literal)
@@ -1993,9 +2017,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && (filterType is null || ReadTypeFilterMatch(access, filterType) != false);
     }
 
-    private bool? ExposesWrittenArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType)
+    private bool? ExposesWrittenIndexedElement(IOperation access, IOperation instance, ImmutableArray<IOperation> indices,
+        ITypeSymbol? filterType)
     {
-        if (UnwrapPreservingConversions(access.ArrayReference) is not IParameterReferenceOperation receiver
+        if (UnwrapPreservingConversions(instance) is not IParameterReferenceOperation receiver
             || FindEnclosingSelector(access) is not { } selector)
         {
             return null;
@@ -2003,7 +2028,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var assignments = selector.Body.Descendants().OfType<IAssignmentOperation>()
             .Where(assignment => FindEnclosingSelector(assignment) == selector)
-            .Select(assignment => (Assignment: assignment, Match: MatchArrayWrite(access, receiver, assignment)))
+            .Select(assignment => (Assignment: assignment, Match: MatchIndexedWrite(indices, receiver, assignment)))
             .Where(write => write.Match != false).ToArray();
         var flow = new Lazy<ControlFlowGraph?>(() => ReadSelectorFlow(selector));
         var overwrites = new Lazy<ILookup<BasicBlock, int>>(() =>
@@ -2015,39 +2040,91 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 .ToLookup(position => position.Block, position => position.Index);
         });
 
-        foreach (var (assignment, match) in assignments.OrderByDescending(write => IsImmediateArrayReplacement(write.Assignment, access)))
+        var initiallyNonNull = new Lazy<bool>(() => HasNonNullIndexedInitializer(receiver, indices, selector)
+            && assignments.All(write => write.Assignment is ICoalesceAssignmentOperation || IsKnownNonNull(write.Assignment.Value)));
+
+        foreach (var (assignment, match) in assignments.OrderByDescending(write => IsImmediateIndexedReplacement(write.Assignment, access)))
         {
-            if (activeArrayAssignments.Contains(assignment) || !CanReachArrayRead(flow.Value, assignment, access, overwrites))
+            if (activeIndexedAssignments.Contains(assignment) || !CanReachIndexedRead(flow.Value, assignment, access, overwrites)
+                || (match == true && assignment is ICoalesceAssignmentOperation && initiallyNonNull.Value))
             {
                 continue;
             }
 
-            var analysis = new DomainCollectionProtection(types, projectedInputs, activeArrayAssignments.Add(assignment));
+            var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(assignment));
             var exposes = filterType is null ? analysis.ExposesUnprotectedCollection(assignment.Value)
                 : analysis.ExposesTypeFilteredElement(assignment.Value, filterType);
-            if (exposes || (match == true && IsImmediateArrayReplacement(assignment, access)))
+            if (exposes || (match == true && IsImmediateIndexedReplacement(assignment, access)))
             {
                 return exposes;
             }
         }
 
-        return assignments.Length != 0 && flow.Value is { } graph && !CanReachArrayReadFromEntry(graph, access, overwrites)
+        return assignments.Length != 0 && flow.Value is { } graph && !CanReachIndexedReadFromEntry(graph, access, overwrites)
             ? false : null;
     }
 
-    private static bool CanReachArrayReadFromEntry(ControlFlowGraph graph, IArrayElementReferenceOperation access,
+    private bool HasNonNullIndexedInitializer(IParameterReferenceOperation receiver, ImmutableArray<IOperation> indices,
+        IAnonymousFunctionOperation selector)
+    {
+        if (projectedInputs.GetValueOrDefault(receiver.Parameter)?.IsExact != true)
+        {
+            return false;
+        }
+
+        var source = ResolveProjectionValue(receiver);
+        var invocation = (IInvocationOperation)selector.Parent!.Parent!.Parent!;
+        if (UnwrapPreservingConversions(GetArgument(invocation, 0)) is not IArrayCreationOperation { Initializer: { } input }
+            || !input.ElementValues.Any(element => ReferenceEquals(UnwrapPreservingConversions(element), source))
+            || selector.Body.Descendants().OfType<IParameterReferenceOperation>().Any(reference =>
+                SymbolEqualityComparer.Default.Equals(reference.Parameter, receiver.Parameter)
+                && ReadIndexedAccess(reference.Parent!)?.Receiver != reference)
+            || selector.Syntax.DescendantNodes().Any(node => node is RefExpressionSyntax or ArgumentSyntax { RefKindKeyword.RawKind: not 0 }))
+        {
+            return false;
+        }
+
+        IEnumerable<IOperation>? elements = source switch
+        {
+            IArrayCreationOperation { Initializer: { } initializer } => ReadArrayInitializerElements(initializer, indices, 0),
+            IObjectCreationOperation creation when types.IsListType(creation.Constructor!.ContainingType)
+                && ReadListConstructorElements(creation) is { } values => SelectIndexedElements(values, indices[0]),
+            _ => null
+        };
+        return elements?.All(IsKnownNonNull) == true;
+    }
+
+    private bool IsKnownNonNull(IOperation value)
+    {
+        value = ResolveProjectionValue(value);
+        return value.ConstantValue.Value is not null || value is IArrayCreationOperation
+            || (value is IObjectCreationOperation creation && creation.Type!.IsReferenceType);
+    }
+
+    private static bool CanReachIndexedReadFromEntry(ControlFlowGraph graph, IOperation access,
         Lazy<ILookup<BasicBlock, int>> overwrites)
     {
         return FindFlowPositions(graph, access).Take(1).All(read =>
             read.Block.IsReachable && CanReachPosition((graph.Blocks[0], -1), read, overwrites.Value));
     }
 
-    private bool? MatchArrayWrite(IArrayElementReferenceOperation access, IParameterReferenceOperation receiver, IAssignmentOperation assignment)
+    private bool? MatchIndexedWrite(ImmutableArray<IOperation> indices, IParameterReferenceOperation receiver, IAssignmentOperation assignment)
     {
-        return assignment.Target is IArrayElementReferenceOperation target
-            && UnwrapPreservingConversions(target.ArrayReference) is IParameterReferenceOperation array
-            && SymbolEqualityComparer.Default.Equals(array.Parameter, receiver.Parameter)
-            ? MatchArrayIndices(access.Indices, target.Indices) : false;
+        return ReadIndexedAccess(assignment.Target) is { } target
+            && UnwrapPreservingConversions(target.Receiver) is IParameterReferenceOperation parameter
+            && SymbolEqualityComparer.Default.Equals(parameter.Parameter, receiver.Parameter)
+            ? MatchIndices(indices, target.Indices) : false;
+    }
+
+    private (IOperation Receiver, ImmutableArray<IOperation> Indices)? ReadIndexedAccess(IOperation operation)
+    {
+        return operation switch
+        {
+            IArrayElementReferenceOperation array => (array.ArrayReference, array.Indices),
+            IPropertyReferenceOperation { Property.IsIndexer: true } property when types.IsListType(property.Property.ContainingType) =>
+                (property.Instance!, [property.Arguments[0].Value]),
+            _ => null
+        };
     }
 
     private static ControlFlowGraph? ReadSelectorFlow(IAnonymousFunctionOperation selector)
@@ -2090,7 +2167,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return operation.ChildOperations.SelectMany(child => ReadEvaluationOperations(child)).Append(operation);
     }
 
-    private static bool CanReachArrayRead(ControlFlowGraph? graph, IAssignmentOperation assignment, IArrayElementReferenceOperation access,
+    private static bool CanReachIndexedRead(ControlFlowGraph? graph, IAssignmentOperation assignment, IOperation access,
         Lazy<ILookup<BasicBlock, int>> overwrites)
     {
         var precedes = assignment.Syntax.Span.End <= access.Syntax.SpanStart;
@@ -2162,7 +2239,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return null;
     }
 
-    private bool? MatchArrayIndices(ImmutableArray<IOperation> left, ImmutableArray<IOperation> right)
+    private bool? MatchIndices(ImmutableArray<IOperation> left, ImmutableArray<IOperation> right)
     {
         var known = true;
         foreach (var (read, written) in left.Zip(right, (read, written) => (read, written)))
@@ -2182,7 +2259,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return known ? true : null;
     }
 
-    private static bool IsImmediateArrayReplacement(IAssignmentOperation assignment, IArrayElementReferenceOperation access)
+    private static bool IsImmediateIndexedReplacement(IAssignmentOperation assignment, IOperation access)
     {
         var parent = access.Parent;
         while (parent is IConversionOperation conversion && PreservesValue(conversion))
@@ -2196,13 +2273,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && block.Operations.IndexOf(returned) == block.Operations.IndexOf(statement) + 1;
     }
 
-    private bool ExposesArrayInitializer(
-        IArrayInitializerOperation initializer, ImmutableArray<IOperation> indices, int dimension, Func<IOperation, bool> exposes)
+    private IEnumerable<IOperation> ReadArrayInitializerElements(
+        IArrayInitializerOperation initializer, ImmutableArray<IOperation> indices, int dimension)
     {
-        return SelectIndexedElements(initializer.ElementValues, indices[dimension]).Any(element =>
+        return SelectIndexedElements(initializer.ElementValues, indices[dimension]).SelectMany(element =>
             element is IArrayInitializerOperation nested && dimension + 1 < indices.Length
-                ? ExposesArrayInitializer(nested, indices, dimension + 1, exposes)
-                : exposes(element));
+                ? ReadArrayInitializerElements(nested, indices, dimension + 1) : [element]);
     }
 
     private IEnumerable<T> SelectIndexedElements<T>(IReadOnlyList<T> values, IOperation index)
