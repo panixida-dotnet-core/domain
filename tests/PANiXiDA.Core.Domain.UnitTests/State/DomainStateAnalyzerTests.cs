@@ -1091,6 +1091,21 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public object Get() => new object[] { _items, 1 }.Distinct().First();", true)]
     [InlineData("public object Get(IEnumerable<object> values) => values.Append(_items).Distinct().First();", true)]
     [InlineData("public ImmutableArray<int> Get() => new object[] { _items }.Distinct().OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<int> Get() => new object[] { _items }.Select(item => new Tuple<object>(item).Item1).OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<CustomResult> Get() => new object[] { _items }.Select(item => new Tuple<object>(item).Item1).OfType<CustomResult>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items }.Select(item => new Tuple<object>(item).Item1).OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<int> Get() => new object[] { _items }.Select(item => (item, 0).Item1).OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<Tuple<object>> Get() => new object[] { _items }.Select(item => Tuple.Create(1, 2, 3, 4, 5, 6, 7, item).Rest).OfType<Tuple<object>>().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { 1, _items }.DistinctBy(_ => 0).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items, 1 }.DistinctBy(_ => 0).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { 1, _items }.DistinctBy(_ => 0, comparer: null).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { 1, _items }.DistinctBy(_ => 0, EqualityComparer<int>.Default).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(IEqualityComparer<int> comparer) => new object[] { 1, _items }.DistinctBy(_ => 0, comparer).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { 1, _items }.DistinctBy(value => value).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { 1, _items }.DistinctBy(_ => (string?)null).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(Func<object, int> selector) => new object[] { 1, _items }.DistinctBy(selector).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { 1, _items }.DistinctBy(Key).ToImmutableArray(); private int Key(object value) => 0;", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { 1, _items }.DistinctBy(value => { var key = value; return key; }).ToImmutableArray();", true)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""
