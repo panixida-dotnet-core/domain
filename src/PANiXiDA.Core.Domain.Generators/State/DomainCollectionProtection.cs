@@ -42,6 +42,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         public IOperation? PossibleValue => value;
 
+        public bool IsExact => exact;
+
         public bool ExposesCollection() => exposesCollection();
 
         public bool ExposesFilteredCollection(ITypeSymbol type) => exposesFilteredCollection(type);
@@ -103,8 +105,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
             IArrayElementReferenceOperation element => ExposesArrayElement(element),
-            IParameterReferenceOperation reference => projectedInputs.TryGetValue(reference.Parameter, out var input)
-                ? input.ExposesCollection() : HasUnprotectedType(reference.Type),
+            IParameterReferenceOperation reference => ExposesParameter(reference),
             IFieldReferenceOperation field => ExposesField(field),
             IPropertyReferenceOperation property => ExposesProperty(property),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
@@ -113,6 +114,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICollectionExpressionOperation collection => ExposesCollectionExpression(collection),
             _ => HasUnprotectedType(operation.Type)
         };
+    }
+
+    private bool ExposesParameter(IParameterReferenceOperation reference)
+    {
+        var input = projectedInputs.GetValueOrDefault(reference.Parameter);
+        return input?.ExposesCollection() == true || (input?.IsExact != true && HasUnprotectedType(reference.Type));
     }
 
     private bool ExposesField(IFieldReferenceOperation field)
@@ -283,9 +290,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 : HasUnprotectedType(property.Type) || ExposesCopiedElements(receiver);
         }
 
-        return IsDictionaryType(type) && ReadDictionaryEntries(receiver) is { } known
-            ? ExposesDictionaryValue(known.Entries, known.DefaultComparer, index)
-            : null;
+        if (IsDictionaryType(type) && ReadDictionaryEntries(receiver) is { } known)
+        {
+            return ExposesDictionaryValue(known.Entries, known.DefaultComparer, index);
+        }
+
+        return UnwrapPreservingConversions(receiver) is IInvocationOperation invocation
+            && types.IsDictionaryProjection(invocation.TargetMethod)
+            ? ExposesDictionaryProjection(invocation, keys: false, selectedKey: index) : null;
     }
 
     private IEnumerable<IOperation> ReadKnownPropertyValues(IPropertyReferenceOperation property)
@@ -666,27 +678,58 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ? ExposesDictionaryProjection(invocation, name == "Keys", filterType) : null;
     }
 
-    private bool ExposesDictionaryProjection(IInvocationOperation invocation, bool? keys = null, ITypeSymbol? filterType = null)
+    private bool ExposesDictionaryProjection(IInvocationOperation invocation, bool? keys = null, ITypeSymbol? filterType = null,
+        IOperation? selectedKey = null)
     {
         var source = GetArgument(invocation, 0);
         var elements = ReadListElements(source);
         var members = ((INamedTypeSymbol)invocation.Type!).TypeArguments;
-        return (keys is not false && ExposesMember(GetArgument(invocation, 1), members[0]))
+        var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
+        var key = selectedKey is not null && UsesDefaultKeyEquality(invocation)
+            ? ReadBoundConstant(selectedKey, ReadProjectionConstant) : null;
+        return (keys is not false && ExposesMember(keySelector, members[0]))
             || (keys is not true && ExposesValue());
 
         bool ExposesValue()
         {
             var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
-            return argument is null ? ExposesFlattenedValues(source, filterType) : ExposesMember(argument.Value, members[1]);
+            if (argument is not null)
+            {
+                return ExposesMember(ReadProjectionSelector(argument.Value), members[1]);
+            }
+
+            return ExposesForProjectionInputs(source, elements, input => CanSelect(input) && (filterType is null
+                ? input.ExposesCollection() : input.ExposesFilteredCollection(filterType)));
         }
 
-        bool ExposesMember(IOperation operation, ITypeSymbol resultType)
+        bool ExposesMember(ProjectionSelector? selector, ITypeSymbol resultType)
         {
-            var selector = ReadProjectionSelector(operation);
-            return ExposesForProjectionInputs(source, elements, input => selector is null
+            return ExposesForProjectionInputs(source, elements, input => CanSelect(input) && (selector is null
                 ? ExposesOpaqueProjection(invocation, resultType, filterType)
-                : BindProjection(selector, input).ExposesProjectionValues(selector, filterType));
+                : BindProjection(selector, input).ExposesProjectionValues(selector, filterType)));
         }
+
+        bool CanSelect(ProjectionInput input)
+        {
+            return key is not { } requested || keySelector is null || MatchesProjectedKey(keySelector, input, requested);
+        }
+    }
+
+    private bool UsesDefaultKeyEquality(IInvocationOperation invocation)
+    {
+        return invocation.TargetMethod.Name != "ToImmutableSortedDictionary"
+            && invocation.Arguments.Where(argument => argument.Parameter!.Name is "keyComparer" or "comparer")
+                .All(argument => ReadBoundConstant(argument.Value, ReadProjectionConstant) is { Value: null }
+                    || UnwrapPreservingConversions(argument.Value) is IPropertyReferenceOperation property
+                        && types.IsDefaultComparer(property.Property));
+    }
+
+    private bool MatchesProjectedKey(ProjectionSelector selector, ProjectionInput input, BoundConstant requested)
+    {
+        var projected = BindProjection(selector, input);
+        return projected.ReadProjectionValues(selector).Any(value =>
+            ReadBoundConstant(value, projected.ReadProjectionConstant) is not { } candidate
+            || (SymbolEqualityComparer.Default.Equals(candidate.Type, requested.Type) && Equals(candidate.Value, requested.Value)));
     }
 
     private static IEnumerable<IOperation> ReadDictionaryViewElements(
@@ -1032,7 +1075,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             IPropertyReferenceOperation view when ExposesProjectedDictionaryView(view, resultType) is bool exposes => exposes,
             IParameterReferenceOperation parameter when ReadPossibleProjectionSource(parameter) is { } possible =>
-                ExposesTypeFilteredSource(possible, resultType),
+                ExposesTypeFilteredSource(possible, resultType) || types.GetCollectionElements(parameter.Type)
+                    .Any(element => ExposesOpaqueProjection(parameter, element, resultType)),
             IConversionOperation { OperatorMethod: null } conversion => ExposesTypeFilteredSource(conversion.Operand, resultType),
             IConditionalOperation conditional => ExposesTypeFilteredSource(conditional.WhenTrue, resultType)
                 || ExposesTypeFilteredSource(conditional.WhenFalse!, resultType),
@@ -1086,7 +1130,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         element = UnwrapPreservingConversions(ResolveConditionalAccess(element));
         if (element is IParameterReferenceOperation parameter && projectedInputs.TryGetValue(parameter.Parameter, out var input))
         {
-            return input.ExposesFilteredCollection(resultType);
+            return input.ExposesFilteredCollection(resultType) || (!input.IsExact && HasUnprotectedType(parameter.Type)
+                && ReadTypeFilterMatch(parameter, resultType) != false);
         }
 
         IEnumerable<IOperation> resolved = element switch
@@ -1374,9 +1419,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ExposesOpaqueProjection(invocation, invocation.TargetMethod.TypeArguments.Last(), filterType);
     }
 
-    private bool ExposesOpaqueProjection(IInvocationOperation invocation, ITypeSymbol resultType, ITypeSymbol? filterType)
+    private bool ExposesOpaqueProjection(IOperation operation, ITypeSymbol resultType, ITypeSymbol? filterType)
     {
-        var compilation = (CSharpCompilation)invocation.SemanticModel!.Compilation;
+        var compilation = (CSharpCompilation)operation.SemanticModel!.Compilation;
         return types.ContainsUnprotectedCollection(resultType)
             && (filterType is null || IsTypeFilterConversion(compilation.ClassifyConversion(resultType, filterType)));
     }
@@ -2040,7 +2085,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return source switch
         {
             IParameterReferenceOperation parameter when ReadPossibleProjectionSource(parameter) is { } possible =>
-                ExposesCopiedElements(possible),
+                ExposesCopiedElements(possible) || ExposesCollectionElements(parameter),
             IConditionalOperation conditional => ExposesCopiedElements(conditional.WhenTrue)
                 || ExposesCopiedElements(conditional.WhenFalse!),
             ICoalesceOperation coalesce => ExposesCopiedElements(coalesce.Value) || ExposesCopiedElements(coalesce.WhenNull),
