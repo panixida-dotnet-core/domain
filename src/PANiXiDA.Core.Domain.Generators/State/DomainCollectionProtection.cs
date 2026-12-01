@@ -844,6 +844,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             };
         }
 
+        if (IsSelect(method))
+        {
+            return ReadSelectOutputs(invocation, requireSingle: true);
+        }
+
         if (types.IsEnumerableElementAddition(method))
         {
             return ReadAddedElements(invocation);
@@ -1420,13 +1425,61 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesForProjectionInputs(IOperation source, List<IOperation>? elements, Func<ProjectionInput, bool> exposes)
     {
-        if (IsKnownEmpty(UnwrapPreservingConversions(ResolveProjectionSource(source))))
+        if (IsKnownEmpty(ResolveProjectionValue(source)))
         {
             return false;
         }
 
-        elements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : null;
+        elements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : ReadPossibleSelectOutputs(source);
         return elements is null ? exposes(CreateProjectionInput(source)) : elements.Any(element => exposes(CreateExactProjectionInput(element)));
+    }
+
+    private bool IsSelect(IMethodSymbol method)
+    {
+        return method.Name == nameof(Enumerable.Select) && types.IsEnumerableProjection(method);
+    }
+
+    private List<IOperation>? ReadPossibleSelectOutputs(IOperation source)
+    {
+        return ResolveProjectionValue(source) is IInvocationOperation invocation && IsSelect(invocation.TargetMethod)
+            ? ReadSelectOutputs(invocation, requireSingle: false) : null;
+    }
+
+    private List<IOperation>? ReadSelectOutputs(IInvocationOperation invocation, bool requireSingle)
+    {
+        var source = GetArgument(invocation, 0);
+        var elements = ReadListElements(source) ?? (requireSingle ? null : ReadPossibleSelectOutputs(source));
+        if (elements is null or { Count: 0 })
+        {
+            return elements;
+        }
+
+        if (ReadProjectionSelector(GetArgument(invocation, 1)) is not { } selector)
+        {
+            return null;
+        }
+
+        var results = new List<IOperation>();
+        foreach (var element in elements)
+        {
+            var projected = BindProjection(selector, CreateExactProjectionInput(element));
+            var alternatives = projected.ReadProjectionValues(selector).Select(projected.ResolveProjectionValue).ToArray();
+            if (alternatives.Length == 0 || (requireSingle && alternatives.Length != 1)
+                || alternatives.Any(value => ReferencesSelectorParameter(value, selector)))
+            {
+                return null;
+            }
+
+            results.AddRange(alternatives);
+        }
+
+        return results;
+    }
+
+    private static bool ReferencesSelectorParameter(IOperation value, ProjectionSelector selector)
+    {
+        return value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference =>
+            SymbolEqualityComparer.Default.Equals(reference.Parameter.ContainingSymbol, selector.Operation.Symbol));
     }
 
     private ProjectionInput CreateExactProjectionInput(IOperation element)
@@ -1515,6 +1568,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && input.Value is { } value)
         {
             operation = ResolveConditionalAccess(value);
+        }
+
+        return operation;
+    }
+
+    private IOperation ResolveProjectionValue(IOperation operation)
+    {
+        operation = ResolveProjectionSource(operation);
+        while (operation is IConversionOperation conversion && PreservesValue(conversion))
+        {
+            operation = ResolveProjectionSource(conversion.Operand);
         }
 
         return operation;
@@ -1652,7 +1716,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null)
     {
-        var source = ResolveProjectionSource(access.ArrayReference);
+        var source = ResolveProjectionValue(access.ArrayReference);
         if (source is IArrayCreationOperation creation)
         {
             return creation.Initializer is { } initializer && ExposesArrayInitializer(initializer, access.Indices, 0, ExposesValue);
@@ -1662,13 +1726,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             return literal.Elements.Any(element => element is ISpreadOperation)
                 ? ExposesFlattenedValues(literal, filterType)
-                : SelectIndexedElements(literal.Elements, ResolveProjectionSource(access.Indices[0])).Any(ExposesValue);
+                : SelectIndexedElements(literal.Elements, access.Indices[0]).Any(ExposesValue);
         }
 
         if (source is IInvocationOperation invocation && IsCollectionCopy(invocation.TargetMethod))
         {
             return ReadCollectionCopy(invocation) is { } elements
-                ? SelectIndexedElements(elements, ResolveProjectionSource(access.Indices[0])).Any(ExposesValue)
+                ? SelectIndexedElements(elements, access.Indices[0]).Any(ExposesValue)
                 : ExposesAccessType() || ExposesFlattenedValues(GetCollectionCopySource(invocation), filterType);
         }
 
@@ -1684,14 +1748,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesArrayInitializer(
         IArrayInitializerOperation initializer, ImmutableArray<IOperation> indices, int dimension, Func<IOperation, bool> exposes)
     {
-        return SelectIndexedElements(initializer.ElementValues, ResolveProjectionSource(indices[dimension])).Any(element =>
+        return SelectIndexedElements(initializer.ElementValues, indices[dimension]).Any(element =>
             element is IArrayInitializerOperation nested && dimension + 1 < indices.Length
                 ? ExposesArrayInitializer(nested, indices, dimension + 1, exposes)
                 : exposes(element));
     }
 
-    private static IEnumerable<IOperation> SelectIndexedElements(IReadOnlyList<IOperation> values, IOperation index)
+    private IEnumerable<IOperation> SelectIndexedElements(IReadOnlyList<IOperation> values, IOperation index)
     {
+        index = ResolveProjectionValue(index);
         if (!index.ConstantValue.HasValue)
         {
             return ReadIndexPosition(index, values.Count) is long known ? SelectPosition(values, known) : values;
