@@ -45,6 +45,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         public bool ExposesFilteredCollection(ITypeSymbol type) => exposesFilteredCollection(type);
     }
 
+    private sealed class ProjectionSelector(IAnonymousFunctionOperation operation, ImmutableArray<ISymbol> writtenVariables)
+    {
+        public IAnonymousFunctionOperation Operation { get; } = operation;
+
+        public ImmutableArray<ISymbol> WrittenVariables { get; } = writtenVariables;
+    }
+
     private readonly struct BoundConstant(object? value, ITypeSymbol? type)
     {
         public object? Value { get; } = value;
@@ -1241,10 +1248,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return ExposesForProjectionInputs(source, sourceElements, input =>
-            BindProjection(selector.Symbol.Parameters[0], input).ExposesProjectionValues(selector, filterType));
+            BindProjection(selector, input).ExposesProjectionValues(selector, filterType));
     }
 
-    private bool ExposesFlattenedProjection(IInvocationOperation invocation, IAnonymousFunctionOperation? collectionSelector,
+    private bool ExposesFlattenedProjection(IInvocationOperation invocation, ProjectionSelector? collectionSelector,
         IOperation source, List<IOperation>? sourceElements, ITypeSymbol? filterType)
     {
         var returnsFlattened = invocation.TargetMethod.Parameters.Length == 2;
@@ -1258,7 +1265,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         bool ExposesValues(ProjectionInput outer)
         {
-            var projected = collectionSelector is null ? this : BindProjection(collectionSelector.Symbol.Parameters[0], outer);
+            var projected = collectionSelector is null ? this : BindProjection(collectionSelector, outer);
             var sequences = collectionSelector is null ? [] : projected.ReadProjectionValues(collectionSelector).ToArray();
             if (returnsFlattened)
             {
@@ -1269,8 +1276,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
     }
 
-    private bool ExposesFlattenedResult(IInvocationOperation invocation, IAnonymousFunctionOperation? collectionSelector,
-        IAnonymousFunctionOperation? resultSelector, IOperation[] sequences, ProjectionInput outer,
+    private bool ExposesFlattenedResult(IInvocationOperation invocation, ProjectionSelector? collectionSelector,
+        ProjectionSelector? resultSelector, IOperation[] sequences, ProjectionInput outer,
         ITypeSymbol? filterType)
     {
         if (resultSelector is null)
@@ -1279,11 +1286,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 && sequences.Any(sequence => !IsKnownEmpty(sequence) && ReadListElements(sequence) is not { Count: 0 });
         }
 
-        var projected = BindProjection(resultSelector.Symbol.Parameters[0], outer);
         return collectionSelector is null
-            ? projected.ExposesProjectionValues(resultSelector, filterType)
+            ? BindProjection(resultSelector, outer).ExposesProjectionValues(resultSelector, filterType)
             : sequences.Any(sequence => ExposesForProjectionInputs(sequence, ReadListElements(sequence), item =>
-                projected.BindProjection(resultSelector.Symbol.Parameters[1], item).ExposesProjectionValues(resultSelector, filterType)));
+                BindProjection(resultSelector, outer, item).ExposesProjectionValues(resultSelector, filterType)));
     }
 
     private bool ExposesForProjectionInputs(IOperation source, List<IOperation>? elements, Func<ProjectionInput, bool> exposes)
@@ -1304,9 +1310,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return new ProjectionInput(() => ExposesCopiedElements(source), type => ExposesTypeFilteredSource(source, type));
     }
 
-    private DomainCollectionProtection BindProjection(IParameterSymbol parameter, ProjectionInput input)
+    private DomainCollectionProtection BindProjection(ProjectionSelector selector, ProjectionInput input, ProjectionInput? item = null)
     {
-        return new DomainCollectionProtection(types, projectedInputs.SetItem(parameter, input));
+        var parameters = selector.Operation.Symbol.Parameters;
+        var bindings = projectedInputs.SetItem(parameters[0], input);
+        if (item is not null)
+        {
+            bindings = bindings.SetItem(parameters[1], item);
+        }
+
+        return new DomainCollectionProtection(types, bindings.RemoveRange(selector.WrittenVariables));
     }
 
     private bool ExposesOpaqueProjection(IInvocationOperation invocation, ITypeSymbol? filterType)
@@ -1317,7 +1330,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && (filterType is null || IsTypeFilterConversion(compilation.ClassifyConversion(resultType, filterType)));
     }
 
-    private bool ExposesProjectionValues(IAnonymousFunctionOperation selector, ITypeSymbol? filterType)
+    private bool ExposesProjectionValues(ProjectionSelector selector, ITypeSymbol? filterType)
     {
         return ReadProjectionValues(selector).Any(value => filterType is null ? ExposesUnprotectedCollection(value)
             : ExposesTypeFilteredElement(value, filterType));
@@ -1328,15 +1341,24 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return filterType is null ? ExposesCopiedElements(sequence) : ExposesTypeFilteredSource(sequence, filterType);
     }
 
-    private static IAnonymousFunctionOperation? ReadProjectionSelector(IInvocationOperation invocation, int ordinal)
+    private static ProjectionSelector? ReadProjectionSelector(IInvocationOperation invocation, int ordinal)
     {
-        return GetArgument(invocation, ordinal) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation selector }
-            ? selector : null;
+        if (GetArgument(invocation, ordinal) is not IDelegateCreationOperation { Target: IAnonymousFunctionOperation selector })
+        {
+            return null;
+        }
+
+        var syntax = selector.Body.Syntax;
+        var model = selector.SemanticModel!;
+        var flow = syntax is ExpressionSyntax expression
+            ? model.AnalyzeDataFlow(expression)
+            : model.AnalyzeDataFlow((StatementSyntax)syntax);
+        return new ProjectionSelector(selector, flow!.WrittenInside);
     }
 
-    private IEnumerable<IOperation> ReadProjectionValues(IAnonymousFunctionOperation selector)
+    private IEnumerable<IOperation> ReadProjectionValues(ProjectionSelector selector)
     {
-        return ReadSelectorValues(selector.Body).SelectMany(value => ReadValueAlternatives(value, ReadProjectionConstant));
+        return ReadSelectorValues(selector.Operation.Body).SelectMany(value => ReadValueAlternatives(value, ReadProjectionConstant));
     }
 
     private BoundConstant? ReadProjectionConstant(IParameterSymbol parameter)
