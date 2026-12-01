@@ -1825,6 +1825,12 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableArray<(int, object)> Get() => new[] { 0 }.Select(_ => { var original = (0, (object)1); original.Item2 = _items; var copy = original; copy.Item1 = 2; return copy; }).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<(int, object)> Get() => new[] { 0 }.Select(_ => { var original = (0, ((object)_items, 0)); original.Item2.Item1 = 1; var copy = original.Item2; copy.Item2 = 2; return (copy.Item2, copy.Item1); }).ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<(int, (int, object))> Get() { var outside = (1, (object)2); return new[] { 0 }.Select(_ => { var pair = (0, outside); pair.Item1 = 1; return pair; }).ToImmutableArray(); }", false)]
+    [InlineData("public ImmutableArray<(long, object)> Get() => new[] { 0 }.Select(_ => { var original = (0, (object)_items); (long, object) copy = original; copy.Item2 = 1; return copy; }).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<(long, object)> Get() => new[] { 0 }.Select(_ => { var original = (0, (object)_items); (long, object) copy = original; copy.Item1 = 1; return copy; }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<(long, (long, object))> Get() => new[] { 0 }.Select(_ => { var original = (0, (0, (object)_items)); (long, (long, object)) copy = original; copy.Item2.Item2 = 1; return copy; }).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<(long, object)> Get() => new[] { 0 }.Select(_ => { var original = (0, (0, (object)_items)); (long, object) copy = original; copy.Item2 = 1; return copy; }).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<(long, object)> Get() => new[] { 0 }.Select(_ => { var original = (0, (0, (object)_items)); (long, object) copy = original; copy.Item1 = 1; return copy; }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<(int, object)> Get() => new[] { 0 }.Select(_ => { var original = (new Metric(0), (object)1); (int, object) copy = original; copy.Item2 = 2; return copy; }).ToImmutableArray(); public readonly record struct Metric(int Value) { public static implicit operator int(Metric metric) => metric.Value; }", false)]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.SelectMany(_ => { var values = new object[] { _items }; values[0] = 1; return values; }).ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(_ => { var index = 0; var values = new object[] { 1 }; values[index] = 2; return (object)index; }).ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(_ => { var count = 0; count++; return (object)count; }).ToImmutableArray();", false)]
@@ -1967,6 +1973,31 @@ public sealed class DomainStateAnalyzerTests
         var diagnostics = await AnalyzeAsync(CreateCompilation(source));
 
         Assert.True(reports == diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"), member);
+    }
+
+    [Theory(DisplayName = "Only reaching updates are expanded in a chain of tuple assignments")]
+    [InlineData("1", false)]
+    [InlineData("_items", true)]
+    public async Task Analyze_Should_OnlyExpandReachingUpdates_When_TupleAssignmentsReadEarlierValues(string initialValue, bool reports)
+    {
+        var updates = string.Join(Environment.NewLine, Enumerable.Repeat("pair = keep ? pair : (0, (object)1);", 16));
+        var source = $$"""
+            public sealed class Model : IEntity
+            {
+                private readonly List<Id> _items = [];
+
+                public ImmutableArray<(int, object)> Get(bool keep) => new[] { 0 }.Select(_ =>
+                {
+                    var pair = (0, (object){{initialValue}});
+                    {{updates}}
+                    return pair;
+                }).ToImmutableArray();
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(CreateCompilation(source));
+
+        Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"));
     }
 
     [Theory(DisplayName = "Exposed out and ref parameter assignments are checked for collection protection")]

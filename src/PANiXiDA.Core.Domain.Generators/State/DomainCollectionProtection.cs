@@ -233,6 +233,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         IEnumerable<TuplePayload> ReadReachingPayloads(IOperation value, ImmutableArray<string> origin, ISimpleAssignmentOperation? write)
         {
+            if (!ReachesRead(origin, write))
+            {
+                return [];
+            }
+
             var analysis = write is null ? this : new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(write));
             return analysis.ReadTuplePayloads(value, origin).Where(leaf => ReachesRead(leaf.Path, write));
         }
@@ -298,11 +303,30 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return tuple.Elements.SelectMany((element, index) => ReadTuplePayloads(element, path.Add(GetTupleFieldName(fields[index]))));
         }
 
+        if (GetTupleConversion(value) is { } conversion && value.Type is { IsTupleType: true } target
+            && IsStandardTupleConversion(value.SemanticModel!.Compilation, conversion.Operand.Type!, target))
+        {
+            return ReadTuplePayloads(conversion.Operand, path);
+        }
+
         var isTupleReference = value is ILocalReferenceOperation { Local.Type.IsTupleType: true }
             or IFieldReferenceOperation { Field.Type.IsTupleType: true };
         return isTupleReference && ReadSelectorTuplePayloads(value) is { } captured
             ? captured.Select(leaf => new TuplePayload(path.AddRange(leaf.Path), leaf.Value, leaf.Analysis))
             : [new TuplePayload(path, value, this)];
+    }
+
+    private static bool IsStandardTupleConversion(Compilation compilation, ITypeSymbol source, ITypeSymbol target)
+    {
+        if (source.IsTupleType && target.IsTupleType)
+        {
+            var sourceFields = ((INamedTypeSymbol)source).TupleElements;
+            var targetFields = ((INamedTypeSymbol)target).TupleElements;
+            return sourceFields.Zip(targetFields,
+                (from, to) => IsStandardTupleConversion(compilation, from.Type, to.Type)).All(element => element);
+        }
+
+        return !compilation.ClassifyCommonConversion(source, target).IsUserDefined;
     }
 
     private ITypeSymbol GetTupleProjectionType(IFieldReferenceOperation field)
