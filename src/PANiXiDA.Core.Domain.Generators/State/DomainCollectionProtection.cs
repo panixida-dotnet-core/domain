@@ -347,10 +347,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         IOperation? value;
-        if (property.Instance is { } pair && types.IsKeyValuePair(property.Property.ContainingType))
+        if (property.Instance is not null && types.IsKeyValuePair(property.Property.ContainingType))
         {
-            var ordinal = property.Property.Name == "Key" ? 0 : 1;
-            value = ReadKeyValuePairMember(pair, ordinal);
+            value = ReadKeyValuePairMember(property);
         }
         else
         {
@@ -452,9 +451,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return SymbolEqualityComparer.Default.Equals(left.OriginalDefinition, right.OriginalDefinition);
     }
 
-    private IOperation? ReadKeyValuePairMember(IOperation receiver, int ordinal)
+    private IOperation? ReadKeyValuePairMember(IPropertyReferenceOperation property)
     {
-        return FindArgumentValue(ReadKeyValuePairArguments(receiver), ordinal);
+        var ordinal = property.Property.Name == "Key" ? 0 : 1;
+        return FindArgumentValue(ReadKeyValuePairArguments(property.Instance!), ordinal);
     }
 
     private ImmutableArray<IArgumentOperation> ReadKeyValuePairArguments(IOperation receiver)
@@ -468,6 +468,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IConversionOperation { OperatorMethod: null } conversion => ReadKeyValuePairArguments(conversion.Operand),
             IPropertyReferenceOperation { Property.Name: "Value", Property.ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable =>
                 ReadKeyValuePairArguments(nullable.Instance!),
+            IPropertyReferenceOperation property when types.IsKeyValuePair(property.Property.ContainingType)
+                && ReadKeyValuePairMember(property) is { } member => ReadKeyValuePairArguments(member),
             _ => []
         };
     }
