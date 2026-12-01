@@ -100,13 +100,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         public List<DictionaryEntry> AddedEntries { get; } = addedEntries;
     }
 
-    private readonly struct DictionaryEntry(IOperation key, IOperation value, bool replacesEarlierValue = true)
+    private readonly struct DictionaryEntry(IOperation key, IOperation value, bool replacesEarlierValue = true, bool keyMayBeAbsent = false)
     {
         public IOperation Key { get; } = key;
 
         public IOperation Value { get; } = value;
 
         public bool ReplacesEarlierValue { get; } = replacesEarlierValue;
+
+        public bool KeyMayBeAbsent { get; } = keyMayBeAbsent;
     }
 
     private readonly struct BoundConstant(object? value, ITypeSymbol? type)
@@ -691,7 +693,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private List<DictionaryEntry> ReadDictionaryReplacementCandidates(IInvocationOperation update, List<DictionaryEntry> entries)
     {
         return update.TargetMethod.Name is SetItem or SetItems && MayRetainDictionaryValue(update.Instance!)
-            ? [.. entries.Select(entry => new DictionaryEntry(entry.Key, entry.Value, replacesEarlierValue: false))] : entries;
+            ? [.. entries.Select(entry => new DictionaryEntry(entry.Key, entry.Value, replacesEarlierValue: false, entry.KeyMayBeAbsent))] : entries;
     }
 
     private bool MayRetainDictionaryValue(IOperation source)
@@ -728,13 +730,20 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (defaultComparer)
         {
-            var keys = new HashSet<BoundConstant>(entries.Select(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant))
+            var keys = new HashSet<BoundConstant>(entries.Where(entry => !entry.KeyMayBeAbsent)
+                .Select(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant))
                 .OfType<BoundConstant>());
             RemoveShadowedDictionaryEntries(updates, keys);
         }
 
+        var position = entries.FindLastIndex(entry => entry.KeyMayBeAbsent) + 1;
+        if (position != 0)
+        {
+            updates = [.. updates.Select(entry => new DictionaryEntry(entry.Key, entry.Value, replacesEarlierValue: false, entry.KeyMayBeAbsent))];
+        }
+
         updates.Reverse();
-        entries.InsertRange(0, updates);
+        entries.InsertRange(position, updates);
     }
 
     private void RemoveShadowedDictionaryEntries(List<DictionaryEntry> entries, HashSet<BoundConstant> existingKeys)
@@ -750,26 +759,38 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return;
         }
 
-        var removed = new HashSet<BoundConstant>(ReadRemovedDictionaryKeys(invocation));
-        entries.RemoveAll(entry => ReadConstantKey(entry.Key) is { } key
-            && removed.Contains(new BoundConstant(key.Value, key.Type)));
+        var (keys, complete) = ReadRemovedDictionaryKeys(invocation);
+        RemoveShadowedDictionaryEntries(entries, keys);
+        if (!complete)
+        {
+            MarkPotentialDictionaryRemovals(entries);
+        }
     }
 
-    private IEnumerable<BoundConstant> ReadRemovedDictionaryKeys(IInvocationOperation invocation)
+    private static void MarkPotentialDictionaryRemovals(List<DictionaryEntry> entries)
+    {
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var entry = entries[index];
+            entries[index] = new DictionaryEntry(entry.Key, entry.Value, entry.ReplacesEarlierValue, keyMayBeAbsent: true);
+        }
+    }
+
+    private (HashSet<BoundConstant> Keys, bool Complete) ReadRemovedDictionaryKeys(IInvocationOperation invocation)
     {
         var argument = GetArgument(invocation, 0);
         if (invocation.TargetMethod.Name == Remove)
         {
-            return ReadBoundConstant(argument, ReadProjectionConstant) is { } key ? [key] : [];
+            return ReadBoundConstant(argument, ReadProjectionConstant) is { } key ? ([key], true) : ([], false);
         }
 
         if (ReadIndexedSequenceSnapshot(argument) is not { TracksContents: true } snapshot)
         {
-            return [];
+            return ([], false);
         }
 
-        return snapshot.Elements.Select((element, index) => ReadGuaranteedIndexedConstant(index, element, snapshot.Stages))
-            .OfType<BoundConstant>();
+        var keys = snapshot.Elements.Select((element, index) => ReadGuaranteedIndexedConstant(index, element, snapshot.Stages)).ToArray();
+        return (new HashSet<BoundConstant>(keys.OfType<BoundConstant>()), keys.All(key => key.HasValue));
     }
 
     private (List<IOperation> Elements, ImmutableArray<IndexedMutation>[] Stages, bool TracksContents)? ReadIndexedSequenceSnapshot(IOperation argument)
@@ -866,13 +887,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             if (dictionary.Entries.Count <= 1)
             {
+                keysKnown = dictionary.Entries.All(entry => !entry.KeyMayBeAbsent);
                 return dictionary.Entries;
             }
 
             if (dictionary.DefaultComparer)
             {
                 var candidates = ReadRetainedDictionaryEntries(dictionary.Entries, defaultComparer: true).Reverse().ToList();
-                keysKnown = candidates.All(entry => entry.ReplacesEarlierValue);
+                keysKnown = candidates.All(entry => entry.ReplacesEarlierValue && !entry.KeyMayBeAbsent);
                 return candidates;
             }
 
@@ -1023,16 +1045,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         var changes = ReadProjectedDictionaryChanges(updates, ref matchesKeys);
         var excluded = new HashSet<BoundConstant>();
-        var retained = new List<(bool Adds, List<DictionaryEntry> Entries)>();
+        var retained = new List<(bool Adds, List<DictionaryEntry>? Entries)>();
         foreach (var (update, entries) in changes)
         {
             if (entries is null)
             {
-                if (matchesKeys)
-                {
-                    excluded.UnionWith(ReadRemovedDictionaryKeys(update));
-                }
-
+                RetainProjectedDictionaryRemoval(update, matchesKeys, excluded, retained);
                 continue;
             }
 
@@ -1046,6 +1064,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var added = new List<DictionaryEntry>();
         foreach (var (adds, entries) in Enumerable.Reverse(retained))
         {
+            if (entries is null)
+            {
+                originalKeys.Clear();
+                MarkPotentialDictionaryRemovals(added);
+                continue;
+            }
+
             if (adds)
             {
                 RemoveShadowedDictionaryEntries(entries, originalKeys);
@@ -1055,6 +1080,22 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return new DictionaryProjection(invocation, matchesKeys, excluded, added);
+    }
+
+    private void RetainProjectedDictionaryRemoval(IInvocationOperation update, bool matchesKeys, HashSet<BoundConstant> excluded,
+        List<(bool Adds, List<DictionaryEntry>? Entries)> retained)
+    {
+        if (!matchesKeys)
+        {
+            return;
+        }
+
+        var (keys, complete) = ReadRemovedDictionaryKeys(update);
+        excluded.UnionWith(keys);
+        if (!complete)
+        {
+            retained.Add((false, null));
+        }
     }
 
     private HashSet<BoundConstant> ReadGuaranteedDictionaryKeys(IInvocationOperation invocation, HashSet<BoundConstant> excluded)
@@ -1082,10 +1123,22 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private List<ProjectionInput>? ReadGuaranteedDictionaryInputs(IOperation source)
     {
+        if (!IsStableDictionarySequence(ResolveProjectionValue(source)))
+        {
+            return null;
+        }
+
         var canUseSource = ReadProjectedIndexedSnapshot(source) is { } snapshot
             ? snapshot.TracksContents && snapshot.Stages.Length == 0
             : projectedInputs.Count == 0 || !source.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(IsBoundCollection);
         return canUseSource ? ReadSequenceInputs(source, requireExact: true) : null;
+    }
+
+    private bool IsStableDictionarySequence(IOperation source)
+    {
+        return source is IArrayCreationOperation || GetCollectionExpression(source) is not null
+            || source is IObjectCreationOperation creation && types.IsListType(creation.Constructor!.ContainingType)
+                && creation.Arguments.All(argument => argument.Parameter!.Type.SpecialType == SpecialType.System_Int32);
     }
 
     private bool IsBoundCollection(IParameterReferenceOperation reference)
