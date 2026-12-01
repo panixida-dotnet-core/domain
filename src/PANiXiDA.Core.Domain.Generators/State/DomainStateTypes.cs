@@ -303,8 +303,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
 
     internal bool IsEnumerableProjection(IMethodSymbol method)
     {
-        return (method.Name == nameof(Enumerable.Select)
-            || (method.Name == nameof(Enumerable.SelectMany) && method.Parameters.Length == 2))
+        return (method.Name is nameof(Enumerable.Select) or nameof(Enumerable.SelectMany))
             && (Matches(method.ContainingType, enumerableMethods) || Matches(method.ContainingType, immutableArrayMethods));
     }
 

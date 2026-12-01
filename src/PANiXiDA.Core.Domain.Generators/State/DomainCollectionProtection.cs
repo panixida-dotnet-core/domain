@@ -353,7 +353,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [assigned];
         }
 
-        return creation.Arguments.Where(argument => GetPositionalProperties(argument).Any(property => SameProperty(property, member)))
+        var constants = ReadArgumentConstants(creation.Arguments);
+        return creation.Arguments.Where(argument => GetPositionalProperties(argument, constants).Any(property => SameProperty(property, member)))
             .Select(argument => argument.Value);
     }
 
@@ -1221,44 +1222,116 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return false;
         }
 
-        if (GetArgument(invocation, 1) is not IDelegateCreationOperation { Target: IAnonymousFunctionOperation selector })
-        {
-            var resultType = invocation.TargetMethod.TypeArguments[1];
-            var compilation = (CSharpCompilation)invocation.SemanticModel!.Compilation;
-            return types.ContainsUnprotectedCollection(resultType)
-                && (filterType is null || IsTypeFilterConversion(compilation.ClassifyConversion(resultType, filterType)));
-        }
-
-        var input = new ProjectionInput(() => ExposesCopiedElements(source), type => ExposesTypeFilteredSource(source, type));
-        var parameter = selector.Symbol.Parameters[0];
-        var values = ReadSelectorValues(selector.Body).SelectMany(ReadValueAlternatives);
+        var selector = ReadProjectionSelector(invocation, 1);
         if (invocation.TargetMethod.Name == nameof(Enumerable.SelectMany))
         {
-            return ExposesFlattenedSelector(source, sourceElements, parameter, values, input, filterType);
+            return ExposesFlattenedProjection(invocation, selector, source, sourceElements, filterType);
         }
 
-        var projected = new DomainCollectionProtection(types, projectedInputs.SetItem(parameter, input));
-        return values
-            .Any(value => filterType is null
-                ? projected.ExposesUnprotectedCollection(value)
-                : projected.ExposesTypeFilteredElement(value, filterType));
+        if (selector is null)
+        {
+            return ExposesOpaqueProjection(invocation, filterType);
+        }
+
+        var projected = BindProjection(selector.Symbol.Parameters[0], CreateProjectionInput(source));
+        return projected.ExposesProjectionValues(ReadProjectionValues(selector), filterType);
     }
 
-    private bool ExposesFlattenedSelector(IOperation source, List<IOperation>? sourceElements, IParameterSymbol parameter,
-        IEnumerable<IOperation> values, ProjectionInput input, ITypeSymbol? filterType)
+    private bool ExposesFlattenedProjection(IInvocationOperation invocation, IAnonymousFunctionOperation? collectionSelector,
+        IOperation source, List<IOperation>? sourceElements, ITypeSymbol? filterType)
     {
-        var sequences = values.ToArray();
-        sourceElements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : null;
-        return sourceElements is null ? ExposesValues(input) : sourceElements.Any(element =>
-            ExposesValues(new ProjectionInput(() => ExposesUnprotectedCollection(element),
-                type => ExposesTypeFilteredElement(element, type), element)));
-
-        bool ExposesValues(ProjectionInput binding)
+        var returnsFlattened = invocation.TargetMethod.Parameters.Length == 2;
+        var resultSelector = returnsFlattened ? null : ReadProjectionSelector(invocation, 2);
+        if (collectionSelector is null && resultSelector is null)
         {
-            var projected = new DomainCollectionProtection(types, projectedInputs.SetItem(parameter, binding));
-            return sequences.Any(value => filterType is null ? projected.ExposesCopiedElements(value)
-                : projected.ExposesTypeFilteredSource(value, filterType));
+            return ExposesOpaqueProjection(invocation, filterType);
         }
+
+        var sequences = collectionSelector is null ? [] : ReadProjectionValues(collectionSelector).ToArray();
+        var resultValues = resultSelector is null ? [] : ReadProjectionValues(resultSelector).ToArray();
+        return ExposesForProjectionInputs(source, sourceElements, ExposesValues);
+
+        bool ExposesValues(ProjectionInput outer)
+        {
+            var projected = collectionSelector is null ? this : BindProjection(collectionSelector.Symbol.Parameters[0], outer);
+            if (returnsFlattened)
+            {
+                return sequences.Any(value => projected.ExposesFlattenedValues(value, filterType));
+            }
+
+            return projected.ExposesFlattenedResult(invocation, collectionSelector, resultSelector, sequences, resultValues, outer,
+                filterType);
+        }
+    }
+
+    private bool ExposesFlattenedResult(IInvocationOperation invocation, IAnonymousFunctionOperation? collectionSelector,
+        IAnonymousFunctionOperation? resultSelector, IOperation[] sequences, IOperation[] resultValues, ProjectionInput outer,
+        ITypeSymbol? filterType)
+    {
+        if (resultSelector is null)
+        {
+            return ExposesOpaqueProjection(invocation, filterType)
+                && sequences.Any(sequence => !IsKnownEmpty(sequence) && ReadListElements(sequence) is not { Count: 0 });
+        }
+
+        var projected = BindProjection(resultSelector.Symbol.Parameters[0], outer);
+        return collectionSelector is null
+            ? projected.ExposesProjectionValues(resultValues, filterType)
+            : sequences.Any(sequence => ExposesForProjectionInputs(sequence, ReadListElements(sequence), item =>
+                projected.BindProjection(resultSelector.Symbol.Parameters[1], item).ExposesProjectionValues(resultValues, filterType)));
+    }
+
+    private bool ExposesForProjectionInputs(IOperation source, List<IOperation>? elements, Func<ProjectionInput, bool> exposes)
+    {
+        if (IsKnownEmpty(UnwrapPreservingConversions(ResolveProjectionSource(source))))
+        {
+            return false;
+        }
+
+        elements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : null;
+        return elements is null ? exposes(CreateProjectionInput(source)) : elements.Any(element =>
+            exposes(new ProjectionInput(() => ExposesUnprotectedCollection(element),
+                type => ExposesTypeFilteredElement(element, type), element)));
+    }
+
+    private ProjectionInput CreateProjectionInput(IOperation source)
+    {
+        return new ProjectionInput(() => ExposesCopiedElements(source), type => ExposesTypeFilteredSource(source, type));
+    }
+
+    private DomainCollectionProtection BindProjection(IParameterSymbol parameter, ProjectionInput input)
+    {
+        return new DomainCollectionProtection(types, projectedInputs.SetItem(parameter, input));
+    }
+
+    private bool ExposesOpaqueProjection(IInvocationOperation invocation, ITypeSymbol? filterType)
+    {
+        var resultType = invocation.TargetMethod.TypeArguments.Last();
+        var compilation = (CSharpCompilation)invocation.SemanticModel!.Compilation;
+        return types.ContainsUnprotectedCollection(resultType)
+            && (filterType is null || IsTypeFilterConversion(compilation.ClassifyConversion(resultType, filterType)));
+    }
+
+    private bool ExposesProjectionValues(IEnumerable<IOperation> values, ITypeSymbol? filterType)
+    {
+        return values.Any(value => filterType is null ? ExposesUnprotectedCollection(value)
+            : ExposesTypeFilteredElement(value, filterType));
+    }
+
+    private bool ExposesFlattenedValues(IOperation sequence, ITypeSymbol? filterType)
+    {
+        return filterType is null ? ExposesCopiedElements(sequence) : ExposesTypeFilteredSource(sequence, filterType);
+    }
+
+    private static IAnonymousFunctionOperation? ReadProjectionSelector(IInvocationOperation invocation, int ordinal)
+    {
+        return GetArgument(invocation, ordinal) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation selector }
+            ? selector : null;
+    }
+
+    private static IEnumerable<IOperation> ReadProjectionValues(IAnonymousFunctionOperation selector)
+    {
+        return ReadSelectorValues(selector.Body).SelectMany(value => ReadValueAlternatives(value));
     }
 
     private IOperation ResolveProjectionSource(IOperation operation)
@@ -1283,29 +1356,55 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         };
     }
 
-    private static IEnumerable<IOperation> ReadValueAlternatives(IOperation value)
+    private static IEnumerable<IOperation> ReadValueAlternatives(IOperation value,
+        ImmutableDictionary<ISymbol, Optional<object?>>? constants = null)
     {
         return value switch
         {
-            IConversionOperation conversion when PreservesValue(conversion) => ReadValueAlternatives(conversion.Operand),
-            IConditionalOperation { Condition.ConstantValue.Value: bool selected } conditional =>
-                ReadValueAlternatives(selected ? conditional.WhenTrue : conditional.WhenFalse!),
-            IConditionalOperation conditional => ReadValueAlternatives(conditional.WhenTrue).Concat(ReadValueAlternatives(conditional.WhenFalse!)),
-            ICoalesceOperation coalesce => ReadCoalescedValues(coalesce),
-            ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => ReadValueAlternatives(arm.Value)),
+            IConversionOperation conversion when PreservesValue(conversion) => ReadValueAlternatives(conversion.Operand, constants),
+            IConditionalOperation conditional => ReadConditionalValues(conditional, constants),
+            ICoalesceOperation coalesce => ReadCoalescedValues(coalesce, constants),
+            ISwitchExpressionOperation choice => choice.Arms.SelectMany(arm => ReadValueAlternatives(arm.Value, constants)),
             _ => [value]
         };
     }
 
-    private static IEnumerable<IOperation> ReadCoalescedValues(ICoalesceOperation coalesce)
+    private static IEnumerable<IOperation> ReadConditionalValues(IConditionalOperation conditional,
+        ImmutableDictionary<ISymbol, Optional<object?>>? constants)
     {
-        var left = UnwrapPreservingConversions(coalesce.Value);
-        if (left.ConstantValue is { HasValue: true } constant)
+        if (ReadBoundConstant(conditional.Condition, constants).Value is bool selected)
         {
-            return ReadValueAlternatives(constant.Value is null ? coalesce.WhenNull : left);
+            return ReadValueAlternatives(selected ? conditional.WhenTrue : conditional.WhenFalse!, constants);
         }
 
-        return ReadValueAlternatives(left).Concat(ReadValueAlternatives(coalesce.WhenNull));
+        return ReadValueAlternatives(conditional.WhenTrue, constants).Concat(ReadValueAlternatives(conditional.WhenFalse!, constants));
+    }
+
+    private static IEnumerable<IOperation> ReadCoalescedValues(ICoalesceOperation coalesce,
+        ImmutableDictionary<ISymbol, Optional<object?>>? constants)
+    {
+        var left = coalesce.Value;
+        if (ReadBoundConstant(left, constants) is { HasValue: true } constant)
+        {
+            return ReadValueAlternatives(constant.Value is null ? coalesce.WhenNull : left, constants);
+        }
+
+        return ReadValueAlternatives(left, constants).Concat(ReadValueAlternatives(coalesce.WhenNull, constants));
+    }
+
+    private static Optional<object?> ReadBoundConstant(IOperation value, ImmutableDictionary<ISymbol, Optional<object?>>? constants)
+    {
+        value = UnwrapPreservingConversions(value);
+        return value is IParameterReferenceOperation reference && constants is not null
+            && constants.TryGetValue(reference.Parameter.OriginalDefinition, out var constant) ? constant : value.ConstantValue;
+    }
+
+    private static ImmutableDictionary<ISymbol, Optional<object?>> ReadArgumentConstants(ImmutableArray<IArgumentOperation> arguments,
+        ImmutableDictionary<ISymbol, Optional<object?>>? constants = null)
+    {
+        return arguments.Where(argument => argument.Parameter is not null).ToImmutableDictionary(
+            argument => (ISymbol)argument.Parameter!.OriginalDefinition,
+            argument => ReadBoundConstant(argument.Value, constants), SymbolEqualityComparer.Default);
     }
 
     private static bool PreservesValue(IConversionOperation conversion)
@@ -2348,14 +2447,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var overwritten = WithAssignedMembers(replaced, creation.Initializer);
+        var constants = ReadArgumentConstants(creation.Arguments);
         if (HasUnprotectedType(type)
-            && (types.ContainsMutableCollection(type) || HasUnknownRecordMembers(type, creation.Arguments, overwritten)))
+            && (types.ContainsMutableCollection(type) || HasUnknownRecordMembers(type,
+                creation.Arguments.SelectMany(argument => GetPositionalProperties(argument, constants)), overwritten)))
         {
             return true;
         }
 
         var hasErasedArguments = DomainStateTypes.GetTypeArguments(type).Any(types.HasErasedType);
-        return creation.Arguments.Any(argument => ExposesRecordArgument(argument, overwritten, hasErasedArguments));
+        return creation.Arguments.Any(argument => ExposesRecordArgument(argument, constants, overwritten, hasErasedArguments));
     }
 
     private bool ExposesTupleCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
@@ -2372,9 +2473,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private bool HasUnknownRecordMembers(
-        ITypeSymbol type, ImmutableArray<IArgumentOperation> arguments, ImmutableHashSet<ISymbol> overwritten)
+        ITypeSymbol type, IEnumerable<IPropertySymbol> properties, ImmutableHashSet<ISymbol> overwritten)
     {
-        var known = overwritten.Concat(arguments.SelectMany(GetPositionalProperties))
+        var known = overwritten.Concat(properties)
             .Select(member => member.OriginalDefinition).ToImmutableHashSet(SymbolEqualityComparer.Default);
         if (known.IsEmpty)
         {
@@ -2402,21 +2503,24 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return false;
     }
 
-    private bool ExposesRecordArgument(IArgumentOperation argument, ImmutableHashSet<ISymbol> replaced, bool hasErasedArguments)
+    private bool ExposesRecordArgument(IArgumentOperation argument, ImmutableDictionary<ISymbol, Optional<object?>> constants,
+        ImmutableHashSet<ISymbol> replaced, bool hasErasedArguments)
     {
-        var properties = GetPositionalProperties(argument).ToArray();
+        var properties = GetPositionalProperties(argument, constants).ToArray();
         return properties.Length == 0
             ? hasErasedArguments && ExposesErasedArgument(argument)
             : properties.Any(property => !replaced.OfType<IPropertySymbol>().Any(member => SameProperty(member, property)))
                 && ExposesUnprotectedCollection(argument.Value);
     }
 
-    private static IEnumerable<IPropertySymbol> GetPositionalProperties(IArgumentOperation argument)
+    private static IEnumerable<IPropertySymbol> GetPositionalProperties(IArgumentOperation argument,
+        ImmutableDictionary<ISymbol, Optional<object?>> constants)
     {
-        return GetPositionalProperties(argument.Parameter, argument.SemanticModel!.Compilation);
+        return GetPositionalProperties(argument.Parameter, argument.SemanticModel!.Compilation, constants);
     }
 
-    private static IEnumerable<IPropertySymbol> GetPositionalProperties(IParameterSymbol? parameter, Compilation compilation)
+    private static IEnumerable<IPropertySymbol> GetPositionalProperties(IParameterSymbol? parameter, Compilation compilation,
+        ImmutableDictionary<ISymbol, Optional<object?>> constants)
     {
         if (parameter is null)
         {
@@ -2428,10 +2532,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return parameter.ContainingType.GetMembers(parameter.Name).OfType<IPropertySymbol>()
             .Where(property => property.DeclaringSyntaxReferences.Any(reference =>
                 declarations.Contains((reference.SyntaxTree, reference.Span))))
-            .Concat(GetForwardedPositionalProperties(parameter, compilation));
+            .Concat(GetForwardedPositionalProperties(parameter, compilation, constants));
     }
 
-    private static IEnumerable<IPropertySymbol> GetForwardedPositionalProperties(IParameterSymbol parameter, Compilation compilation)
+    private static IEnumerable<IPropertySymbol> GetForwardedPositionalProperties(IParameterSymbol parameter, Compilation compilation,
+        ImmutableDictionary<ISymbol, Optional<object?>> constants)
     {
         var record = parameter.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax())
             .OfType<ParameterSyntax>().SelectMany(syntax => syntax.Ancestors().Take(2))
@@ -2442,11 +2547,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var model = compilation.GetSemanticModel(initializer.SyntaxTree);
-        return model.GetOperation(initializer) is IInvocationOperation invocation
-            ? invocation.Arguments.Where(argument => ReadValueAlternatives(argument.Value).OfType<IParameterReferenceOperation>()
-                    .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Parameter.OriginalDefinition, parameter.OriginalDefinition)))
-                .SelectMany(argument => GetPositionalProperties(argument.Parameter, compilation))
-            : [];
+        if (model.GetOperation(initializer) is not IInvocationOperation invocation)
+        {
+            return [];
+        }
+
+        var baseConstants = ReadArgumentConstants(invocation.Arguments, constants);
+        return invocation.Arguments.Where(argument => ReadValueAlternatives(argument.Value, constants).OfType<IParameterReferenceOperation>()
+                .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Parameter.OriginalDefinition, parameter.OriginalDefinition)))
+            .SelectMany(argument => GetPositionalProperties(argument.Parameter, compilation, baseConstants));
     }
 
     private static ImmutableHashSet<ISymbol> WithAssignedMembers(
