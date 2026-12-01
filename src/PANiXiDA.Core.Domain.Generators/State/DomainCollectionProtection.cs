@@ -19,6 +19,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private const string RemoveRange = nameof(ImmutableList<>.RemoveRange);
     private const string GetRange = nameof(ImmutableList<>.GetRange);
     private const string Slice = nameof(ReadOnlySpan<>.Slice);
+    private const int TupleRestOrdinal = 7;
 
     private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
     private static readonly ImmutableDictionary<ISymbol, ProjectionInput> NoProjectionInputs =
@@ -307,12 +308,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ExposesUnprotectedCollection(value);
     }
 
-    private bool? ExposesSelectorTuple(IOperation read)
+    private bool? ExposesSelectorTuple(IOperation read, ITypeSymbol? filterType = null)
     {
         bool? exposes = null;
         foreach (var leaf in ReadSelectorTuplePayloads(read) ?? [])
         {
-            if (leaf.ExposesCollection())
+            if (ExposesTuplePayload(read, leaf, filterType))
             {
                 return true;
             }
@@ -321,6 +322,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return exposes;
+    }
+
+    private static bool ExposesTuplePayload(IOperation read, TuplePayload leaf, ITypeSymbol? filterType)
+    {
+        if (filterType is null)
+        {
+            return leaf.ExposesCollection();
+        }
+
+        if (!read.Type!.IsTupleType && leaf.Path.IsEmpty && leaf.KnownExposure is null)
+        {
+            return leaf.Analysis.ExposesTypeFilteredElement(leaf.Value, filterType);
+        }
+
+        return !IsScalar(filterType) && ReadTypeFilterMatch(read, filterType) != false && leaf.ExposesCollection();
     }
 
     private IEnumerable<TuplePayload>? ReadSelectorTuplePayloads(IOperation read, TupleSnapshots? snapshots = null)
@@ -499,12 +515,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (value is IObjectCreationOperation { Type: INamedTypeSymbol { IsTupleType: true } tupleType } creation)
         {
-            var elements = ReadTupleConstructorElements(creation);
             return tupleType.TupleElements.SelectMany((field, index) => ReadConstructorField(GetTupleFieldName(field), index));
 
             IEnumerable<TuplePayload> ReadConstructorField(string name, int index)
             {
-                var member = ReadTupleInitializerElement(creation, name) ?? elements.ElementAtOrDefault(index);
+                var member = ReadTupleConstructionElement(creation, name, index);
                 return member is null ? [] : ReadTuplePayloads(member, path.Add(name), snapshots);
             }
         }
@@ -606,6 +621,29 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         return creation.Initializer?.Initializers.OfType<ISimpleAssignmentOperation>().LastOrDefault(assignment =>
             assignment.Target is IFieldReferenceOperation target && GetTupleFieldName(target.Field) == name)?.Value;
+    }
+
+    private IOperation? ReadTupleConstructionElement(IObjectCreationOperation creation, string name, int ordinal)
+    {
+        if (ordinal < TupleRestOrdinal)
+        {
+            return ReadTupleInitializerElement(creation, name) ?? FindArgumentValue(creation.Arguments, ordinal);
+        }
+
+        var rest = ReadTupleInitializerElement(creation, "Rest") ?? FindArgumentValue(creation.Arguments, TupleRestOrdinal);
+        return rest is null ? null : ReadTupleRestElement(rest, ordinal - TupleRestOrdinal);
+    }
+
+    private IOperation? ReadTupleRestElement(IOperation rest, int ordinal)
+    {
+        var value = UnwrapTupleConversions(ResolveSelectorLocal(rest));
+        if (value is IObjectCreationOperation creation)
+        {
+            return ReadTupleConstructionElement(creation, $"Item{ordinal + 1}", ordinal);
+        }
+
+        var elements = ReadTupleElements(value);
+        return elements.IsDefault ? ordinal == 0 ? value : null : elements.ElementAtOrDefault(ordinal);
     }
 
     private ImmutableArray<IOperation> ReadTupleElements(IOperation value)
@@ -2295,6 +2333,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (element is ICoalesceAssignmentOperation coalescing)
         {
             return ExposesCoalescingAssignment(coalescing, resultType);
+        }
+
+        if (ExposesSelectorTuple(element, resultType) is { } exposesTuple)
+        {
+            return exposesTuple;
         }
 
         if (element is IParameterReferenceOperation parameter && projectedInputs.TryGetValue(parameter.Parameter, out var input))
