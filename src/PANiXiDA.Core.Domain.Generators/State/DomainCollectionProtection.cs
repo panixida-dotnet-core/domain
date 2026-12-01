@@ -16,6 +16,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private const string Slice = nameof(ReadOnlySpan<>.Slice);
 
     private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
+    private static readonly ImmutableDictionary<ISymbol, ProjectionInput> NoProjectionInputs =
+        ImmutableDictionary.Create<ISymbol, ProjectionInput>(SymbolEqualityComparer.Default);
     private static readonly ImmutableArray<string> ReferenceTupleMemberNames =
         ["Item1", "Item2", "Item3", "Item4", "Item5", "Item6", "Item7", "Rest"];
 
@@ -36,7 +38,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     };
 
     private sealed class ProjectionInput(Func<bool> exposesCollection, Func<ITypeSymbol, bool> exposesFilteredCollection,
-        IOperation? value = null, bool exact = true)
+        IOperation? value = null, bool exact = true, ImmutableDictionary<ISymbol, ProjectionInput>? bindings = null)
     {
         public IOperation? Value => exact ? value : null;
 
@@ -44,11 +46,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         public bool IsExact => exact;
 
+        public ImmutableDictionary<ISymbol, ProjectionInput> Bindings { get; } = bindings ?? NoProjectionInputs;
+
         public bool ExposesCollection() => exposesCollection();
 
         public bool ExposesFilteredCollection(ITypeSymbol type) => exposesFilteredCollection(type);
 
-        public ProjectionInput WithoutExactValue() => new(exposesCollection, exposesFilteredCollection, value, exact: false);
+        public ProjectionInput WithoutExactValue() => new(exposesCollection, exposesFilteredCollection, value, exact: false, Bindings);
     }
 
     private sealed class ProjectionSelector(IAnonymousFunctionOperation operation, ImmutableArray<ISymbol> writtenVariables)
@@ -65,8 +69,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         public ITypeSymbol? Type { get; } = type;
     }
 
-    private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs =
-        ImmutableDictionary.Create<ISymbol, ProjectionInput>(SymbolEqualityComparer.Default);
+    private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs = NoProjectionInputs;
 
     private DomainCollectionProtection(DomainStateTypes types, ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs)
         : this(types)
@@ -846,7 +849,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (IsSelect(method))
         {
-            return ReadSelectOutputs(invocation, requireSingle: true);
+            return ReadSelectElements(invocation);
         }
 
         if (types.IsEnumerableElementAddition(method))
@@ -1430,8 +1433,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return false;
         }
 
-        elements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : ReadPossibleSelectOutputs(source);
-        return elements is null ? exposes(CreateProjectionInput(source)) : elements.Any(element => exposes(CreateExactProjectionInput(element)));
+        elements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : null;
+        return elements is not null ? elements.Any(element => exposes(CreateExactProjectionInput(element)))
+            : ReadSelectSourceInputs(source, requireSingle: false)?.Any(exposes) ?? exposes(CreateProjectionInput(source));
     }
 
     private bool IsSelect(IMethodSymbol method)
@@ -1439,19 +1443,25 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return method.Name == nameof(Enumerable.Select) && types.IsEnumerableProjection(method);
     }
 
-    private List<IOperation>? ReadPossibleSelectOutputs(IOperation source)
+    private List<ProjectionInput>? ReadSelectSourceInputs(IOperation source, bool requireSingle)
     {
         return ResolveProjectionValue(source) is IInvocationOperation invocation && IsSelect(invocation.TargetMethod)
-            ? ReadSelectOutputs(invocation, requireSingle: false) : null;
+            ? ReadSelectInputs(invocation, requireSingle) : ReadListElements(source)?.Select(CreateExactProjectionInput).ToList();
     }
 
-    private List<IOperation>? ReadSelectOutputs(IInvocationOperation invocation, bool requireSingle)
+    private List<IOperation>? ReadSelectElements(IInvocationOperation invocation)
+    {
+        var inputs = ReadSelectInputs(invocation, requireSingle: true);
+        return inputs is null || inputs.Any(RequiresAdditionalBinding) ? null : inputs.Select(input => input.Value!).ToList();
+    }
+
+    private List<ProjectionInput>? ReadSelectInputs(IInvocationOperation invocation, bool requireSingle)
     {
         var source = GetArgument(invocation, 0);
-        var elements = ReadListElements(source) ?? (requireSingle ? null : ReadPossibleSelectOutputs(source));
-        if (elements is null or { Count: 0 })
+        var inputs = ReadSelectSourceInputs(source, requireSingle);
+        if (inputs is null or { Count: 0 })
         {
-            return elements;
+            return inputs;
         }
 
         if (ReadProjectionSelector(GetArgument(invocation, 1)) is not { } selector)
@@ -1459,32 +1469,32 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        var results = new List<IOperation>();
-        foreach (var element in elements)
+        var results = new List<ProjectionInput>();
+        foreach (var input in inputs)
         {
-            var projected = BindProjection(selector, CreateExactProjectionInput(element));
-            var alternatives = projected.ReadProjectionValues(selector).Select(projected.ResolveProjectionValue).ToArray();
-            if (alternatives.Length == 0 || (requireSingle && alternatives.Length != 1)
-                || alternatives.Any(value => ReferencesSelectorParameter(value, selector)))
+            var projected = BindProjection(selector, input);
+            var alternatives = projected.ReadProjectionValues(selector).Select(projected.ResolveProjectionValue).Distinct().ToArray();
+            if (alternatives.Length == 0 || (requireSingle && alternatives.Length != 1))
             {
                 return null;
             }
 
-            results.AddRange(alternatives);
+            results.AddRange(alternatives.Select(projected.CreateExactProjectionInput));
         }
 
         return results;
     }
 
-    private static bool ReferencesSelectorParameter(IOperation value, ProjectionSelector selector)
+    private bool RequiresAdditionalBinding(ProjectionInput input)
     {
-        return value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference =>
-            SymbolEqualityComparer.Default.Equals(reference.Parameter.ContainingSymbol, selector.Operation.Symbol));
+        return input.Value!.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(reference =>
+            !ReferenceEquals(input.Bindings.GetValueOrDefault(reference.Parameter), projectedInputs.GetValueOrDefault(reference.Parameter)));
     }
 
     private ProjectionInput CreateExactProjectionInput(IOperation element)
     {
-        return new ProjectionInput(() => ExposesUnprotectedCollection(element), type => ExposesTypeFilteredElement(element, type), element);
+        return new ProjectionInput(() => ExposesUnprotectedCollection(element), type => ExposesTypeFilteredElement(element, type),
+            element, bindings: projectedInputs);
     }
 
     private ProjectionInput CreateProjectionInput(IOperation source)
@@ -1495,10 +1505,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private DomainCollectionProtection BindProjection(ProjectionSelector selector, ProjectionInput input, ProjectionInput? item = null)
     {
         var parameters = selector.Operation.Symbol.Parameters;
-        var bindings = projectedInputs.SetItem(parameters[0], input);
+        var bindings = projectedInputs.SetItems(input.Bindings).SetItem(parameters[0], input);
         if (item is not null)
         {
-            bindings = bindings.SetItem(parameters[1], item);
+            bindings = bindings.SetItems(item.Bindings).SetItem(parameters[1], item);
         }
 
         foreach (var variable in selector.WrittenVariables)
