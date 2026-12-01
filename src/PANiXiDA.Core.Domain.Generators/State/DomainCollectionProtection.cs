@@ -635,7 +635,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return known;
         }
 
-        if (invocation.TargetMethod.Name == SetItems && invocation.Arguments.Length == 1
+        if (invocation.TargetMethod.Name is AddRange or SetItems && invocation.Arguments.Length == 1
             && ReadDictionaryEntries(instance) is { } originalEntries
             && ReadDictionaryCopySource(invocation.Arguments[0].Value, out var updateKeysKnown) is { } updates)
         {
