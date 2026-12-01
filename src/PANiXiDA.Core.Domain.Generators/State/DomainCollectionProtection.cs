@@ -169,6 +169,55 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             (branch?.Destination?.Ordinal ?? int.MaxValue) > source.Ordinal;
     }
 
+    private sealed class TupleReachability(IOperation read, List<(ImmutableArray<string> Path, IAssignmentOperation Assignment)> writes,
+        TupleSelectorFlow flow, HashSet<IAssignmentOperation> nonNullCoalesces)
+    {
+        private readonly Dictionary<(string Path, IAssignmentOperation? Write, bool ClearsNull), bool> reachability = [];
+
+        public bool ReachesRead(ImmutableArray<string> leaf, IAssignmentOperation? write, bool clearsNull = false)
+        {
+            var key = (string.Join(".", leaf), write, clearsNull);
+            if (reachability.TryGetValue(key, out var known))
+            {
+                return known;
+            }
+
+            var overwrites = new Lazy<ILookup<BasicBlock, int>>(() => writes
+                .SelectMany(candidate => OverwritePositions(candidate, leaf, clearsNull)).ToLookup(position => position.Block, position => position.Index));
+            var reaches = write is null ? CanReachIndexedReadFromEntry(flow.Graph, read, overwrites, flow.FindPositions)
+                : CanReachIndexedRead(flow.Graph, write, read, overwrites, flow.FindPositions);
+            reachability.Add(key, reaches);
+            return reaches;
+        }
+
+        public IEnumerable<TuplePayload> RetainReachingPayloads(IEnumerable<TuplePayload> payloads, IAssignmentOperation? write)
+        {
+            foreach (var leaf in payloads.Where(leaf => ReachesRead(leaf.Path, write)))
+            {
+                if (nonNullCoalesces.Count == 0 || leaf.IsKnownNonNull() || ReachesRead(leaf.Path, write, clearsNull: true))
+                {
+                    yield return leaf;
+                }
+                else if (!leaf.IsKnownNull())
+                {
+                    yield return leaf.WithoutNull();
+                }
+            }
+        }
+
+        private IEnumerable<(BasicBlock Block, int Index)> OverwritePositions(
+            (ImmutableArray<string> Path, IAssignmentOperation Assignment) candidate, ImmutableArray<string> leaf, bool clearsNull)
+        {
+            if (candidate.Assignment is ISimpleAssignmentOperation && leaf.AsSpan().StartsWith(candidate.Path.AsSpan()))
+            {
+                return flow.FindPositions(candidate.Assignment);
+            }
+
+            return clearsNull && nonNullCoalesces.Contains(candidate.Assignment) && leaf.AsSpan().SequenceEqual(candidate.Path.AsSpan())
+                ? flow.FindPositions(candidate.Assignment.Target) : [];
+        }
+    }
+
     private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs = NoProjectionInputs;
     private readonly ImmutableHashSet<IOperation> activeIndexedAssignments = [];
 
@@ -280,10 +329,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return cached;
         }
 
-        var flow = selectorFlow.Graph;
         var nonNullCoalesces = new HashSet<IAssignmentOperation>(writes.Select(write => write.Assignment).OfType<ICoalesceAssignmentOperation>()
             .Where(write => write.Syntax.Span.End <= read.Syntax.SpanStart && IsKnownNonNullTupleValue(write.Value)));
-        var reachability = new Dictionary<(string Path, IAssignmentOperation? Write, bool ClearsNull), bool>();
+        var reachability = new TupleReachability(read, writes, selectorFlow, nonNullCoalesces);
         var payloads = ReadReachingPayloads(initializer, [], write: null)
             .Concat(writes.Where(write => !activeIndexedAssignments.Contains(write.Assignment))
                 .SelectMany(write => ReadReachingPayloads(write.Assignment.Value, write.Path, write.Assignment)))
@@ -301,9 +349,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         IEnumerable<TuplePayload> ReadReachingPayloads(IOperation value, ImmutableArray<string> origin, IAssignmentOperation? write)
         {
-            if (!ReachesRead(origin, write))
+            if (!reachability.ReachesRead(origin, write))
             {
-                yield break;
+                return [];
             }
 
             var analysis = write is null ? this : new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(write));
@@ -311,48 +359,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 && analysis.ReadTupleSnapshot(write.Target, origin, initializer, writes, selectorFlow, snapshots).ToArray() is { Length: > 0 } previous
                 && previous.All(leaf => leaf.IsKnownNonNull()))
             {
-                yield break;
+                return [];
             }
 
-            foreach (var leaf in analysis.ReadTuplePayloads(value, origin, snapshots).Where(leaf => ReachesRead(leaf.Path, write)))
-            {
-                if (nonNullCoalesces.Count == 0 || leaf.IsKnownNonNull() || ReachesRead(leaf.Path, write, clearsNull: true))
-                {
-                    yield return leaf;
-                }
-                else if (!leaf.IsKnownNull())
-                {
-                    yield return leaf.WithoutNull();
-                }
-            }
-        }
-
-        bool ReachesRead(ImmutableArray<string> leaf, IAssignmentOperation? write, bool clearsNull = false)
-        {
-            var key = (string.Join(".", leaf), write, clearsNull);
-            if (reachability.TryGetValue(key, out var known))
-            {
-                return known;
-            }
-
-            var overwrites = new Lazy<ILookup<BasicBlock, int>>(() => writes
-                .SelectMany(candidate => OverwritePositions(candidate, leaf, clearsNull)).ToLookup(position => position.Block, position => position.Index));
-            var reaches = write is null ? CanReachIndexedReadFromEntry(flow, read, overwrites, selectorFlow.FindPositions)
-                : CanReachIndexedRead(flow, write, read, overwrites, selectorFlow.FindPositions);
-            reachability.Add(key, reaches);
-            return reaches;
-        }
-
-        IEnumerable<(BasicBlock Block, int Index)> OverwritePositions((ImmutableArray<string> Path, IAssignmentOperation Assignment) candidate,
-            ImmutableArray<string> leaf, bool clearsNull)
-        {
-            if (candidate.Assignment is ISimpleAssignmentOperation && leaf.AsSpan().StartsWith(candidate.Path.AsSpan()))
-            {
-                return selectorFlow.FindPositions(candidate.Assignment);
-            }
-
-            return clearsNull && nonNullCoalesces.Contains(candidate.Assignment) && leaf.AsSpan().SequenceEqual(candidate.Path.AsSpan())
-                ? selectorFlow.FindPositions(candidate.Assignment.Target) : [];
+            return reachability.RetainReachingPayloads(analysis.ReadTuplePayloads(value, origin, snapshots), write);
         }
     }
 
