@@ -569,9 +569,20 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private IEnumerable<TuplePayload> ReadOpaqueTupleFields(IOperation value, ITypeSymbol type, ImmutableArray<string> path)
     {
-        return type.IsTupleType
-            ? ((INamedTypeSymbol)type).TupleElements.SelectMany(field => ReadOpaqueTupleFields(value, field.Type, path.Add(GetTupleFieldName(field))))
-            : [new TuplePayload(path, value, this, HasUnprotectedType(type))];
+        var exposesErasedPayload = value is IInvocationOperation invocation && ExposesErasedPayload(type, invocation.Arguments);
+        return ReadFields(type, path);
+
+        IEnumerable<TuplePayload> ReadFields(ITypeSymbol fieldType, ImmutableArray<string> fieldPath)
+        {
+            if (fieldType.IsTupleType)
+            {
+                return ((INamedTypeSymbol)fieldType).TupleElements.SelectMany(field =>
+                    ReadFields(field.Type, fieldPath.Add(GetTupleFieldName(field))));
+            }
+
+            var exposes = HasUnprotectedType(fieldType) || exposesErasedPayload && types.HasErasedType(fieldType);
+            return [new TuplePayload(fieldPath, value, this, exposes)];
+        }
     }
 
     private static TuplePayload ConvertTuplePayload(TuplePayload leaf, CSharpCompilation compilation, ITypeSymbol source, ITypeSymbol target,
