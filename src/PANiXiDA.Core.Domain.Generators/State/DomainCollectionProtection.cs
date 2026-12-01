@@ -1623,9 +1623,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesUnknownTypeFilteredSource(IOperation source, ITypeSymbol resultType)
     {
-        var isScalar = resultType.TypeKind == TypeKind.Enum || resultType.SpecialType == SpecialType.System_String
-            || (resultType.IsValueType && resultType.SpecialType != SpecialType.None);
-        return !isScalar && ExposesCopiedElements(source);
+        return !IsScalar(resultType) && ExposesCopiedElements(source);
+    }
+
+    private static bool IsScalar(ITypeSymbol type)
+    {
+        return type.TypeKind == TypeKind.Enum || type.SpecialType == SpecialType.System_String
+            || (type.IsValueType && type.SpecialType != SpecialType.None);
     }
 
     private List<IOperation>? ReadTypeFilteredElements(IInvocationOperation invocation)
@@ -2076,7 +2080,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool IsDefiniteIndexedStore(IAssignmentOperation assignment, IParameterSymbol receiver, IOperation? sequenceRead)
     {
         return assignment is ISimpleAssignmentOperation && (sequenceRead is null || !assignment.Value.DescendantsAndSelf().Any(value =>
-            ReadIndexedAccess(value) is { } cell && IsIndexedReceiver(cell.Receiver, receiver)));
+            ReadIndexedAccess(value) is { } cell && IsIndexedReceiver(cell.Receiver, receiver) && !IsScalarPairKeyRead(value)));
+    }
+
+    private bool IsScalarPairKeyRead(IOperation value)
+    {
+        return value.Parent is IPropertyReferenceOperation { Property.Name: "Key" } property
+            && types.IsKeyValuePair(property.Property.ContainingType) && IsScalar(UnwrapNullableType(property.Type!));
     }
 
     private bool? ReadPredicate(ProjectionSelector selector)
