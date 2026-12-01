@@ -1134,6 +1134,13 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableArray<object> Get(Dictionary<int, object> values) => values.Values.OfType<object>().ToImmutableArray();", false)]
     [InlineData("public Box<object> Get() => CollectionPayload.Capture(ImmutableDictionary<int, object>.Empty.Add(0, _items).Values);", true)]
     [InlineData("public ImmutableArray<object> Get() => Values.ToImmutableArray(); private IEnumerable<object> Values => [1];", false)]
+    [InlineData("public ImmutableArray<object> Get() => ImmutableDictionary<object, int>.Empty.Add(_items, 0).Keys.ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => ImmutableDictionary<object, int>.Empty.Add(_items.AsReadOnly(), 0).Keys.ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new Dictionary<object, int> { [_items] = 0 }.Keys.ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new ReadOnlyDictionary<object, int>(new Dictionary<object, int> { [_items] = 0 }).Keys.ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<int> Get() => ImmutableDictionary<object, int>.Empty.Add(_items, 0).Keys.OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture(ImmutableDictionary<object, int>.Empty.Add(_items, 0).Keys);", true)]
+    [InlineData("public ImmutableArray<object> Get() => Keys.ToImmutableArray(); private IEnumerable<object> Keys => [1];", false)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""

@@ -560,20 +560,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return (entries, defaultComparer);
     }
 
-    private IEnumerable<IOperation>? ReadDictionaryValueView(IPropertyReferenceOperation property)
+    private IEnumerable<IOperation>? ReadDictionaryView(IPropertyReferenceOperation property)
     {
-        if (property.Property.Name != "Values" || !IsDictionaryType(property.Property.ContainingType))
+        var name = property.Property.Name;
+        if (name is not ("Keys" or "Values") || !IsDictionaryType(property.Property.ContainingType))
         {
             return null;
         }
 
         return ReadDictionaryEntries(property.Instance!) is { } known
-            ? ReadDictionaryValues(known.Entries, known.DefaultComparer)
+            ? ReadDictionaryViewElements(known.Entries, known.DefaultComparer, keys: name == "Keys")
             : null;
     }
 
-    private static IEnumerable<IOperation> ReadDictionaryValues(
-        List<(IOperation Key, IOperation Value)> entries, bool defaultComparer)
+    private static IEnumerable<IOperation> ReadDictionaryViewElements(
+        List<(IOperation Key, IOperation Value)> entries, bool defaultComparer, bool keys)
     {
         var seen = new HashSet<(ITypeSymbol Type, object Value)>();
         for (var index = entries.Count - 1; index >= 0; index--)
@@ -581,7 +582,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             var (key, value) = entries[index];
             if (!defaultComparer || ReadConstantKey(key) is not { } candidate || seen.Add(candidate))
             {
-                yield return value;
+                yield return keys ? key : value;
             }
         }
     }
@@ -906,7 +907,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return candidates.Any(element => ExposesTypeFilteredElement(element, resultType));
         }
 
-        if (source is IPropertyReferenceOperation property && ReadDictionaryValueView(property) is { } values)
+        if (source is IPropertyReferenceOperation property && ReadDictionaryView(property) is { } values)
         {
             return values.Any(element => ExposesTypeFilteredElement(element, resultType));
         }
@@ -2156,7 +2157,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesCopiedElements(property.Instance!);
         }
 
-        return ReadDictionaryValueView(property)?.Any(ExposesUnprotectedCollection);
+        return ReadDictionaryView(property)?.Any(ExposesUnprotectedCollection);
     }
 
     private bool IsMemorySpan(IPropertyReferenceOperation property)
