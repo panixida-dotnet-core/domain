@@ -859,7 +859,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return (new HashSet<BoundConstant>(keys.OfType<BoundConstant>()), keys.All(key => key.HasValue));
     }
 
-    private (List<IOperation> Elements, ImmutableArray<IndexedMutation>[] Stages, bool TracksContents)? ReadIndexedSequenceSnapshot(IOperation argument)
+    private (List<IOperation> Elements, ImmutableArray<IndexedMutation>[] Stages, bool TracksContents)? ReadIndexedSequenceSnapshot(
+        IOperation argument, bool afterReturn = false)
     {
         var receiver = ResolveIndexedReceiver(argument);
         if (ReadListElements(receiver) is not { } elements)
@@ -874,10 +875,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var read = UnwrapPreservingConversions(argument);
         var operation = FindEnclosingSelector(read)!;
-        var tracksContents = !HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, sequenceRead: read);
+        var sequenceRead = afterReturn ? null : read;
+        var tracksContents = !HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, sequenceRead);
         var selector = ReadProjectionSelector(operation.Parent!)!;
         var input = projectedInputs[parameter.Parameter];
-        var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], sequenceRead: read);
+        var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], sequenceRead);
         var stages = current.IndexedMutations.Reverse().Concat(ReadIndexedReceiverInputs(input.Value!)
             .SelectMany(previous => previous.IndexedMutations.Reverse())).ToArray();
         return (elements, stages, tracksContents);
@@ -2156,7 +2158,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             var sequences = collectionSelector is null ? [] : projected.ReadProjectionValues(collectionSelector).ToArray();
             if (returnsFlattened)
             {
-                return sequences.Any(value => projected.ExposesFlattenedValues(value, filterType));
+                return sequences.Any(value => projected.ExposesReturnedSequence(value, filterType));
             }
 
             return projected.ExposesFlattenedResult(invocation, collectionSelector, resultSelector, sequences, outer, filterType);
@@ -2175,7 +2177,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         return collectionSelector is null
             ? BindProjection(resultSelector, outer).ExposesProjectionValues(resultSelector, filterType)
-            : sequences.Any(sequence => ExposesForProjectionInputs(sequence, ReadProjectionSourceInputs(sequence), item =>
+            : sequences.Any(sequence => ExposesForProjectionInputs(sequence, ReadFlattenedSequenceInputs(sequence, requireExact: false), item =>
                 BindProjection(resultSelector, outer, item).ExposesProjectionValues(resultSelector, filterType)));
     }
 
@@ -2340,7 +2342,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         foreach (var outer in inputs)
         {
             var projected = BindProjection(collectionSelector, outer);
-            if (projected.ReadSelectorOutputs(collectionSelector, requireExact) is not { } sequences)
+            if (projected.ReadSelectorOutputs(projected.ReadProjectionValues(collectionSelector), requireExact, flatten: true) is not { } sequences)
             {
                 return null;
             }
@@ -2359,7 +2361,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         foreach (var sequence in sequences)
         {
-            if (ReadSequenceInputs(sequence, requireExact) is not { } items)
+            if (ReadFlattenedSequenceInputs(sequence, requireExact) is not { } items)
             {
                 return false;
             }
@@ -2385,14 +2387,25 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return true;
     }
 
+    private List<ProjectionInput>? ReadFlattenedSequenceInputs(IOperation sequence, bool requireExact)
+    {
+        if (ReadProjectedIndexedSnapshot(sequence, afterReturn: true) is { Stages.Length: > 0 } snapshot)
+        {
+            return ReadIndexedProjectionInputs(snapshot.Elements, snapshot.Stages, snapshot.TracksContents, requireExact);
+        }
+
+        return ReadSequenceInputs(sequence, requireExact);
+    }
+
     private IOperation[]? ReadSelectorOutputs(ProjectionSelector selector, bool requireExact)
     {
         return ReadSelectorOutputs(ReadProjectionValues(selector), requireExact);
     }
 
-    private IOperation[]? ReadSelectorOutputs(IEnumerable<IOperation> values, bool requireExact)
+    private IOperation[]? ReadSelectorOutputs(IEnumerable<IOperation> values, bool requireExact, bool flatten = false)
     {
-        var outputs = values.Select(ResolveProjectionOutput).Distinct().ToArray();
+        var outputs = values.Select(value => flatten && ReadProjectedIndexedSnapshot(value, afterReturn: true) is { Stages.Length: > 0 }
+            ? value : ResolveProjectionOutput(value)).Distinct().ToArray();
         return outputs.Length == 0 || (requireExact && outputs.Length != 1) ? null : outputs;
     }
 
@@ -2739,6 +2752,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesFlattenedValues(IOperation sequence, ITypeSymbol? filterType)
     {
         return filterType is null ? ExposesCopiedElements(sequence) : ExposesTypeFilteredSource(sequence, filterType);
+    }
+
+    private bool ExposesReturnedSequence(IOperation sequence, ITypeSymbol? filterType)
+    {
+        if (ReadProjectedIndexedSnapshot(sequence, afterReturn: true) is { Stages.Length: > 0 } snapshot)
+        {
+            return ReadIndexedProjectionInputs(snapshot.Elements, snapshot.Stages, snapshot.TracksContents, requireExact: false)!
+                .Any(input => input.ExposesCollection(filterType));
+        }
+
+        return ExposesFlattenedValues(sequence, filterType);
     }
 
     private static ProjectionSelector? ReadProjectionSelector(IOperation operation)
@@ -3909,10 +3933,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             .Any(candidate => candidate.Analysis.ExposesUnprotectedCollection(candidate.Value));
     }
 
-    private (List<IOperation> Elements, ImmutableArray<IndexedMutation>[] Stages, bool TracksContents)? ReadProjectedIndexedSnapshot(IOperation source)
+    private (List<IOperation> Elements, ImmutableArray<IndexedMutation>[] Stages, bool TracksContents)? ReadProjectedIndexedSnapshot(
+        IOperation source, bool afterReturn = false)
     {
         return projectedInputs.Count != 0 && ResolveIndexedReceiver(source) is IParameterReferenceOperation parameter
-            && projectedInputs.ContainsKey(parameter.Parameter) ? ReadIndexedSequenceSnapshot(source) : null;
+            && projectedInputs.ContainsKey(parameter.Parameter) ? ReadIndexedSequenceSnapshot(source, afterReturn) : null;
     }
 
     private bool ExposesCopiedInvocationElements(IInvocationOperation invocation)
