@@ -131,6 +131,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
         Enumerable.Range(1, 8).Select(arity => $"System.Tuple`{arity}"));
     private readonly HashSet<ISymbol> comparerTypes = ResolveTypes(compilation,
         ["System.Collections.Generic.Comparer`1", "System.Collections.Generic.EqualityComparer`1"]);
+    private readonly INamedTypeSymbol? stringComparerType = compilation.GetTypeByMetadataName("System.StringComparer");
     private readonly INamedTypeSymbol? listType = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
     private readonly HashSet<ISymbol> indexedConstructorTypes = ResolveTypes(compilation,
         ["System.Collections.Generic.List`1", "System.Collections.ObjectModel.ReadOnlyCollection`1",
@@ -225,6 +226,12 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsDefaultComparer(IPropertySymbol property)
     {
         return property is { Name: "Default", IsStatic: true } && comparerTypes.Contains(property.ContainingType.OriginalDefinition);
+    }
+
+    internal bool IsOrdinalIgnoreCaseComparer(IPropertySymbol property)
+    {
+        return property.Name == nameof(StringComparer.OrdinalIgnoreCase)
+            && SymbolEqualityComparer.Default.Equals(property.ContainingType, stringComparerType);
     }
 
     internal bool IsReferenceTuple(ITypeSymbol type)

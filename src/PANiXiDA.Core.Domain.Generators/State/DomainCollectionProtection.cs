@@ -548,9 +548,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         if (source is IInvocationOperation copy && types.IsImmutableCollectionCopy(copy.TargetMethod)
-            && ReadDictionaryCopySource(GetArgument(copy, 0), requireRetainedEntries: true) is { } entries)
+            && ReadDictionaryCopySource(GetArgument(copy, 0), materializing: true, out var keysKnown) is { } entries)
         {
-            return (entries, UsesDefaultKeyEquality(copy));
+            return (entries, keysKnown && UsesDefaultKeyEquality(copy));
         }
 
         if (!types.IsImmutableCollectionType(type))
@@ -607,7 +607,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         IObjectCreationOperation creation, INamedTypeSymbol type)
     {
         var source = creation.Arguments.FirstOrDefault(argument => types.IsCollection(argument.Parameter!.Type));
-        var entries = source is null ? [] : ReadDictionaryCopySource(source.Value);
+        var entries = source is null ? [] : ReadDictionaryCopySource(source.Value, materializing: false, out _);
         if (entries is null)
         {
             return null;
@@ -637,17 +637,24 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return (entries, defaultComparer);
     }
 
-    private List<(IOperation Key, IOperation Value)>? ReadDictionaryCopySource(IOperation source, bool requireRetainedEntries = false)
+    private List<(IOperation Key, IOperation Value)>? ReadDictionaryCopySource(IOperation source, bool materializing, out bool keysKnown)
     {
+        keysKnown = true;
         if (ReadDictionaryEntries(source) is { } dictionary)
         {
-            if (!requireRetainedEntries || dictionary.Entries.Count <= 1)
+            if (!materializing || dictionary.Entries.Count <= 1)
             {
                 return dictionary.Entries;
             }
 
-            return dictionary.DefaultComparer
-                ? ReadRetainedDictionaryEntries(dictionary.Entries, defaultComparer: true).Reverse().ToList() : null;
+            if (dictionary.DefaultComparer)
+            {
+                return [.. ReadRetainedDictionaryEntries(dictionary.Entries, defaultComparer: true).Reverse()];
+            }
+
+            var retained = ReadCaseInsensitiveDictionaryEntries(source, dictionary.Entries);
+            keysKnown = retained is not null;
+            return retained ?? dictionary.Entries;
         }
 
         if (ReadListElements(source) is not { } pairs)
@@ -668,6 +675,39 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return entries;
+    }
+
+    private List<(IOperation Key, IOperation Value)>? ReadCaseInsensitiveDictionaryEntries(
+        IOperation source, List<(IOperation Key, IOperation Value)> entries)
+    {
+        if (ResolveProjectionValue(source) is not IObjectCreationOperation creation || creation.Arguments.Length != 1
+            || ResolveProjectionValue(creation.Arguments[0].Value) is not IPropertyReferenceOperation property
+            || !types.IsOrdinalIgnoreCaseComparer(property.Property))
+        {
+            return null;
+        }
+
+        var positions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var retained = new List<(IOperation Key, IOperation Value)>();
+        foreach (var (key, value) in entries)
+        {
+            if (ReadConstantKey(key) is not { Value: string text })
+            {
+                return null;
+            }
+
+            if (positions.TryGetValue(text, out var index))
+            {
+                retained[index] = (retained[index].Key, value);
+            }
+            else
+            {
+                positions.Add(text, retained.Count);
+                retained.Add((key, value));
+            }
+        }
+
+        return retained;
     }
 
     private IEnumerable<IOperation>? ReadDictionaryView(IPropertyReferenceOperation property)
@@ -2049,10 +2089,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var initiallyNonNull = new Lazy<bool>(() => HasNonNullIndexedInitializer(receiver, indices, selector)
             && assignments.All(write => write.Assignment is ICoalesceAssignmentOperation || IsKnownNonNull(write.Assignment.Value)));
 
-        var reachingWrites = assignments.OrderByDescending(write => IsImmediateIndexedReplacement(write.Assignment, access))
-            .Where(write => !activeIndexedAssignments.Contains(write.Assignment)
+        var reachingWrites = assignments.Where(write => !activeIndexedAssignments.Contains(write.Assignment)
                 && CanReachIndexedRead(flow.Value, write.Assignment, access, overwrites)
-                && (write.Match != true || write.Assignment is not ICoalesceAssignmentOperation || !initiallyNonNull.Value));
+                && (write.Match != true || write.Assignment is not ICoalesceAssignmentOperation || !initiallyNonNull.Value))
+            .OrderByDescending(write => IsImmediateIndexedReplacement(write.Assignment, access));
 
         foreach (var (assignment, match) in reachingWrites)
         {
