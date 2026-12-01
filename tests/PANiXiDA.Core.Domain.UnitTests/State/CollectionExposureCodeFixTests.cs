@@ -100,7 +100,7 @@ public sealed class CollectionExposureCodeFixTests
         var expression = method.ExpressionBody?.Expression ?? method.Body!.Statements.OfType<ReturnStatementSyntax>().Single().Expression!;
         var location = reportOnExpression ? expression.GetLocation() : method.GetLocation();
         var descriptor = new DomainStateAnalyzer().SupportedDiagnostics.Single(rule => rule.Id == "PDOMAIN005");
-        var properties = ImmutableDictionary<string, string?>.Empty.Add(nameof(List<object>.AsReadOnly), null);
+        var properties = ImmutableDictionary<string, string?>.Empty.Add(nameof(List<>.AsReadOnly), null);
         var diagnostic = Diagnostic.Create(descriptor, location, properties, "Get");
 
         var actions = await GetActionsAsync(new CollectionExposureCodeFixProvider(), document, diagnostic, cancellationToken);

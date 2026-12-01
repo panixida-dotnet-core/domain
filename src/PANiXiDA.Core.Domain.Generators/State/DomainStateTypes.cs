@@ -20,6 +20,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
         "AsEnumerable", "Reverse", "Order", "OrderDescending", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"
     };
 
+    private static readonly HashSet<string> EnumerablePartitionMethods = new(StringComparer.Ordinal)
+    {
+        nameof(Enumerable.Skip), nameof(Enumerable.Take), "SkipLast", "TakeLast"
+    };
+
     private static readonly string[] ImmutableCollectionNames =
     [
         "System.Collections.Immutable.ImmutableArray`1",
@@ -32,8 +37,8 @@ internal sealed class DomainStateTypes(Compilation compilation)
         "System.Collections.Immutable.ImmutableStack`1"
     ];
 
-    private static readonly string[] ImmutableFactoryNames = ImmutableCollectionNames
-        .Select(name => name.Substring(0, name.IndexOf('`'))).ToArray();
+    private static readonly string[] ImmutableFactoryNames =
+        [.. ImmutableCollectionNames.Select(name => name.Substring(0, name.IndexOf('`')))];
 
     private static readonly string[] ReadOnlyWrapperNames =
     [
@@ -287,6 +292,12 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsEnumerableReordering(IMethodSymbol method)
     {
         return EnumerableReorderingMethods.Contains(method.Name)
+            && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
+    }
+
+    internal bool IsEnumerablePartition(IMethodSymbol method)
+    {
+        return EnumerablePartitionMethods.Contains(method.Name)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 

@@ -82,7 +82,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
     private sealed class CompilationAnalysis(DomainStateTypes types)
     {
         private static readonly ImmutableDictionary<string, string?> WrapReturnProperties =
-            ImmutableDictionary<string, string?>.Empty.Add(nameof(List<object>.AsReadOnly), null);
+            ImmutableDictionary<string, string?>.Empty.Add(nameof(List<>.AsReadOnly), null);
 
         private readonly DomainCollectionProtection protection = new(types);
         private readonly ConcurrentDictionary<(Location Location, string Id, string Member), byte> reported = new();
@@ -122,7 +122,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 IsImplicit: true,
                 Conversion.IsReference: true,
                 Type: INamedTypeSymbol target,
-                Operand: { Type: INamedTypeSymbol list }
+                Operand.Type: INamedTypeSymbol list
             } conversion
                 && conversion.Operand is IFieldReferenceOperation or ILocalReferenceOperation or IParameterReferenceOperation
                 && types.IsReadOnlyCollectionInterface(target)

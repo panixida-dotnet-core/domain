@@ -16,7 +16,7 @@ namespace PANiXiDA.Core.Domain.CodeFixes;
 public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
 {
     private const string Title = "Return a read-only collection view";
-    private const string AsReadOnly = nameof(List<object>.AsReadOnly);
+    private const string AsReadOnly = nameof(List<>.AsReadOnly);
 
     private static readonly FixAllProvider FixAll = FixAllProvider.Create(
         (context, document, diagnostics) => FixDocumentAsync(document, diagnostics, context.CancellationToken),
