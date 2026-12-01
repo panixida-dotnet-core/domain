@@ -73,6 +73,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         public bool ExposesCollection(ITypeSymbol? filterType) => filterType is null
             ? analysis.ExposesUnprotectedCollection(value) : analysis.ExposesTypeFilteredElement(value, filterType);
+
+        public BoundConstant? ReadConstant() => ReadBoundConstant(value, analysis.ReadProjectionConstant);
     }
 
     private sealed class ProjectionSelector(IAnonymousFunctionOperation operation, ImmutableArray<ISymbol> writtenVariables)
@@ -654,8 +656,62 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private IEnumerable<BoundConstant> ReadRemovedDictionaryKeys(IInvocationOperation invocation)
     {
         var argument = GetArgument(invocation, 0);
-        var keys = invocation.TargetMethod.Name == Remove ? [argument] : ReadListElements(argument);
-        return keys?.Select(key => ReadBoundConstant(key, ReadProjectionConstant)).OfType<BoundConstant>() ?? [];
+        if (invocation.TargetMethod.Name == Remove)
+        {
+            return ReadBoundConstant(argument, ReadProjectionConstant) is { } key ? [key] : [];
+        }
+
+        var receiver = ResolveIndexedReceiver(argument);
+        if (ReadListElements(receiver) is not { } elements)
+        {
+            return [];
+        }
+
+        if (receiver is not IParameterReferenceOperation parameter)
+        {
+            return elements.Select(element => ReadBoundConstant(element, ReadProjectionConstant)).OfType<BoundConstant>();
+        }
+
+        var read = UnwrapPreservingConversions(argument);
+        var operation = FindEnclosingSelector(read)!;
+        if (HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, read))
+        {
+            return [];
+        }
+
+        var selector = ReadProjectionSelector(operation.Parent!)!;
+        var input = projectedInputs[parameter.Parameter];
+        var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], read);
+        var stages = current.IndexedMutations.Reverse().Concat(ReadIndexedReceiverInputs(input.Value!)
+            .SelectMany(previous => previous.IndexedMutations.Reverse())).ToArray();
+        return elements.Select((element, index) => ReadGuaranteedIndexedConstant(index, element, stages)).OfType<BoundConstant>();
+    }
+
+    private BoundConstant? ReadGuaranteedIndexedConstant(int index, IOperation element, ImmutableArray<IndexedMutation>[] stages)
+    {
+        var alternatives = ReadIndexedConstantAlternatives(index, element, stages).Distinct().Take(2).ToArray();
+        return alternatives.Length == 1 ? alternatives[0] : null;
+    }
+
+    private IEnumerable<BoundConstant?> ReadIndexedConstantAlternatives(int index, IOperation element,
+        ImmutableArray<IndexedMutation>[] stages)
+    {
+        foreach (var stage in stages)
+        {
+            var writes = stage.Select(write => (Write: write, Index: ReadIntegralIndex(write.Indices[0].ConstantValue.Value)))
+                .Where(write => write.Index is null || write.Index == index).ToArray();
+            foreach (var (write, _) in writes)
+            {
+                yield return write.ReadConstant();
+            }
+
+            if (writes.Any(write => write.Index == index && write.Write.ReplacesPreviousValue))
+            {
+                yield break;
+            }
+        }
+
+        yield return ReadBoundConstant(element, ReadProjectionConstant);
     }
 
     private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInitializer(
@@ -1729,7 +1785,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var receiver = selector.Operation.Symbol.Parameters[0];
         var returned = outcomes.Where(value => ResolveIndexedReceiver(value) is IParameterReferenceOperation parameter
             && SymbolEqualityComparer.Default.Equals(parameter.Parameter, receiver)).ToArray();
-        var updated = projected.CarryIndexedMutations(selector, input, returned);
+        var updated = projected.CarryIndexedMutations(selector, receiver, input, returned);
         if (ReferenceEquals(input, updated))
         {
             return projected.ReadSelectorOutputs(outcomes, requireExact)?.Select(projected.CreateExactProjectionInput).ToList();
@@ -1836,12 +1892,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var projected = BindProjection(selector, input);
         var retained = projected.ReadProjectionValues(selector)
             .Where(value => ReadBoundConstant(value, projected.ReadProjectionConstant) is not { Value: false });
-        return projected.CarryIndexedMutations(selector, input, retained);
+        return projected.CarryIndexedMutations(selector, selector.Operation.Symbol.Parameters[0], input, retained);
     }
 
-    private ProjectionInput CarryIndexedMutations(ProjectionSelector selector, ProjectionInput input, IEnumerable<IOperation> retainedValues)
+    private ProjectionInput CarryIndexedMutations(ProjectionSelector selector, IParameterSymbol receiver, ProjectionInput input,
+        IEnumerable<IOperation> retainedValues, IOperation? trackedRead = null)
     {
-        var receiver = selector.Operation.Symbol.Parameters[0];
         if (selector.WrittenVariables.Contains(receiver, SymbolEqualityComparer.Default))
         {
             return input;
@@ -1864,7 +1920,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var flow = ReadSelectorFlow(selector.Operation);
-        var canReplacePrevious = flow is not null && !HasUntrackedIndexedReceiverUse(receiver, selector.Operation);
+        var canReplacePrevious = flow is not null && !HasUntrackedIndexedReceiverUse(receiver, selector.Operation, trackedRead);
         var mutations = ImmutableArray.CreateBuilder<IndexedMutation>();
         foreach (var (assignment, indices) in assignments)
         {
@@ -2454,7 +2510,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return elements?.All(IsKnownNonNull) == true;
     }
 
-    private bool HasUntrackedIndexedReceiverUse(IParameterSymbol receiver, IAnonymousFunctionOperation selector)
+    private bool HasUntrackedIndexedReceiverUse(IParameterSymbol receiver, IAnonymousFunctionOperation selector, IOperation? trackedRead = null)
     {
         return selector.Body.Descendants().Where(reference => reference is IParameterReferenceOperation or ILocalReferenceOperation)
             .Any(reference => ResolveIndexedReceiver(reference, selector) is IParameterReferenceOperation resolved
@@ -2463,6 +2519,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         bool IsTrackedUse(IOperation reference)
         {
+            if (reference == trackedRead)
+            {
+                return true;
+            }
+
             if (FindEnclosingSelector(reference) != selector)
             {
                 return false;
