@@ -2025,7 +2025,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             }
         }
 
-        return null;
+        return assignments.Length != 0 && flow.Value is { } graph && !CanReachArrayReadFromEntry(graph, access, overwrites)
+            ? false : null;
+    }
+
+    private static bool CanReachArrayReadFromEntry(ControlFlowGraph graph, IArrayElementReferenceOperation access,
+        Lazy<ILookup<BasicBlock, int>> overwrites)
+    {
+        return FindFlowPositions(graph, access).Take(1).All(read =>
+            read.Block.IsReachable && CanReachPosition((graph.Blocks[0], -1), read, overwrites.Value));
     }
 
     private bool? MatchArrayWrite(IArrayElementReferenceOperation access, IParameterReferenceOperation receiver, IAssignmentOperation assignment)
