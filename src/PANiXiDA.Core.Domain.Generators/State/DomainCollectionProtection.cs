@@ -947,9 +947,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private List<IOperation>? ReadPartitionElements(IInvocationOperation invocation)
     {
-        var methodName = invocation.TargetMethod.Name;
-        if (GetArgument(invocation, 1).ConstantValue.Value is int count && count <= 0
-            && methodName is nameof(Enumerable.Take) or "TakeLast")
+        if (IsEmptyPartition(invocation))
         {
             return [];
         }
@@ -972,6 +970,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var (start, length) = range;
         return elements.GetRange(start, length);
+    }
+
+    private static bool IsEmptyPartition(IInvocationOperation invocation)
+    {
+        return GetArgument(invocation, 1).ConstantValue.Value is int count && count <= 0
+            && invocation.TargetMethod.Name is nameof(Enumerable.Take) or "TakeLast";
     }
 
     private (IOperation Element, int Count)? ReadRepeatedSequence(IOperation source)
@@ -1211,22 +1215,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var resultType = UnwrapNullableType(invocation.TargetMethod.TypeArguments[0]);
-        var retained = new List<IOperation>();
-        foreach (var element in candidates)
-        {
-            var match = ReadTypeFilterMatch(element, resultType);
-            if (match is null)
-            {
-                return null;
-            }
-
-            if (match.Value)
-            {
-                retained.Add(element);
-            }
-        }
-
-        return retained;
+        return FilterInputs(candidates, requireExact: true, element => ReadTypeFilterMatch(element, resultType));
     }
 
     private static bool? ReadTypeFilterMatch(IOperation element, ITypeSymbol resultType)
@@ -1432,7 +1421,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         elements ??= ReadRepeatedSequence(source) is { } repeated ? [repeated.Element] : null;
         return elements is not null ? elements.Any(element => exposes(CreateExactProjectionInput(element)))
-            : ReadSelectSourceInputs(source, requireSingle: false)?.Any(exposes) ?? exposes(CreateProjectionInput(source));
+            : ReadSequenceInputs(source, requireExact: false)?.Any(exposes) ?? exposes(CreateProjectionInput(source));
     }
 
     private bool IsSelect(IMethodSymbol method)
@@ -1440,35 +1429,43 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return method.Name == nameof(Enumerable.Select) && types.IsEnumerableProjection(method);
     }
 
-    private List<ProjectionInput>? ReadSelectSourceInputs(IOperation source, bool requireSingle)
+    private List<ProjectionInput>? ReadSequenceInputs(IOperation source, bool requireExact)
     {
-        return ResolveProjectionValue(source) is IInvocationOperation invocation && IsSelect(invocation.TargetMethod)
-            ? ReadSelectInputs(invocation, requireSingle) : ReadListElements(source)?.Select(CreateExactProjectionInput).ToList();
+        source = ResolveProjectionValue(source);
+        return source switch
+        {
+            IInvocationOperation invocation when IsSelect(invocation.TargetMethod) => ReadSelectInputs(invocation, requireExact),
+            IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) => ReadWhereInputs(invocation, requireExact),
+            IInvocationOperation invocation when types.IsEnumerableSelection(invocation.TargetMethod) => ReadSelectionInputs(invocation, requireExact),
+            IInvocationOperation invocation when types.IsEnumerableElementPreserving(invocation.TargetMethod)
+                && invocation.TargetMethod.Name is "AsEnumerable" or "Cast" or Reverse => ReadPreservedInputs(invocation, requireExact),
+            IInvocationOperation invocation when IsCollectionCopy(invocation.TargetMethod) =>
+                ReadSequenceInputs(GetCollectionCopySource(invocation), requireExact),
+            _ => ReadElementInputs(source)
+        };
+    }
+
+    private List<ProjectionInput>? ReadElementInputs(IOperation source)
+    {
+        var elements = source.Type is { } type && types.IsMemoryView(type) ? ReadMemoryElements(source) : ReadListElements(source);
+        return elements is null ? null : [.. elements.Select(CreateExactProjectionInput)];
     }
 
     private List<ProjectionInput>? ReadPositionalInputs(IOperation source)
     {
-        source = ResolveProjectionValue(source);
-        if (source is IInvocationOperation invocation && IsCollectionCopy(invocation.TargetMethod))
-        {
-            return ReadPositionalInputs(GetCollectionCopySource(invocation));
-        }
-
-        return source.Type is { } type && types.IsMemoryView(type)
-            ? ReadMemoryElements(source)?.Select(CreateExactProjectionInput).ToList()
-            : ReadSelectSourceInputs(source, requireSingle: true);
+        return ReadSequenceInputs(source, requireExact: true);
     }
 
     private List<IOperation>? ReadSelectElements(IInvocationOperation invocation)
     {
-        var inputs = ReadSelectInputs(invocation, requireSingle: true);
+        var inputs = ReadSelectInputs(invocation, requireExact: true);
         return inputs is null || inputs.Any(RequiresAdditionalBinding) ? null : [.. inputs.Select(input => input.Value!)];
     }
 
-    private List<ProjectionInput>? ReadSelectInputs(IInvocationOperation invocation, bool requireSingle)
+    private List<ProjectionInput>? ReadSelectInputs(IInvocationOperation invocation, bool requireExact)
     {
         var source = GetArgument(invocation, 0);
-        var inputs = ReadSelectSourceInputs(source, requireSingle);
+        var inputs = ReadSequenceInputs(source, requireExact);
         if (inputs is null or { Count: 0 })
         {
             return inputs;
@@ -1484,7 +1481,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             var projected = BindProjection(selector, input);
             var alternatives = projected.ReadProjectionValues(selector).Select(projected.ResolveProjectionValue).Distinct().ToArray();
-            if (alternatives.Length == 0 || (requireSingle && alternatives.Length != 1))
+            if (alternatives.Length == 0 || (requireExact && alternatives.Length != 1))
             {
                 return null;
             }
@@ -1493,6 +1490,84 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return results;
+    }
+
+    private List<ProjectionInput>? ReadWhereInputs(IInvocationOperation invocation, bool requireExact)
+    {
+        var source = GetArgument(invocation, 0);
+        var selector = ReadProjectionSelector(GetArgument(invocation, 1));
+        if (ReadSequenceInputs(source, requireExact) is not { } inputs)
+        {
+            return Match(CreateProjectionInput(source)) == false ? [] : null;
+        }
+
+        return FilterInputs(inputs, requireExact, Match);
+
+        bool? Match(ProjectionInput input) => selector is null ? null
+            : BindProjection(selector, input).ReadPredicate(selector);
+    }
+
+    private bool? ReadPredicate(ProjectionSelector selector)
+    {
+        var possibilities = ReadProjectionValues(selector)
+            .Select(value => ReadBoundConstant(value, ReadProjectionConstant)?.Value as bool?).Distinct().Take(2).ToArray();
+        return possibilities.Length == 1 ? possibilities[0] : null;
+    }
+
+    private List<ProjectionInput>? ReadSelectionInputs(IInvocationOperation invocation, bool requireExact)
+    {
+        var source = GetArgument(invocation, 0);
+        if (invocation.TargetMethod.Name == nameof(Enumerable.OfType))
+        {
+            var resultType = UnwrapNullableType(invocation.TargetMethod.TypeArguments[0]);
+            return ReadSequenceInputs(source, requireExact) is { } inputs ? FilterInputs(inputs, requireExact,
+                input => ReadTypeFilterMatch(new DomainCollectionProtection(types, input.Bindings).ResolveProjectionValue(input.Value!), resultType)) : null;
+        }
+
+        if (IsEmptyPartition(invocation))
+        {
+            return [];
+        }
+
+        var exact = ReadSequenceInputs(source, requireExact: true);
+        if (exact is not null && ReadPartitionRange(invocation, exact.Count) is { } range)
+        {
+            var (start, count) = range;
+            return exact.GetRange(start, count);
+        }
+
+        return requireExact ? null : exact ?? ReadSequenceInputs(source, requireExact: false);
+    }
+
+    private List<ProjectionInput>? ReadPreservedInputs(IInvocationOperation invocation, bool requireExact)
+    {
+        var inputs = ReadSequenceInputs(GetArgument(invocation, 0), requireExact);
+        if (invocation.TargetMethod.Name == Reverse)
+        {
+            inputs?.Reverse();
+        }
+
+        return inputs;
+    }
+
+    private static List<T>? FilterInputs<T>(List<T> inputs, bool requireExact, Func<T, bool?> matches)
+    {
+        var retained = new List<T>();
+        foreach (var input in inputs)
+        {
+            var match = matches(input);
+            if (match is null && requireExact)
+            {
+                return null;
+            }
+
+            if (match != false)
+            {
+                retained.Add(input);
+            }
+        }
+
+        return retained;
     }
 
     private bool RequiresAdditionalBinding(ProjectionInput input)
