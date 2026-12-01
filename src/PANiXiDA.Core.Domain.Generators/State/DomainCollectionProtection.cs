@@ -1282,33 +1282,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        switch (invocation.TargetMethod.Name)
+        var name = invocation.TargetMethod.Name;
+        if (name == nameof(Enumerable.DefaultIfEmpty))
         {
-            case "Append":
-                elements.Add(GetArgument(invocation, 1));
-                break;
-            case "Prepend":
-                elements.Insert(0, GetArgument(invocation, 1));
-                break;
-            case nameof(Enumerable.DefaultIfEmpty):
-                if (elements.Count == 0)
-                {
-                    // The overload without an explicit value supplies default(T) at runtime.
-                    return invocation.Arguments.Length == 2 ? [GetArgument(invocation, 1)] : null;
-                }
+            if (elements.Count != 0)
+            {
+                return elements;
+            }
 
-                break;
-            default:
-                if (ReadListElements(GetArgument(invocation, 1)) is not { } following)
-                {
-                    return null;
-                }
-
-                elements.AddRange(following);
-                break;
+            // The overload without an explicit value supplies default(T) at runtime.
+            return invocation.Arguments.Length == 2 ? [GetArgument(invocation, 1)] : null;
         }
 
-        return elements;
+        return AddElements(elements, name, GetArgument(invocation, 1), element => element, ReadListElements);
     }
 
     private bool ExposesAddedElements(
@@ -1440,6 +1426,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IInvocationOperation invocation when IsSelect(invocation.TargetMethod) => ReadSelectInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) => ReadWhereInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableSelection(invocation.TargetMethod) => ReadSelectionInputs(invocation, requireExact),
+            IInvocationOperation invocation when types.IsEnumerableElementAddition(invocation.TargetMethod) =>
+                ReadAddedInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableElementPreserving(invocation.TargetMethod) =>
                 ReadPreservedInputs(invocation, requireExact),
             IInvocationOperation invocation when IsCollectionCopy(invocation.TargetMethod) =>
@@ -1569,6 +1557,72 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return requireExact ? null : exact ?? ReadSequenceInputs(source, requireExact: false);
+    }
+
+    private List<ProjectionInput>? ReadAddedInputs(IInvocationOperation invocation, bool requireExact)
+    {
+        var source = GetArgument(invocation, 0);
+        var name = invocation.TargetMethod.Name;
+        if (name == nameof(Enumerable.DefaultIfEmpty))
+        {
+            return ReadDefaultInputs(invocation, source, requireExact);
+        }
+
+        if (ReadSequenceInputs(source, requireExact) is not { } inputs)
+        {
+            return null;
+        }
+
+        return AddElements(inputs, name, GetArgument(invocation, 1), CreateExactProjectionInput,
+            sequence => ReadSequenceInputs(sequence, requireExact));
+    }
+
+    private static List<T>? AddElements<T>(List<T> inputs, string name, IOperation following, Func<IOperation, T> createElement,
+        Func<IOperation, List<T>?> readSequence)
+    {
+        switch (name)
+        {
+            case nameof(Enumerable.Append):
+                inputs.Add(createElement(following));
+                break;
+            case nameof(Enumerable.Prepend):
+                inputs.Insert(0, createElement(following));
+                break;
+            default:
+                if (readSequence(following) is not { } appended)
+                {
+                    return null;
+                }
+
+                inputs.AddRange(appended);
+                break;
+        }
+
+        return inputs;
+    }
+
+    private List<ProjectionInput>? ReadDefaultInputs(IInvocationOperation invocation, IOperation source, bool requireExact)
+    {
+        var exact = ReadSequenceInputs(source, requireExact: true);
+        if (exact is { Count: > 0 })
+        {
+            return exact;
+        }
+
+        if (invocation.Arguments.Length != 2)
+        {
+            return null;
+        }
+
+        var fallback = CreateExactProjectionInput(GetArgument(invocation, 1));
+        if (exact is not null)
+        {
+            return [fallback];
+        }
+
+        var possible = requireExact ? null : ReadSequenceInputs(source, requireExact: false);
+        possible?.Add(fallback);
+        return possible;
     }
 
     private static List<T>? FilterInputs<T>(List<T> inputs, bool requireExact, Func<T, bool?> matches)
@@ -1832,6 +1886,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null)
     {
+        if (ExposesWrittenArrayElement(access, ExposesValue) is bool written)
+        {
+            return written;
+        }
+
         var source = ResolveProjectionValue(access.ArrayReference);
         if (source is IArrayCreationOperation creation)
         {
@@ -1861,6 +1920,96 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && (filterType is null || ReadTypeFilterMatch(access, filterType) != false);
     }
 
+    private bool? ExposesWrittenArrayElement(IArrayElementReferenceOperation access, Func<IOperation, bool> exposes)
+    {
+        if (UnwrapPreservingConversions(access.ArrayReference) is not IParameterReferenceOperation receiver
+            || FindEnclosingSelector(access) is not { } selector)
+        {
+            return null;
+        }
+
+        var assignments = selector.Body.Descendants().OfType<IAssignmentOperation>()
+            .Where(assignment => assignment.Syntax.Span.End <= access.Syntax.SpanStart && FindEnclosingSelector(assignment) == selector)
+            .OrderByDescending(assignment => assignment.Syntax.SpanStart);
+        foreach (var assignment in assignments)
+        {
+            if (assignment.Target is not IArrayElementReferenceOperation target
+                || UnwrapPreservingConversions(target.ArrayReference) is not IParameterReferenceOperation array
+                || !SymbolEqualityComparer.Default.Equals(array.Parameter, receiver.Parameter))
+            {
+                continue;
+            }
+
+            var match = MatchArrayIndices(access.Indices, target.Indices);
+            if (match == false)
+            {
+                continue;
+            }
+
+            if (exposes(assignment.Value))
+            {
+                return true;
+            }
+
+            if (match == true && IsImmediateArrayReplacement(assignment, access))
+            {
+                return false;
+            }
+        }
+
+        return null;
+    }
+
+    private static IAnonymousFunctionOperation? FindEnclosingSelector(IOperation operation)
+    {
+        for (var parent = operation.Parent; parent is not null; parent = parent.Parent)
+        {
+            switch (parent)
+            {
+                case IAnonymousFunctionOperation selector:
+                    return selector;
+                case ILocalFunctionOperation:
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
+    private bool? MatchArrayIndices(ImmutableArray<IOperation> left, ImmutableArray<IOperation> right)
+    {
+        var known = true;
+        foreach (var (read, written) in left.Zip(right, (read, written) => (read, written)))
+        {
+            var readIndex = ReadIntegralIndex(ResolveProjectionValue(read).ConstantValue.Value);
+            var writtenIndex = ReadIntegralIndex(ResolveProjectionValue(written).ConstantValue.Value);
+            if (readIndex is not long readPosition || writtenIndex is not long writtenPosition)
+            {
+                known = false;
+            }
+            else if (readPosition != writtenPosition)
+            {
+                return false;
+            }
+        }
+
+        return known ? true : null;
+    }
+
+    private static bool IsImmediateArrayReplacement(IAssignmentOperation assignment, IArrayElementReferenceOperation access)
+    {
+        var parent = access.Parent;
+        while (parent is IConversionOperation conversion && PreservesValue(conversion))
+        {
+            parent = parent.Parent;
+        }
+
+        return assignment is ISimpleAssignmentOperation
+            && assignment.Parent is IExpressionStatementOperation { Parent: IBlockOperation block } statement
+            && parent is IReturnOperation returned && ReferenceEquals(returned.Parent, block)
+            && block.Operations.IndexOf(returned) == block.Operations.IndexOf(statement) + 1;
+    }
+
     private bool ExposesArrayInitializer(
         IArrayInitializerOperation initializer, ImmutableArray<IOperation> indices, int dimension, Func<IOperation, bool> exposes)
     {
@@ -1878,15 +2027,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ReadIndexPosition(index, values.Count) is long known ? SelectPosition(values, known) : values;
         }
 
-        var position = index.ConstantValue.Value switch
+        return SelectPosition(values, ReadIntegralIndex(index.ConstantValue.Value) ?? -1);
+    }
+
+    private static long? ReadIntegralIndex(object? constant)
+    {
+        return constant switch
         {
             int value => (long)value,
             uint value => value,
             long value => value,
             ulong value when value <= long.MaxValue => (long)value,
-            _ => -1
+            _ => null
         };
-        return SelectPosition(values, position);
     }
 
     private static IEnumerable<T> SelectPosition<T>(IReadOnlyList<T> values, long position)
