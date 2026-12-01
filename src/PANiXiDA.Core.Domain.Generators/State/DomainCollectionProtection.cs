@@ -593,9 +593,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return [];
         }
 
-        if (types.IsEnumerableConcatenation(method))
+        if (types.IsEnumerableElementAddition(method))
         {
-            return ReadConcatenatedElements(invocation);
+            return ReadAddedElements(invocation);
         }
 
         if (types.IsEnumerableElementPreserving(method))
@@ -719,12 +719,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesTypeFilteredInvocation(IInvocationOperation invocation, ITypeSymbol resultType)
     {
         var method = invocation.TargetMethod;
-        if (types.IsEnumerableConcatenation(method))
+        if (types.IsEnumerableElementAddition(method))
         {
-            return ExposesTypeFilteredSource(GetArgument(invocation, 0), resultType)
-                || (method.Name == nameof(Enumerable.Concat)
-                    ? ExposesTypeFilteredSource(GetArgument(invocation, 1), resultType)
-                    : ExposesTypeFilteredElement(GetArgument(invocation, 1), resultType));
+            return ExposesAddedElements(invocation,
+                source => ExposesTypeFilteredSource(source, resultType),
+                element => ExposesTypeFilteredElement(element, resultType));
         }
 
         if (IsCollectionCopy(method))
@@ -825,24 +824,31 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         } ? result : null;
     }
 
-    private List<IOperation>? ReadConcatenatedElements(IInvocationOperation invocation)
+    private List<IOperation>? ReadAddedElements(IInvocationOperation invocation)
     {
         if (ReadListElements(GetArgument(invocation, 0)) is not { } elements)
         {
             return null;
         }
 
-        var value = GetArgument(invocation, 1);
         switch (invocation.TargetMethod.Name)
         {
             case "Append":
-                elements.Add(value);
+                elements.Add(GetArgument(invocation, 1));
                 break;
             case "Prepend":
-                elements.Insert(0, value);
+                elements.Insert(0, GetArgument(invocation, 1));
+                break;
+            case nameof(Enumerable.DefaultIfEmpty):
+                if (elements.Count == 0)
+                {
+                    // The overload without an explicit value supplies default(T) at runtime.
+                    return invocation.Arguments.Length == 2 ? [GetArgument(invocation, 1)] : null;
+                }
+
                 break;
             default:
-                if (ReadListElements(value) is not { } following)
+                if (ReadListElements(GetArgument(invocation, 1)) is not { } following)
                 {
                     return null;
                 }
@@ -852,6 +858,34 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return elements;
+    }
+
+    private bool ExposesAddedElements(
+        IInvocationOperation invocation, Func<IOperation, bool> exposesSource, Func<IOperation, bool> exposesElement)
+    {
+        var source = GetArgument(invocation, 0);
+        var methodName = invocation.TargetMethod.Name;
+        if (methodName == nameof(Enumerable.DefaultIfEmpty))
+        {
+            return exposesSource(source) || (invocation.Arguments.Length == 2
+                && !HasKnownElements(source) && exposesElement(GetArgument(invocation, 1)));
+        }
+
+        return exposesSource(source) || (methodName == nameof(Enumerable.Concat)
+            ? exposesSource(GetArgument(invocation, 1))
+            : exposesElement(GetArgument(invocation, 1)));
+    }
+
+    private bool HasKnownElements(IOperation source)
+    {
+        if (ReadListElements(source) is { } elements)
+        {
+            return elements.Count != 0;
+        }
+
+        return ResolveConditionalAccess(source) is IInvocationOperation invocation
+            && types.IsEnumerableElementAddition(invocation.TargetMethod)
+            && invocation.TargetMethod.Name != nameof(Enumerable.Concat);
     }
 
     private List<IOperation>? ReadListConstructorElements(IObjectCreationOperation creation)
@@ -1367,11 +1401,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return false;
         }
 
-        if (types.IsEnumerableConcatenation(method))
+        if (types.IsEnumerableElementAddition(method))
         {
-            return ExposesCopiedElements(GetArgument(invocation, 0)) || (method.Name == "Concat"
-                ? ExposesCopiedElements(GetArgument(invocation, 1))
-                : ExposesUnprotectedCollection(GetArgument(invocation, 1)));
+            return ExposesAddedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);
         }
 
         if (types.IsEnumerableWhere(method))
@@ -1721,6 +1753,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesInvocationElements(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (types.IsEnumerableElementAddition(method))
+        {
+            return ExposesAddedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);
+        }
+
         if (types.IsEnumerableElementPreserving(method))
         {
             return ExposesCopiedElements(GetArgument(invocation, 0));

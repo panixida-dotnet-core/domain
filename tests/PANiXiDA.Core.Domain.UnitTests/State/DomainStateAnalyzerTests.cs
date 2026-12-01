@@ -996,6 +996,22 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableArray<CustomResult> Get(bool choose) => (choose switch { true => new object[] { _items }, _ => new object[] { 1 } }).OfType<CustomResult>().ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<CustomResult> Get(IEnumerable<object> values) => ((object[])[.. values, _items]).OfType<CustomResult>().ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<object> Get(IEnumerable<object> values) => ((object[])[.. values, _items]).OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => Array.Empty<object>().DefaultIfEmpty(_items).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { 1 }.DefaultIfEmpty(_items).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => new object[] { _items }.DefaultIfEmpty(1).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<object> values) => values.DefaultIfEmpty(_items).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<object> values) => values.DefaultIfEmpty(1).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<object> values) => values.DefaultIfEmpty().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<object> values) => values.Concat(values).DefaultIfEmpty(_items).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<object> values) => values.Select(value => value).DefaultIfEmpty(_items).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<object> values) => values.Append(1).DefaultIfEmpty(_items).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get() => Array.Empty<object>().DefaultIfEmpty().DefaultIfEmpty(_items).ToImmutableArray();", false)]
+    [InlineData("public object? Get() => Array.Empty<object>().DefaultIfEmpty().FirstOrDefault();", false)]
+    [InlineData("public object Get() => Array.Empty<object>().DefaultIfEmpty(_items).First();", true)]
+    [InlineData("public object Get() => new object[] { 1 }.DefaultIfEmpty(_items).First();", false)]
+    [InlineData("public ImmutableArray<int> Get(IEnumerable<object> values) => values.DefaultIfEmpty(_items).OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<object> values) => values.DefaultIfEmpty(_items).OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public Box<object> Get() => CollectionPayload.Capture(Array.Empty<object>().DefaultIfEmpty(_items));", true)]
     public async Task Analyze_Should_CheckCollectionProtection_When_ReturnValueVaries(string member, bool reports)
     {
         var source = $$"""

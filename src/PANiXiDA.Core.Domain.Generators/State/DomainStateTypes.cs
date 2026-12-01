@@ -25,6 +25,11 @@ internal sealed class DomainStateTypes(Compilation compilation)
         nameof(Enumerable.Skip), nameof(Enumerable.Take), "SkipLast", "TakeLast", nameof(Enumerable.OfType)
     };
 
+    private static readonly HashSet<string> EnumerableElementAdditionMethods = new(StringComparer.Ordinal)
+    {
+        "Append", "Prepend", nameof(Enumerable.Concat), nameof(Enumerable.DefaultIfEmpty)
+    };
+
     private static readonly string[] ImmutableCollectionNames =
     [
         "System.Collections.Immutable.ImmutableArray`1",
@@ -278,9 +283,9 @@ internal sealed class DomainStateTypes(Compilation compilation)
             && (Matches(method.ContainingType, enumerableMethods) || Matches(method.ContainingType, immutableArrayMethods));
     }
 
-    internal bool IsEnumerableConcatenation(IMethodSymbol method)
+    internal bool IsEnumerableElementAddition(IMethodSymbol method)
     {
-        return method.Name is "Append" or "Prepend" or "Concat"
+        return EnumerableElementAdditionMethods.Contains(method.Name)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 
