@@ -1811,6 +1811,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var flow = ReadSelectorFlow(selector.Operation);
+        var canReplacePrevious = flow is not null && !HasUntrackedIndexedReceiverUse(receiver, selector.Operation);
         var mutations = ImmutableArray.CreateBuilder<IndexedMutation>();
         foreach (var (assignment, indices) in assignments)
         {
@@ -1823,7 +1824,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                     assignments.Where(write => MatchIndices(indices, write.Indices) != false).Select(write => write.Assignment))))
             {
                 var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(assignment));
-                var replacesPrevious = flow is not null && retained.All(outcome => !CanReachIndexedReadFromEntry(flow, outcome, overwrites));
+                var replacesPrevious = canReplacePrevious && retained.All(outcome => !CanReachIndexedReadFromEntry(flow!, outcome, overwrites));
                 mutations.Add(new IndexedMutation([.. indices.Select(ResolveProjectionValue)], assignment.Value, analysis,
                     replacesPrevious));
             }
@@ -2384,10 +2385,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var invocation = (IInvocationOperation)selector.Parent!.Parent!.Parent!;
         if (ReadUnfilteredInitializerSource(invocation) is not IArrayCreationOperation { Initializer: { } input }
             || !input.ElementValues.Any(element => ReferenceEquals(UnwrapPreservingConversions(element), source))
-            || selector.Body.Descendants().OfType<IParameterReferenceOperation>().Any(reference =>
-                SymbolEqualityComparer.Default.Equals(reference.Parameter, receiver)
-                && (FindEnclosingSelector(reference) != selector || ReadIndexedAccess(reference.Parent!)?.Receiver != reference))
-            || selector.Syntax.DescendantNodes().Any(node => node is RefExpressionSyntax or ArgumentSyntax { RefKindKeyword.RawKind: not 0 }))
+            || HasUntrackedIndexedReceiverUse(receiver, selector))
         {
             return false;
         }
@@ -2400,6 +2398,29 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             _ => null
         };
         return elements?.All(IsKnownNonNull) == true;
+    }
+
+    private bool HasUntrackedIndexedReceiverUse(IParameterSymbol receiver, IAnonymousFunctionOperation selector)
+    {
+        return selector.Body.Descendants().OfType<IParameterReferenceOperation>().Any(reference =>
+                SymbolEqualityComparer.Default.Equals(reference.Parameter, receiver) && !IsTrackedUse(reference))
+            || selector.Syntax.DescendantNodes().Any(node => node is RefExpressionSyntax or ArgumentSyntax { RefKindKeyword.RawKind: not 0 });
+
+        bool IsTrackedUse(IParameterReferenceOperation reference)
+        {
+            if (FindEnclosingSelector(reference) != selector)
+            {
+                return false;
+            }
+
+            IOperation value = reference;
+            while (value.Parent is IConversionOperation conversion && PreservesValue(conversion))
+            {
+                value = conversion;
+            }
+
+            return value.Parent is IReturnOperation || ReadIndexedAccess(value.Parent!)?.Receiver == value;
+        }
     }
 
     private IOperation ReadUnfilteredInitializerSource(IInvocationOperation invocation)
