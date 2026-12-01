@@ -70,11 +70,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs = NoProjectionInputs;
+    private readonly ImmutableHashSet<IOperation> activeArrayAssignments = ImmutableHashSet<IOperation>.Empty;
 
-    private DomainCollectionProtection(DomainStateTypes types, ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs)
+    private DomainCollectionProtection(DomainStateTypes types, ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs,
+        ImmutableHashSet<IOperation> activeArrayAssignments)
         : this(types)
     {
         this.projectedInputs = projectedInputs;
+        this.activeArrayAssignments = activeArrayAssignments;
     }
 
     internal bool ExposesUnprotectedCollection(IOperation operation)
@@ -842,9 +845,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             };
         }
 
-        if (IsSelect(method))
+        if (types.IsEnumerableProjection(method))
         {
-            return ReadSelectElements(invocation);
+            return ReadProjectionElements(invocation);
         }
 
         if (types.IsEnumerableElementAddition(method))
@@ -1410,17 +1413,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             : ReadSequenceInputs(source, requireExact: false)?.Any(exposes) ?? exposes(CreateProjectionInput(source));
     }
 
-    private bool IsSelect(IMethodSymbol method)
-    {
-        return method.Name == nameof(Enumerable.Select) && types.IsEnumerableProjection(method);
-    }
-
     private List<ProjectionInput>? ReadSequenceInputs(IOperation source, bool requireExact)
     {
         source = ResolveProjectionValue(source);
         return source switch
         {
-            IInvocationOperation invocation when IsSelect(invocation.TargetMethod) => ReadSelectInputs(invocation, requireExact),
+            IInvocationOperation invocation when types.IsEnumerableProjection(invocation.TargetMethod) =>
+                ReadProjectionInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) => ReadWhereInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableSelection(invocation.TargetMethod) => ReadSelectionInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableElementAddition(invocation.TargetMethod) =>
@@ -1444,13 +1443,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ReadSequenceInputs(source, requireExact: true);
     }
 
-    private List<IOperation>? ReadSelectElements(IInvocationOperation invocation)
+    private List<IOperation>? ReadProjectionElements(IInvocationOperation invocation)
     {
-        var inputs = ReadSelectInputs(invocation, requireExact: true);
+        var inputs = ReadProjectionInputs(invocation, requireExact: true);
         return inputs is null || inputs.Any(RequiresAdditionalBinding) ? null : [.. inputs.Select(input => input.Value!)];
     }
 
-    private List<ProjectionInput>? ReadSelectInputs(IInvocationOperation invocation, bool requireExact)
+    private List<ProjectionInput>? ReadProjectionInputs(IInvocationOperation invocation, bool requireExact)
     {
         var source = GetArgument(invocation, 0);
         var inputs = ReadSequenceInputs(source, requireExact);
@@ -1464,12 +1463,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
+        return invocation.TargetMethod.Name == nameof(Enumerable.SelectMany)
+            ? ReadFlattenedInputs(invocation, inputs, selector, requireExact) : ReadSelectorInputs(inputs, selector, requireExact);
+    }
+
+    private List<ProjectionInput>? ReadSelectorInputs(List<ProjectionInput> inputs, ProjectionSelector selector, bool requireExact)
+    {
         var results = new List<ProjectionInput>();
         foreach (var input in inputs)
         {
             var projected = BindProjection(selector, input);
-            var alternatives = projected.ReadProjectionValues(selector).Select(projected.ResolveProjectionValue).Distinct().ToArray();
-            if (alternatives.Length == 0 || (requireExact && alternatives.Length != 1))
+            if (projected.ReadSelectorOutputs(selector, requireExact) is not { } alternatives)
             {
                 return null;
             }
@@ -1478,6 +1482,71 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return results;
+    }
+
+    private List<ProjectionInput>? ReadFlattenedInputs(IInvocationOperation invocation, List<ProjectionInput> inputs,
+        ProjectionSelector collectionSelector, bool requireExact)
+    {
+        var hasResultSelector = invocation.TargetMethod.Parameters.Length == 3;
+        var resultSelector = hasResultSelector ? ReadProjectionSelector(GetArgument(invocation, 2)) : null;
+        if (hasResultSelector && resultSelector is null)
+        {
+            return null;
+        }
+
+        var results = new List<ProjectionInput>();
+        foreach (var outer in inputs)
+        {
+            var projected = BindProjection(collectionSelector, outer);
+            if (projected.ReadSelectorOutputs(collectionSelector, requireExact) is not { } sequences)
+            {
+                return null;
+            }
+
+            if (!projected.AddFlattenedInputs(results, sequences, resultSelector, outer, requireExact))
+            {
+                return null;
+            }
+        }
+
+        return results;
+    }
+
+    private bool AddFlattenedInputs(List<ProjectionInput> results, IOperation[] sequences, ProjectionSelector? resultSelector,
+        ProjectionInput outer, bool requireExact)
+    {
+        foreach (var sequence in sequences)
+        {
+            if (ReadSequenceInputs(sequence, requireExact) is not { } items)
+            {
+                return false;
+            }
+
+            if (resultSelector is null)
+            {
+                results.AddRange(items);
+                continue;
+            }
+
+            foreach (var item in items)
+            {
+                var projected = BindProjection(resultSelector, outer, item);
+                if (projected.ReadSelectorOutputs(resultSelector, requireExact) is not { } outputs)
+                {
+                    return false;
+                }
+
+                results.AddRange(outputs.Select(projected.CreateExactProjectionInput));
+            }
+        }
+
+        return true;
+    }
+
+    private IOperation[]? ReadSelectorOutputs(ProjectionSelector selector, bool requireExact)
+    {
+        var outputs = ReadProjectionValues(selector).Select(ResolveProjectionValue).Distinct().ToArray();
+        return outputs.Length == 0 || (requireExact && outputs.Length != 1) ? null : outputs;
     }
 
     private List<ProjectionInput>? ReadWhereInputs(IInvocationOperation invocation, bool requireExact)
@@ -1509,7 +1578,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             var resultType = UnwrapNullableType(invocation.TargetMethod.TypeArguments[0]);
             return ReadSequenceInputs(source, requireExact) is { } inputs ? FilterInputs(inputs, requireExact,
-                input => ReadTypeFilterMatch(new DomainCollectionProtection(types, input.Bindings).ResolveProjectionValue(input.Value!), resultType)) : null;
+                input => ReadTypeFilterMatch(new DomainCollectionProtection(types, input.Bindings, activeArrayAssignments)
+                    .ResolveProjectionValue(input.Value!), resultType)) : null;
         }
 
         if (IsEmptyPartition(invocation))
@@ -1676,7 +1746,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             }
         }
 
-        return new DomainCollectionProtection(types, bindings);
+        return new DomainCollectionProtection(types, bindings, activeArrayAssignments);
     }
 
     private bool ExposesOpaqueProjection(IInvocationOperation invocation, ITypeSymbol? filterType)
@@ -1883,7 +1953,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null)
     {
-        if (ExposesWrittenArrayElement(access, ExposesValue) is bool written)
+        if (ExposesWrittenArrayElement(access, filterType) is bool written)
         {
             return written;
         }
@@ -1917,7 +1987,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && (filterType is null || ReadTypeFilterMatch(access, filterType) != false);
     }
 
-    private bool? ExposesWrittenArrayElement(IArrayElementReferenceOperation access, Func<IOperation, bool> exposes)
+    private bool? ExposesWrittenArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType)
     {
         if (UnwrapPreservingConversions(access.ArrayReference) is not IParameterReferenceOperation receiver
             || FindEnclosingSelector(access) is not { } selector)
@@ -1926,10 +1996,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var assignments = selector.Body.Descendants().OfType<IAssignmentOperation>()
-            .Where(assignment => assignment.Syntax.Span.End <= access.Syntax.SpanStart && FindEnclosingSelector(assignment) == selector)
-            .OrderByDescending(assignment => assignment.Syntax.SpanStart);
+            .Where(assignment => !activeArrayAssignments.Contains(assignment) && FindEnclosingSelector(assignment) == selector)
+            .Select(assignment => (Assignment: assignment, Immediate: IsImmediateArrayReplacement(assignment, access)))
+            .OrderByDescending(write => write.Immediate);
         var flow = new Lazy<ControlFlowGraph?>(() => ReadSelectorFlow(selector));
-        foreach (var assignment in assignments)
+        foreach (var (assignment, immediate) in assignments)
         {
             if (assignment.Target is not IArrayElementReferenceOperation target
                 || UnwrapPreservingConversions(target.ArrayReference) is not IParameterReferenceOperation array
@@ -1944,14 +2015,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 continue;
             }
 
-            if (exposes(assignment.Value))
+            var analysis = new DomainCollectionProtection(types, projectedInputs, activeArrayAssignments.Add(assignment));
+            var exposes = filterType is null ? analysis.ExposesUnprotectedCollection(assignment.Value)
+                : analysis.ExposesTypeFilteredElement(assignment.Value, filterType);
+            if (exposes || (match == true && immediate))
             {
-                return true;
-            }
-
-            if (match == true && IsImmediateArrayReplacement(assignment, access))
-            {
-                return false;
+                return exposes;
             }
         }
 
@@ -1995,14 +2064,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static bool CanReachArrayRead(ControlFlowGraph? graph, IAssignmentOperation assignment, IArrayElementReferenceOperation access)
     {
+        var precedes = assignment.Syntax.Span.End <= access.Syntax.SpanStart;
         if (graph is null)
         {
-            return true;
+            return precedes;
         }
 
         var writes = FindFlowBlocks(graph, assignment).Concat(FindFlowBlocks(graph, assignment.Value)).Take(1);
         var reads = FindFlowBlocks(graph, access).Take(1);
-        return writes.All(write => reads.All(read => write.IsReachable && read.IsReachable && CanReachBlock(write, read)));
+        return writes.SelectMany(write => reads.Select(read =>
+                write.IsReachable && read.IsReachable && CanReachBlock(write, read, precedes)))
+            .DefaultIfEmpty(precedes).All(reachable => reachable);
     }
 
     private static IEnumerable<BasicBlock> FindFlowBlocks(ControlFlowGraph graph, IOperation operation)
@@ -2011,11 +2083,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             candidate.Kind == operation.Kind && candidate.Syntax.Span == operation.Syntax.Span));
     }
 
-    private static bool CanReachBlock(BasicBlock start, BasicBlock target)
+    private static bool CanReachBlock(BasicBlock start, BasicBlock target, bool precedes)
     {
         var pending = new Stack<BasicBlock>();
         var visited = new HashSet<int>();
-        pending.Push(start);
+        if (start == target && !precedes)
+        {
+            PushSuccessors(start);
+        }
+        else
+        {
+            pending.Push(start);
+        }
         while (pending.Count > 0)
         {
             var current = pending.Pop();
@@ -2026,12 +2105,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
             if (visited.Add(current.Ordinal))
             {
-                Push(current.FallThroughSuccessor);
-                Push(current.ConditionalSuccessor);
+                PushSuccessors(current);
             }
         }
 
         return false;
+
+        void PushSuccessors(BasicBlock block)
+        {
+            Push(block.FallThroughSuccessor);
+            Push(block.ConditionalSuccessor);
+        }
 
         void Push(ControlFlowBranch? branch)
         {
