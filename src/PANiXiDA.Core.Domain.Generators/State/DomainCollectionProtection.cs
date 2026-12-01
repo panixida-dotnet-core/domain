@@ -920,10 +920,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return elements;
         }
 
+        return HasConstantDistinctKey(invocation) ? [elements[0]] : null;
+    }
+
+    private bool HasConstantDistinctKey(IInvocationOperation invocation)
+    {
         return invocation.TargetMethod.Name == "DistinctBy" && UsesDefaultDistinctComparer(invocation)
-            && ReadConstantSelector(GetArgument(invocation, 1)).HasValue
-                ? [elements[0]]
-                : null;
+            && ReadConstantSelector(GetArgument(invocation, 1)).HasValue;
     }
 
     private bool UsesDefaultDistinctComparer(IInvocationOperation invocation)
@@ -1437,8 +1440,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IInvocationOperation invocation when IsSelect(invocation.TargetMethod) => ReadSelectInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) => ReadWhereInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableSelection(invocation.TargetMethod) => ReadSelectionInputs(invocation, requireExact),
-            IInvocationOperation invocation when types.IsEnumerableElementPreserving(invocation.TargetMethod)
-                && invocation.TargetMethod.Name is "AsEnumerable" or "Cast" or Reverse => ReadPreservedInputs(invocation, requireExact),
+            IInvocationOperation invocation when types.IsEnumerableElementPreserving(invocation.TargetMethod) =>
+                ReadPreservedInputs(invocation, requireExact),
             IInvocationOperation invocation when IsCollectionCopy(invocation.TargetMethod) =>
                 ReadSequenceInputs(GetCollectionCopySource(invocation), requireExact),
             _ => ReadElementInputs(source)
@@ -1541,13 +1544,31 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private List<ProjectionInput>? ReadPreservedInputs(IInvocationOperation invocation, bool requireExact)
     {
-        var inputs = ReadSequenceInputs(GetArgument(invocation, 0), requireExact);
-        if (invocation.TargetMethod.Name == Reverse)
+        var source = GetArgument(invocation, 0);
+        var name = invocation.TargetMethod.Name;
+        if (name is "AsEnumerable" or "Cast" or Reverse)
         {
-            inputs?.Reverse();
+            var inputs = ReadSequenceInputs(source, requireExact);
+            if (name == Reverse)
+            {
+                inputs?.Reverse();
+            }
+
+            return inputs;
         }
 
-        return inputs;
+        var exact = ReadSequenceInputs(source, requireExact: true);
+        if (exact is { Count: <= 1 })
+        {
+            return exact;
+        }
+
+        if (exact is not null && HasConstantDistinctKey(invocation))
+        {
+            return [exact[0]];
+        }
+
+        return requireExact ? null : exact ?? ReadSequenceInputs(source, requireExact: false);
     }
 
     private static List<T>? FilterInputs<T>(List<T> inputs, bool requireExact, Func<T, bool?> matches)
