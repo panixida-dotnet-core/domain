@@ -48,9 +48,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         public ImmutableDictionary<ISymbol, ProjectionInput> Bindings { get; } = bindings ?? NoProjectionInputs;
 
-        public bool ExposesCollection() => exposesCollection();
-
-        public bool ExposesFilteredCollection(ITypeSymbol type) => exposesFilteredCollection(type);
+        public bool ExposesCollection(ITypeSymbol? filterType = null) => filterType is null
+            ? exposesCollection() : exposesFilteredCollection(filterType);
 
         public ProjectionInput WithoutExactValue() => new(exposesCollection, exposesFilteredCollection, value, exact: false, Bindings);
     }
@@ -284,12 +283,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var receiver = ResolveProjectionSource(property.Instance!);
         var type = property.Property.ContainingType;
         var index = property.Arguments[0].Value;
-        var isMemoryIndexer = types.IsMemoryView(type);
-        if (isMemoryIndexer || IsListIndexer(property.Property))
+        if (types.IsMemoryView(type) || IsListIndexer(property.Property))
         {
-            var elements = isMemoryIndexer ? ReadMemoryElements(receiver) : ReadListElements(receiver);
+            var elements = ReadPositionalInputs(receiver);
             return elements is not null
-                ? SelectIndexedElements(elements, index).Any(ExposesUnprotectedCollection)
+                ? SelectIndexedElements(elements, index).Any(element => element.ExposesCollection())
                 : HasUnprotectedType(property.Type) || ExposesCopiedElements(receiver);
         }
 
@@ -701,8 +699,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 return ExposesMember(ReadProjectionSelector(argument.Value), members[1]);
             }
 
-            return ExposesForProjectionInputs(source, elements, input => canSelect(input) && (filterType is null
-                ? input.ExposesCollection() : input.ExposesFilteredCollection(filterType)));
+            return ExposesForProjectionInputs(source, elements, input => canSelect(input) && input.ExposesCollection(filterType));
         }
 
         bool ExposesMember(ProjectionSelector? selector, ITypeSymbol resultType)
@@ -1175,7 +1172,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         element = UnwrapPreservingConversions(ResolveConditionalAccess(element));
         if (element is IParameterReferenceOperation parameter && projectedInputs.TryGetValue(parameter.Parameter, out var input))
         {
-            return input.ExposesFilteredCollection(resultType) || (!input.IsExact && HasUnprotectedType(parameter.Type)
+            return input.ExposesCollection(resultType) || (!input.IsExact && HasUnprotectedType(parameter.Type)
                 && ReadTypeFilterMatch(parameter, resultType) != false);
         }
 
@@ -1447,6 +1444,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         return ResolveProjectionValue(source) is IInvocationOperation invocation && IsSelect(invocation.TargetMethod)
             ? ReadSelectInputs(invocation, requireSingle) : ReadListElements(source)?.Select(CreateExactProjectionInput).ToList();
+    }
+
+    private List<ProjectionInput>? ReadPositionalInputs(IOperation source)
+    {
+        source = ResolveProjectionValue(source);
+        if (source is IInvocationOperation invocation && IsCollectionCopy(invocation.TargetMethod))
+        {
+            return ReadPositionalInputs(GetCollectionCopySource(invocation));
+        }
+
+        return source.Type is { } type && types.IsMemoryView(type)
+            ? ReadMemoryElements(source)?.Select(CreateExactProjectionInput).ToList()
+            : ReadSelectSourceInputs(source, requireSingle: true);
     }
 
     private List<IOperation>? ReadSelectElements(IInvocationOperation invocation)
@@ -1741,8 +1751,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         if (source is IInvocationOperation invocation && IsCollectionCopy(invocation.TargetMethod))
         {
-            return ReadCollectionCopy(invocation) is { } elements
-                ? SelectIndexedElements(elements, access.Indices[0]).Any(ExposesValue)
+            return ReadPositionalInputs(invocation) is { } elements
+                ? SelectIndexedElements(elements, access.Indices[0]).Any(element => element.ExposesCollection(filterType))
                 : ExposesAccessType() || ExposesFlattenedValues(GetCollectionCopySource(invocation), filterType);
         }
 
@@ -1764,7 +1774,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 : exposes(element));
     }
 
-    private IEnumerable<IOperation> SelectIndexedElements(IReadOnlyList<IOperation> values, IOperation index)
+    private IEnumerable<T> SelectIndexedElements<T>(IReadOnlyList<T> values, IOperation index)
     {
         index = ResolveProjectionValue(index);
         if (!index.ConstantValue.HasValue)
@@ -1783,7 +1793,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return SelectPosition(values, position);
     }
 
-    private static IEnumerable<IOperation> SelectPosition(IReadOnlyList<IOperation> values, long position)
+    private static IEnumerable<T> SelectPosition<T>(IReadOnlyList<T> values, long position)
     {
         return position >= 0 && position < values.Count ? [values[(int)position]] : [];
     }
@@ -1965,7 +1975,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var source = GetArgument(invocation, 0);
         var fallback = invocation.Arguments.FirstOrDefault(argument =>
             argument.Parameter is { Ordinal: > 0, OriginalDefinition.Type: ITypeParameterSymbol })?.Value;
-        if (ReadListElements(source) is not { } elements)
+        if (ReadPositionalInputs(source) is not { } elements)
         {
             return HasUnprotectedType(invocation.Type) || ExposesCopiedElements(source)
                 || ExposesOptionalCollection(fallback);
@@ -1974,12 +1984,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var name = invocation.TargetMethod.Name;
         if (name is "ElementAt" or "ElementAtOrDefault")
         {
-            return SelectIndexedElements(elements, GetArgument(invocation, 1)).Any(ExposesUnprotectedCollection);
+            return SelectIndexedElements(elements, GetArgument(invocation, 1)).Any(element => element.ExposesCollection());
         }
 
         if (invocation.Arguments.Length > (fallback is null ? 1 : 2))
         {
-            return elements.Any(ExposesUnprotectedCollection) || ExposesOptionalCollection(fallback);
+            return elements.Any(element => element.ExposesCollection()) || ExposesOptionalCollection(fallback);
         }
 
         if (elements.Count == 0)
@@ -1993,7 +2003,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var position = name is "Last" or "LastOrDefault" ? elements.Count - 1 : 0;
-        return ExposesUnprotectedCollection(elements[position]);
+        return elements[position].ExposesCollection();
     }
 
     private bool ExposesOptionalCollection(IOperation? operation)
