@@ -684,15 +684,73 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var source = GetArgument(invocation, 0);
         if (invocation.TargetMethod.Name == nameof(Enumerable.OfType))
         {
-            var resultType = UnwrapNullableType(invocation.TargetMethod.TypeArguments[0]);
-            return ReadListElements(source) is { } candidates
-                ? candidates.Any(element => ExposesUnprotectedCollection(element) && ReadTypeFilterMatch(element, resultType) != false)
-                : ExposesCopiedElements(source);
+            return ExposesTypeFilteredSource(source, UnwrapNullableType(invocation.TargetMethod.TypeArguments[0]));
         }
 
         return ReadPartitionElements(invocation) is { } elements
             ? elements.Any(ExposesUnprotectedCollection)
             : ExposesCopiedElements(source);
+    }
+
+    private bool ExposesTypeFilteredSource(IOperation source, ITypeSymbol resultType)
+    {
+        source = ResolveConditionalAccess(source);
+        if (ReadListElements(source) is { } candidates)
+        {
+            return candidates.Any(element => ExposesTypeFilteredElement(element, resultType));
+        }
+
+        return source switch
+        {
+            IConversionOperation { OperatorMethod: null } conversion => ExposesTypeFilteredSource(conversion.Operand, resultType),
+            IConditionalOperation conditional => ExposesTypeFilteredSource(conditional.WhenTrue, resultType)
+                || ExposesTypeFilteredSource(conditional.WhenFalse!, resultType),
+            ICoalesceOperation coalesce => ExposesTypeFilteredSource(coalesce.Value, resultType)
+                || ExposesTypeFilteredSource(coalesce.WhenNull, resultType),
+            ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesTypeFilteredSource(arm.Value, resultType)),
+            ICollectionExpressionOperation literal => literal.Elements.Any(element => element is ISpreadOperation spread
+                ? ExposesTypeFilteredSource(spread.Operand, resultType)
+                : ExposesTypeFilteredElement(element, resultType)),
+            IInvocationOperation invocation => ExposesTypeFilteredInvocation(invocation, resultType),
+            _ => ExposesUnknownTypeFilteredSource(source, resultType)
+        };
+    }
+
+    private bool ExposesTypeFilteredInvocation(IInvocationOperation invocation, ITypeSymbol resultType)
+    {
+        var method = invocation.TargetMethod;
+        if (types.IsEnumerableConcatenation(method))
+        {
+            return ExposesTypeFilteredSource(GetArgument(invocation, 0), resultType)
+                || (method.Name == nameof(Enumerable.Concat)
+                    ? ExposesTypeFilteredSource(GetArgument(invocation, 1), resultType)
+                    : ExposesTypeFilteredElement(GetArgument(invocation, 1), resultType));
+        }
+
+        if (IsCollectionCopy(method))
+        {
+            return ExposesTypeFilteredSource(GetCollectionCopySource(invocation), resultType);
+        }
+
+        if (types.IsEnumerableWhere(method) || types.IsEnumerableElementPreserving(method)
+            || (types.IsEnumerableSelection(method) && method.Name != nameof(Enumerable.OfType)))
+        {
+            return ExposesTypeFilteredSource(GetArgument(invocation, 0), resultType);
+        }
+
+        return ExposesUnknownTypeFilteredSource(invocation, resultType);
+    }
+
+    private bool ExposesTypeFilteredElement(IOperation element, ITypeSymbol resultType)
+    {
+        return ExposesUnprotectedCollection(element) && ReadTypeFilterMatch(element, resultType) != false;
+    }
+
+    private bool ExposesUnknownTypeFilteredSource(IOperation source, ITypeSymbol resultType)
+    {
+        var isScalar = resultType.TypeKind == TypeKind.Enum || resultType.SpecialType == SpecialType.System_String
+            || (resultType.IsValueType && resultType.SpecialType != SpecialType.None);
+        return !isScalar && ExposesCopiedElements(source);
     }
 
     private List<IOperation>? ReadTypeFilteredElements(IInvocationOperation invocation)

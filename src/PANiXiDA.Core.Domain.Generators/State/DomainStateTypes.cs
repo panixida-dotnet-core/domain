@@ -275,7 +275,7 @@ internal sealed class DomainStateTypes(Compilation compilation)
     internal bool IsEnumerableElementOperator(IMethodSymbol method)
     {
         return EnumerableElementMethods.Contains(method.Name)
-            && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
+            && (Matches(method.ContainingType, enumerableMethods) || Matches(method.ContainingType, immutableArrayMethods));
     }
 
     internal bool IsEnumerableConcatenation(IMethodSymbol method)
