@@ -278,7 +278,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        var receiver = property.Instance!;
+        var receiver = ResolveProjectionSource(property.Instance!);
         var type = property.Property.ContainingType;
         var index = property.Arguments[0].Value;
         var isMemoryIndexer = types.IsMemoryView(type);
@@ -528,7 +528,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryEntries(IOperation source)
     {
-        source = ResolveConditionalAccess(source);
+        source = ResolveProjectionSource(source);
         if (source is IConversionOperation { OperatorMethod: null } conversion)
         {
             return ReadDictionaryEntries(conversion.Operand);
@@ -673,7 +673,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool? ExposesProjectedDictionaryView(IPropertyReferenceOperation property, ITypeSymbol? filterType = null)
     {
         var name = property.Property.Name;
-        return name is "Keys" or "Values" && property.Instance is IInvocationOperation invocation
+        return name is "Keys" or "Values" && property.Instance is { } receiver
+            && ResolveProjectionSource(receiver) is IInvocationOperation invocation
             && types.IsDictionaryProjection(invocation.TargetMethod)
             ? ExposesDictionaryProjection(invocation, name == "Keys", filterType) : null;
     }
@@ -1170,6 +1171,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 && ReadTypeFilterMatch(parameter, resultType) != false);
         }
 
+        if (element is IArrayElementReferenceOperation access)
+        {
+            return ExposesArrayElement(access, resultType);
+        }
+
         IEnumerable<IOperation> resolved = element switch
         {
             IPropertyReferenceOperation property => ReadKnownPropertyValues(property),
@@ -1644,38 +1650,44 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return elements;
     }
 
-    private bool ExposesArrayElement(IArrayElementReferenceOperation access)
+    private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null)
     {
-        var source = ResolveConditionalAccess(access.ArrayReference);
+        var source = ResolveProjectionSource(access.ArrayReference);
         if (source is IArrayCreationOperation creation)
         {
-            return creation.Initializer is { } initializer && ExposesArrayInitializer(initializer, access.Indices, 0);
+            return creation.Initializer is { } initializer && ExposesArrayInitializer(initializer, access.Indices, 0, ExposesValue);
         }
 
         if (GetCollectionExpression(source) is { } literal)
         {
             return literal.Elements.Any(element => element is ISpreadOperation)
-                ? literal.Elements.Any(ExposesCopiedElement)
-                : SelectIndexedElements(literal.Elements, access.Indices[0]).Any(ExposesUnprotectedCollection);
+                ? ExposesFlattenedValues(literal, filterType)
+                : SelectIndexedElements(literal.Elements, ResolveProjectionSource(access.Indices[0])).Any(ExposesValue);
         }
 
         if (source is IInvocationOperation invocation && IsCollectionCopy(invocation.TargetMethod))
         {
             return ReadCollectionCopy(invocation) is { } elements
-                ? SelectIndexedElements(elements, access.Indices[0]).Any(ExposesUnprotectedCollection)
-                : HasUnprotectedType(access.Type) || ExposesCopiedElements(GetCollectionCopySource(invocation));
+                ? SelectIndexedElements(elements, ResolveProjectionSource(access.Indices[0])).Any(ExposesValue)
+                : ExposesAccessType() || ExposesFlattenedValues(GetCollectionCopySource(invocation), filterType);
         }
 
-        return HasUnprotectedType(access.Type);
+        return ExposesAccessType();
+
+        bool ExposesValue(IOperation value) => filterType is null
+            ? ExposesUnprotectedCollection(value) : ExposesTypeFilteredElement(value, filterType);
+
+        bool ExposesAccessType() => HasUnprotectedType(access.Type)
+            && (filterType is null || ReadTypeFilterMatch(access, filterType) != false);
     }
 
     private bool ExposesArrayInitializer(
-        IArrayInitializerOperation initializer, ImmutableArray<IOperation> indices, int dimension)
+        IArrayInitializerOperation initializer, ImmutableArray<IOperation> indices, int dimension, Func<IOperation, bool> exposes)
     {
-        return SelectIndexedElements(initializer.ElementValues, indices[dimension]).Any(element =>
+        return SelectIndexedElements(initializer.ElementValues, ResolveProjectionSource(indices[dimension])).Any(element =>
             element is IArrayInitializerOperation nested && dimension + 1 < indices.Length
-                ? ExposesArrayInitializer(nested, indices, dimension + 1)
-                : ExposesUnprotectedCollection(element));
+                ? ExposesArrayInitializer(nested, indices, dimension + 1, exposes)
+                : exposes(element));
     }
 
     private static IEnumerable<IOperation> SelectIndexedElements(IReadOnlyList<IOperation> values, IOperation index)
@@ -2302,7 +2314,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private List<IOperation>? ReadMemoryElements(IOperation operation)
     {
-        operation = ResolveConditionalAccess(operation);
+        operation = ResolveProjectionSource(operation);
         if (operation is IConversionOperation conversion && PreservesCollectionElements(conversion))
         {
             return ReadMemoryElements(conversion.Operand);
@@ -2605,7 +2617,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCopiedInitializer(IOperation operation, ImmutableHashSet<ISymbol> replaced)
     {
-        operation = ResolveConditionalAccess(operation);
+        operation = ResolveProjectionSource(operation);
         return operation switch
         {
             IWithOperation copy => ExposesCopy(copy, replaced),
