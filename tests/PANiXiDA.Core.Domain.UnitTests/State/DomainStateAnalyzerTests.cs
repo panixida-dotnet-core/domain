@@ -1831,6 +1831,21 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableArray<(long, object)> Get() => new[] { 0 }.Select(_ => { var original = (0, (0, (object)_items)); (long, object) copy = original; copy.Item2 = 1; return copy; }).ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<(long, object)> Get() => new[] { 0 }.Select(_ => { var original = (0, (0, (object)_items)); (long, object) copy = original; copy.Item1 = 1; return copy; }).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<(int, object)> Get() => new[] { 0 }.Select(_ => { var original = (new Metric(0), (object)1); (int, object) copy = original; copy.Item2 = 2; return copy; }).ToImmutableArray(); public readonly record struct Metric(int Value) { public static implicit operator int(Metric metric) => metric.Value; }", false)]
+    [InlineData("public ImmutableArray<(int, object)> Get() => new[] { 0 }.Select(_ => { var original = (new Metric(0), (object)_items); (int, object) copy = original; copy.Item2 = 1; return copy; }).ToImmutableArray(); public readonly record struct Metric(int Value) { public static implicit operator int(Metric metric) => metric.Value; }", false)]
+    [InlineData("public ImmutableArray<(List<Id>, object)> Get() => new[] { 0 }.Select(_ => { var original = (new CollectionSource(_items), (object)1); (List<Id>, object) copy = original; copy.Item2 = 2; return copy; }).ToImmutableArray(); public readonly record struct CollectionSource(List<Id> Items) { public static implicit operator List<Id>(CollectionSource source) => source.Items; }", true)]
+    [InlineData("public ImmutableArray<(int, object?)> Get() => new[] { 0 }.Select(_ => { var pair = (0, (object?)null); pair.Item2 ??= _items; return pair; }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<(int, object?)> Get() => new[] { 0 }.Select(_ => { var pair = (0, (object?)1); pair.Item2 ??= _items; return pair; }).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<(int, object?)> Get() => new[] { 0 }.Select(_ => { var pair = (0, (object?)null); pair.Item2 ??= _items; pair.Item2 = 1; return pair; }).ToImmutableArray();", false)]
+    [InlineData("public ImmutableArray<(int, object?)> Get(bool clear) => new[] { 0 }.Select(_ => { var pair = (0, (object?)1); if (clear) pair.Item2 = null; pair.Item2 ??= _items; return pair; }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<(int, object)> Get(int count) => new[] { 0 }.Select(_ => { var pair = (0, (object)_items); while (count-- > 0) pair.Item1 = 1; return pair; }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<(int, object)> Get(bool fail) => new[] { 0 }.Select(_ => { var pair = (0, (object)_items); if (fail) throw new InvalidOperationException(); pair.Item1 = 1; return pair; }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<(int, object?)> Get() => new[] { 0 }.Select(_ => { var pair = Initial(); pair.Item2 ??= _items; return pair; }).ToImmutableArray(); private static (int, object?) Initial() => (0, null);", true)]
+    [InlineData("public ImmutableArray<(string?, object)> Get() => new[] { 0 }.Select(_ => { var original = (new Metric(0), (object)1); (string?, object) pair = original; pair.Item1 ??= \"default\"; return pair; }).ToImmutableArray(); public readonly record struct Metric(int Value) { public static implicit operator string?(Metric metric) => null; }", false)]
+    [InlineData("public ImmutableArray<(int, (int, object)?)> Get() => new[] { 0 }.Select(_ => { var original = (0, (object)_items); var pair = (0, ((int, object)?)original); pair.Item1 = 1; return pair; }).ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<(int, Carrier)> Get() => new[] { 0 }.Select(_ => { var pair = (0, new Carrier((object)_items)); pair.Item2.Reset(); return pair; }).ToImmutableArray(); public record struct Carrier(object Value) { public void Reset() => Value = 1; }", false)]
+    [InlineData("public ImmutableArray<(Box, object)> Get() => new[] { 0 }.Select(_ => { var original = (new Source(_items), (object)1); (Box, object) copy = original; copy.Item2 = 2; return copy; }).ToImmutableArray(); public readonly record struct Source(object Value) { public static implicit operator Box(Source source) => new(source.Value); } public readonly record struct Box(object Value);", true)]
+    [InlineData("public ImmutableArray<(Box, object)> Get() => new[] { 0 }.Select(_ => { var original = (new Source(_items), (object)1); (Middle, object) middle = original; (Box, object) copy = middle; copy.Item2 = 2; return copy; }).ToImmutableArray(); public readonly record struct Source(object Value) { public static implicit operator Middle(Source source) => new(source.Value); } public readonly record struct Middle(object Value) { public static implicit operator Box(Middle source) => new(source.Value); } public readonly record struct Box(object Value);", true)]
+    [InlineData("public ImmutableArray<(Box, object)> Get() => new[] { 0 }.Select(_ => { var original = (new Source(0), (object)1); (Middle, object) middle = original; (Box, object) copy = middle; copy.Item2 = 2; return copy; }).ToImmutableArray(); public readonly record struct Source(object Value) { public static implicit operator Middle(Source source) => new(source.Value); } public readonly record struct Middle(object Value) { public static implicit operator Box(Middle source) => new(source.Value); } public readonly record struct Box(object Value);", false)]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.SelectMany(_ => { var values = new object[] { _items }; values[0] = 1; return values; }).ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(_ => { var index = 0; var values = new object[] { 1 }; values[index] = 2; return (object)index; }).ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.Select(_ => { var count = 0; count++; return (object)count; }).ToImmutableArray();", false)]
@@ -1976,17 +1991,20 @@ public sealed class DomainStateAnalyzerTests
     }
 
     [Theory(DisplayName = "Only reaching updates are expanded in a chain of tuple assignments")]
-    [InlineData("1", false)]
-    [InlineData("_items", true)]
-    public async Task Analyze_Should_OnlyExpandReachingUpdates_When_TupleAssignmentsReadEarlierValues(string initialValue, bool reports)
+    [InlineData("1", false, false)]
+    [InlineData("_items", false, true)]
+    [InlineData("1", true, false)]
+    [InlineData("_items", true, true)]
+    public async Task Analyze_Should_OnlyExpandReachingUpdates_When_TupleAssignmentsReadEarlierValues(string initialValue, bool conditional, bool reports)
     {
-        var updates = string.Join(Environment.NewLine, Enumerable.Repeat("pair = keep ? pair : (0, (object)1);", 16));
+        const string assignment = "pair = keep ? pair : (0, (object)1);";
+        var updates = string.Join(Environment.NewLine, Enumerable.Repeat(conditional ? $"if (apply) {assignment}" : assignment, 24));
         var source = $$"""
             public sealed class Model : IEntity
             {
                 private readonly List<Id> _items = [];
 
-                public ImmutableArray<(int, object)> Get(bool keep) => new[] { 0 }.Select(_ =>
+                public ImmutableArray<(int, object)> Get(bool keep, bool apply) => new[] { 0 }.Select(_ =>
                 {
                     var pair = (0, (object){{initialValue}});
                     {{updates}}
