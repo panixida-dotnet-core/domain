@@ -474,7 +474,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        var access = ResolveIndexedReceiver(ResolveProjectionValue(property.Instance));
+        var access = ResolveSelectorLocal(ResolveProjectionValue(property.Instance));
         return ReadIndexedAccess(access) is { } cell ? CheckKnownIndexedValues(access, cell, ExposesMember) : null;
 
         bool ExposesMember(DomainCollectionProtection analysis, IOperation value)
@@ -2751,7 +2751,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 case IParameterReferenceOperation reference:
                     return !ReferenceEquals(input.Bindings.GetValueOrDefault(reference.Parameter), projectedInputs.GetValueOrDefault(reference.Parameter));
                 case ILocalReferenceOperation local:
-                    var source = ResolveIndexedReceiver(local);
+                    var source = ResolveSelectorLocal(local);
                     return source != local && ReferencesOtherBindings(source);
                 default:
                     return false;
@@ -3323,9 +3323,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private static IOperation ResolveSelectorLocal(IOperation value) =>
-        value is ILocalReferenceOperation ? ResolveIndexedReceiver(value) : value;
+        value is ILocalReferenceOperation ? ResolveIndexedReceiver(value, requireUnchangedValue: true) : value;
 
-    private static IOperation ResolveIndexedReceiver(IOperation instance, IAnonymousFunctionOperation? owner = null)
+    private static IOperation ResolveIndexedReceiver(IOperation instance, IAnonymousFunctionOperation? owner = null,
+        bool requireUnchangedValue = false)
     {
         instance = UnwrapPreservingConversions(instance);
         while (instance is ILocalReferenceOperation local && (owner ?? FindEnclosingSelector(local)) is { } selector)
@@ -3333,7 +3334,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             var declaration = selector.Body.Descendants().OfType<IVariableDeclaratorOperation>().FirstOrDefault(candidate =>
                 candidate.Syntax.Span.End < local.Syntax.SpanStart
                 && SymbolEqualityComparer.Default.Equals(candidate.Symbol, local.Local));
-            if (declaration?.Initializer is not { } initializer || !IsStableIndexedAlias(local.Local, selector))
+            if (declaration?.Initializer is not { } initializer || !IsStableIndexedAlias(local.Local, selector, requireUnchangedValue))
             {
                 break;
             }
@@ -3352,10 +3353,29 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return instance;
     }
 
-    private static bool IsStableIndexedAlias(ILocalSymbol alias, IAnonymousFunctionOperation selector)
+    private static bool IsStableIndexedAlias(ILocalSymbol alias, IAnonymousFunctionOperation selector, bool requireUnchangedValue = false)
     {
         return alias.RefKind == RefKind.None && !selector.Body.Descendants().OfType<ILocalReferenceOperation>().Any(reference =>
-            SymbolEqualityComparer.Default.Equals(reference.Local, alias) && IsIndexedReceiverReassigned(reference));
+            SymbolEqualityComparer.Default.Equals(reference.Local, alias) && (requireUnchangedValue
+                ? IsSelectorValueMutation(reference) : IsIndexedReceiverReassigned(reference)));
+    }
+
+    private static bool IsSelectorValueMutation(ILocalReferenceOperation reference)
+    {
+        IOperation target = reference;
+        while (target.Parent switch
+        {
+            IMemberReferenceOperation => true,
+            IArrayElementReferenceOperation cell => cell.ArrayReference == target,
+            _ => false
+        })
+        {
+            target = target.Parent!;
+        }
+
+        return IsIndexedReceiverReassigned(target)
+            || target.Parent is IIncrementOrDecrementOperation
+            || target.Parent is IInvocationOperation { TargetMethod.IsReadOnly: false } && target.Type!.IsValueType;
     }
 
     private static bool IsIndexedReceiverReassigned(IOperation reference)
