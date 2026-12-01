@@ -89,7 +89,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private sealed class DictionaryProjection(IInvocationOperation invocation, bool matchesKeys, HashSet<BoundConstant> excludedKeys,
-        List<(IOperation Key, IOperation Value)> addedEntries)
+        List<DictionaryEntry> addedEntries)
     {
         public IInvocationOperation Invocation { get; } = invocation;
 
@@ -97,7 +97,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         public HashSet<BoundConstant> ExcludedKeys { get; } = excludedKeys;
 
-        public List<(IOperation Key, IOperation Value)> AddedEntries { get; } = addedEntries;
+        public List<DictionaryEntry> AddedEntries { get; } = addedEntries;
+    }
+
+    private readonly struct DictionaryEntry(IOperation key, IOperation value, bool replacesEarlierValue = true)
+    {
+        public IOperation Key { get; } = key;
+
+        public IOperation Value { get; } = value;
+
+        public bool ReplacesEarlierValue { get; } = replacesEarlierValue;
     }
 
     private readonly struct BoundConstant(object? value, ITypeSymbol? type)
@@ -527,7 +536,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private bool ExposesDictionaryValue(
-        List<(IOperation Key, IOperation Value)> entries, bool defaultComparer, IOperation key)
+        List<DictionaryEntry> entries, bool defaultComparer, IOperation key)
     {
         if (!defaultComparer || ReadConstantKey(ResolveProjectionValue(key)) is not { } requested)
         {
@@ -536,10 +545,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         for (var position = entries.Count - 1; position >= 0; position--)
         {
-            var (entryKey, entryValue) = entries[position];
-            if (ReadConstantKey(ResolveProjectionValue(entryKey)) is not { } candidate)
+            var entry = entries[position];
+            if (ReadConstantKey(ResolveProjectionValue(entry.Key)) is not { } candidate)
             {
-                if (ExposesUnprotectedCollection(entryValue))
+                if (ExposesUnprotectedCollection(entry.Value))
                 {
                     return true;
                 }
@@ -547,9 +556,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 continue;
             }
 
-            if (SymbolEqualityComparer.Default.Equals(candidate.Type, requested.Type) && Equals(candidate.Value, requested.Value))
+            if (!SymbolEqualityComparer.Default.Equals(candidate.Type, requested.Type) || !Equals(candidate.Value, requested.Value))
             {
-                return ExposesUnprotectedCollection(entryValue);
+                continue;
+            }
+
+            var exposes = ExposesUnprotectedCollection(entry.Value);
+            if (exposes || entry.ReplacesEarlierValue)
+            {
+                return exposes;
             }
         }
 
@@ -568,7 +583,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             : null;
     }
 
-    private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryEntries(IOperation source)
+    private (List<DictionaryEntry> Entries, bool DefaultComparer)? ReadDictionaryEntries(IOperation source)
     {
         source = ResolveProjectionSource(source);
         if (source is IConversionOperation { OperatorMethod: null } conversion)
@@ -597,7 +612,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ? ([], type.Name == "ImmutableDictionary") : null;
     }
 
-    private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInvocationEntries(
+    private (List<DictionaryEntry> Entries, bool DefaultComparer)? ReadDictionaryInvocationEntries(
         IInvocationOperation invocation, INamedTypeSymbol type)
     {
         if (types.IsImmutableCollectionCopy(invocation.TargetMethod)
@@ -620,7 +635,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ? ReadDictionaryUpdate(invocation, instance) : null;
     }
 
-    private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryUpdate(
+    private (List<DictionaryEntry> Entries, bool DefaultComparer)? ReadDictionaryUpdate(
         IInvocationOperation invocation, IOperation instance)
     {
         if (invocation.TargetMethod.Name == "Clear")
@@ -631,7 +646,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (invocation.TargetMethod.Name is "Add" or SetItem && invocation.Arguments.Length == 2
             && ReadDictionaryEntries(instance) is { } known)
         {
-            ApplyDictionaryUpdates(known.Entries, [(GetArgument(invocation, 0), GetArgument(invocation, 1))],
+            var singleUpdate = ReadDictionaryReplacementCandidates(invocation,
+                [new DictionaryEntry(GetArgument(invocation, 0), GetArgument(invocation, 1))]);
+            ApplyDictionaryUpdates(known.Entries, singleUpdate,
                 add: invocation.TargetMethod.Name == "Add", known.DefaultComparer);
             return known;
         }
@@ -640,15 +657,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && ReadDictionaryEntries(instance) is { } originalEntries
             && ReadDictionaryCopySource(invocation.Arguments[0].Value, out var updateKeysKnown) is { } updates)
         {
-            ApplyDictionaryUpdates(originalEntries.Entries, updates,
+            ApplyDictionaryUpdates(originalEntries.Entries, ReadDictionaryReplacementCandidates(invocation, updates),
                 add: invocation.TargetMethod.Name == AddRange, originalEntries.DefaultComparer);
             return (originalEntries.Entries, originalEntries.DefaultComparer && updateKeysKnown);
         }
 
-        if (invocation.TargetMethod.Name == "WithComparers" && ReadDictionaryCopySource(instance, out var keysKnown) is { } entries)
+        if (invocation.TargetMethod.Name == "WithComparers")
         {
-            return (entries, keysKnown && invocation.TargetMethod.ContainingType.Name == "ImmutableDictionary"
-                && UsesDefaultKeyEquality(invocation));
+            return ReadDictionaryComparerUpdate(invocation, instance);
         }
 
         if (invocation.TargetMethod.Name is Remove or RemoveRange && ReadDictionaryEntries(instance) is { } beforeRemoval)
@@ -660,8 +676,49 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return null;
     }
 
-    private void ApplyDictionaryUpdates(List<(IOperation Key, IOperation Value)> entries,
-        List<(IOperation Key, IOperation Value)> updates, bool add, bool defaultComparer)
+    private (List<DictionaryEntry> Entries, bool DefaultComparer)? ReadDictionaryComparerUpdate(IInvocationOperation invocation,
+        IOperation instance)
+    {
+        var defaultComparer = invocation.TargetMethod.ContainingType.Name == "ImmutableDictionary" && UsesDefaultKeyEquality(invocation);
+        if (defaultComparer && ReadDictionaryEntries(instance) is { DefaultComparer: true } known)
+        {
+            return known;
+        }
+
+        return ReadDictionaryCopySource(instance, out var keysKnown) is { } entries ? (entries, keysKnown && defaultComparer) : null;
+    }
+
+    private List<DictionaryEntry> ReadDictionaryReplacementCandidates(IInvocationOperation update, List<DictionaryEntry> entries)
+    {
+        return update.TargetMethod.Name is SetItem or SetItems && MayRetainDictionaryValue(update.Instance!)
+            ? [.. entries.Select(entry => new DictionaryEntry(entry.Key, entry.Value, replacesEarlierValue: false))] : entries;
+    }
+
+    private bool MayRetainDictionaryValue(IOperation source)
+    {
+        source = ResolveProjectionSource(source);
+        if (source is not IInvocationOperation invocation)
+        {
+            return !IsFrameworkEmpty(source, (INamedTypeSymbol)source.Type!);
+        }
+
+        if (invocation.Arguments.FirstOrDefault(argument => argument.Parameter!.Name == "valueComparer") is { } comparer)
+        {
+            return !UsesDefaultComparer(comparer.Value);
+        }
+
+        if (ReadBuilderSource(invocation) is { } original)
+        {
+            return MayRetainDictionaryValue(original);
+        }
+
+        return invocation.Instance is { } previous && types.IsImmutableCollectionType(invocation.TargetMethod.ContainingType)
+            ? MayRetainDictionaryValue(previous)
+            : !types.IsDictionaryProjection(invocation.TargetMethod) && !types.IsImmutableCollectionCopy(invocation.TargetMethod);
+    }
+
+    private void ApplyDictionaryUpdates(List<DictionaryEntry> entries,
+        List<DictionaryEntry> updates, bool add, bool defaultComparer)
     {
         if (!add)
         {
@@ -680,7 +737,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         entries.InsertRange(0, updates);
     }
 
-    private void RemoveKnownDictionaryKeys(IInvocationOperation invocation, List<(IOperation Key, IOperation Value)> entries,
+    private void RemoveKnownDictionaryKeys(IInvocationOperation invocation, List<DictionaryEntry> entries,
         bool defaultComparer)
     {
         if (!defaultComparer)
@@ -725,17 +782,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var read = UnwrapPreservingConversions(argument);
         var operation = FindEnclosingSelector(read)!;
-        if (HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, sequenceRead: read))
-        {
-            return (elements, [], false);
-        }
-
+        var tracksContents = !HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, sequenceRead: read);
         var selector = ReadProjectionSelector(operation.Parent!)!;
         var input = projectedInputs[parameter.Parameter];
         var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], sequenceRead: read);
         var stages = current.IndexedMutations.Reverse().Concat(ReadIndexedReceiverInputs(input.Value!)
             .SelectMany(previous => previous.IndexedMutations.Reverse())).ToArray();
-        return (elements, stages, true);
+        return (elements, stages, tracksContents);
     }
 
     private BoundConstant? ReadGuaranteedIndexedConstant(int index, IOperation element, ImmutableArray<IndexedMutation>[] stages)
@@ -766,7 +819,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         yield return (element, this);
     }
 
-    private (List<(IOperation Key, IOperation Value)> Entries, bool DefaultComparer)? ReadDictionaryInitializer(
+    private (List<DictionaryEntry> Entries, bool DefaultComparer)? ReadDictionaryInitializer(
         IObjectCreationOperation creation, INamedTypeSymbol type)
     {
         var source = creation.Arguments.FirstOrDefault(argument => types.IsCollection(argument.Parameter!.Type));
@@ -784,11 +837,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 switch (item)
                 {
                     case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Arguments.Length: 1 } target } assignment:
-                        entries.Add((target.Arguments[0].Value, assignment.Value));
+                        entries.Add(new DictionaryEntry(target.Arguments[0].Value, assignment.Value));
                         break;
                     case IInvocationOperation addition
                         when SymbolEqualityComparer.Default.Equals(addition.TargetMethod.ContainingType, type):
-                        entries.Add((GetArgument(addition, 0), GetArgument(addition, 1)));
+                        entries.Add(new DictionaryEntry(GetArgument(addition, 0), GetArgument(addition, 1)));
                         break;
                     default:
                         return null;
@@ -801,7 +854,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return (entries, defaultComparer);
     }
 
-    private List<(IOperation Key, IOperation Value)>? ReadDictionaryCopySource(IOperation source, out bool keysKnown)
+    private List<DictionaryEntry>? ReadDictionaryCopySource(IOperation source, out bool keysKnown)
     {
         keysKnown = true;
         if (ReadDictionaryEntries(source) is { } dictionary)
@@ -813,7 +866,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
             if (dictionary.DefaultComparer)
             {
-                return [.. ReadRetainedDictionaryEntries(dictionary.Entries, defaultComparer: true).Reverse()];
+                var candidates = ReadRetainedDictionaryEntries(dictionary.Entries, defaultComparer: true).Reverse().ToList();
+                keysKnown = candidates.All(entry => entry.ReplacesEarlierValue);
+                return candidates;
             }
 
             var retained = ReadCaseInsensitiveDictionaryEntries(source, dictionary.Entries);
@@ -824,7 +879,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ReadDictionaryPairEntries(source, out keysKnown);
     }
 
-    private List<(IOperation Key, IOperation Value)>? ReadDictionaryPairEntries(IOperation source, out bool keysKnown)
+    private List<DictionaryEntry>? ReadDictionaryPairEntries(IOperation source, out bool keysKnown)
     {
         keysKnown = true;
         if (ReadIndexedSequenceSnapshot(source) is not { } snapshot)
@@ -833,7 +888,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         keysKnown = snapshot.TracksContents;
-        var entries = new List<(IOperation Key, IOperation Value)>();
+        var entries = new List<DictionaryEntry>();
         for (var index = 0; index < snapshot.Elements.Count; index++)
         {
             var alternatives = ReadIndexedElementAlternatives(index, snapshot.Elements[index], snapshot.Stages).ToArray();
@@ -847,7 +902,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                     continue;
                 }
 
-                entries.Add((analysis.ResolveProjectionValue(FindArgumentValue(arguments, 0)!),
+                entries.Add(new DictionaryEntry(analysis.ResolveProjectionValue(FindArgumentValue(arguments, 0)!),
                     analysis.ResolveProjectionValue(FindArgumentValue(arguments, 1)!)));
             }
         }
@@ -855,8 +910,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return keysKnown || entries.Count != 0 ? entries : null;
     }
 
-    private List<(IOperation Key, IOperation Value)>? ReadCaseInsensitiveDictionaryEntries(
-        IOperation source, List<(IOperation Key, IOperation Value)> entries)
+    private List<DictionaryEntry>? ReadCaseInsensitiveDictionaryEntries(
+        IOperation source, List<DictionaryEntry> entries)
     {
         if (ResolveProjectionValue(source) is not IObjectCreationOperation creation || creation.Arguments.Length != 1
             || ResolveProjectionValue(creation.Arguments[0].Value) is not IPropertyReferenceOperation property
@@ -866,22 +921,22 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var positions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var retained = new List<(IOperation Key, IOperation Value)>();
-        foreach (var (key, value) in entries)
+        var retained = new List<DictionaryEntry>();
+        foreach (var entry in entries)
         {
-            if (ReadConstantKey(key) is not { Value: string text })
+            if (ReadConstantKey(entry.Key) is not { Value: string text })
             {
                 return null;
             }
 
             if (positions.TryGetValue(text, out var index))
             {
-                retained[index] = (retained[index].Key, value);
+                retained[index] = new DictionaryEntry(retained[index].Key, entry.Value);
             }
             else
             {
                 positions.Add(text, retained.Count);
-                retained.Add((key, value));
+                retained.Add(entry);
             }
         }
 
@@ -927,7 +982,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesDictionaryValue(projection.AddedEntries, projection.MatchesKeys, lookupKey);
         }
 
-        return projection.AddedEntries.Select(entry => keys ? entry.Key : entry.Value).Any(value => filterType is null
+        return ReadRetainedDictionaryEntries(projection.AddedEntries, projection.MatchesKeys)
+            .Select(entry => keys ? entry.Key : entry.Value).Any(value => filterType is null
             ? ExposesUnprotectedCollection(value) : ExposesTypeFilteredElement(value, filterType));
     }
 
@@ -962,7 +1018,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         var changes = ReadProjectedDictionaryChanges(updates, ref matchesKeys);
         var excluded = new HashSet<BoundConstant>();
-        var added = new List<(IOperation Key, IOperation Value)>();
+        var retained = new List<(bool Adds, List<DictionaryEntry> Entries)>();
         foreach (var (update, entries) in changes)
         {
             if (entries is null)
@@ -975,24 +1031,34 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 continue;
             }
 
-            foreach (var entry in Enumerable.Reverse(entries))
-            {
-                if (!matchesKeys || ReadBoundConstant(entry.Key, ReadProjectionConstant) is not { } key
-                    || (update.TargetMethod.Name is "Add" or AddRange ? !excluded.Contains(key) : excluded.Add(key)))
-                {
-                    added.Add(entry);
-                }
-            }
+            var adds = update.TargetMethod.Name is "Add" or AddRange;
+            var candidates = Enumerable.Reverse(entries).Where(entry => !matchesKeys || RetainDictionaryUpdate(entry, adds, excluded)).Reverse();
+            retained.Add((adds, [.. candidates]));
         }
 
-        added.Reverse();
+        var added = new List<DictionaryEntry>();
+        foreach (var (adds, entries) in Enumerable.Reverse(retained))
+        {
+            ApplyDictionaryUpdates(added, entries, adds, matchesKeys);
+        }
+
         return new DictionaryProjection(invocation, matchesKeys, excluded, added);
     }
 
-    private List<(IInvocationOperation Update, List<(IOperation Key, IOperation Value)>? Entries)> ReadProjectedDictionaryChanges(
+    private bool RetainDictionaryUpdate(DictionaryEntry entry, bool adds, HashSet<BoundConstant> excluded)
+    {
+        if (ReadBoundConstant(entry.Key, ReadProjectionConstant) is not { } key)
+        {
+            return true;
+        }
+
+        return !adds && entry.ReplacesEarlierValue ? excluded.Add(key) : !excluded.Contains(key);
+    }
+
+    private List<(IInvocationOperation Update, List<DictionaryEntry>? Entries)> ReadProjectedDictionaryChanges(
         List<IInvocationOperation> updates, ref bool matchesKeys)
     {
-        var changes = new List<(IInvocationOperation Update, List<(IOperation Key, IOperation Value)>? Entries)>();
+        var changes = new List<(IInvocationOperation Update, List<DictionaryEntry>? Entries)>();
         foreach (var update in updates)
         {
             if (update.TargetMethod.Name is Remove or RemoveRange)
@@ -1005,18 +1071,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             matchesKeys &= keysKnown;
             if (entries is not null)
             {
-                changes.Add((update, entries));
+                changes.Add((update, ReadDictionaryReplacementCandidates(update, entries)));
             }
         }
 
         return changes;
     }
 
-    private List<(IOperation Key, IOperation Value)>? ReadProjectedAddedEntries(IInvocationOperation update, out bool keysKnown)
+    private List<DictionaryEntry>? ReadProjectedAddedEntries(IInvocationOperation update, out bool keysKnown)
     {
         keysKnown = true;
         return update.TargetMethod.Name is AddRange or SetItems ? ReadDictionaryCopySource(GetArgument(update, 0), out keysKnown)
-            : [(GetArgument(update, 0), GetArgument(update, 1))];
+            : [new DictionaryEntry(GetArgument(update, 0), GetArgument(update, 1))];
     }
 
     private List<ProjectionInput>? ReadDictionaryViewInputs(IPropertyReferenceOperation property)
@@ -1038,8 +1104,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var invocation = projection.Invocation;
         var keys = property.Property.Name == "Keys";
-        List<ProjectionInput> additions = [.. projection.AddedEntries.Select(entry => keys ? entry.Key : entry.Value)
-            .Select(CreateExactProjectionInput)];
+        List<ProjectionInput> additions = [.. ReadRetainedDictionaryEntries(projection.AddedEntries, projection.MatchesKeys)
+            .Select(entry => keys ? entry.Key : entry.Value).Select(CreateExactProjectionInput)];
         var source = GetArgument(invocation, 0);
         if (IsKnownEmpty(ResolveProjectionValue(source)))
         {
@@ -1159,9 +1225,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         return invocation.TargetMethod.Name != "ToImmutableSortedDictionary"
             && invocation.Arguments.Where(argument => argument.Parameter!.Name is "keyComparer" or "comparer")
-                .All(argument => ReadBoundConstant(argument.Value, ReadProjectionConstant) is { Value: null }
-                    || UnwrapPreservingConversions(argument.Value) is IPropertyReferenceOperation property
-                        && types.IsDefaultComparer(property.Property));
+                .All(argument => UsesDefaultComparer(argument.Value));
+    }
+
+    private bool UsesDefaultComparer(IOperation comparer)
+    {
+        return ReadBoundConstant(comparer, ReadProjectionConstant) is { Value: null }
+            || UnwrapPreservingConversions(comparer) is IPropertyReferenceOperation property && types.IsDefaultComparer(property.Property);
     }
 
     private bool MatchesProjectedKey(ProjectionSelector selector, ProjectionInput input, BoundConstant? requested,
@@ -1174,16 +1244,24 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 || (SymbolEqualityComparer.Default.Equals(candidate.Type, key.Type) && Equals(candidate.Value, key.Value)))));
     }
 
-    private static IEnumerable<(IOperation Key, IOperation Value)> ReadRetainedDictionaryEntries(
-        List<(IOperation Key, IOperation Value)> entries, bool defaultComparer)
+    private static IEnumerable<DictionaryEntry> ReadRetainedDictionaryEntries(
+        List<DictionaryEntry> entries, bool defaultComparer)
     {
         var seen = new HashSet<(ITypeSymbol Type, object Value)>();
         for (var index = entries.Count - 1; index >= 0; index--)
         {
-            var (key, value) = entries[index];
-            if (!defaultComparer || ReadConstantKey(key) is not { } candidate || seen.Add(candidate))
+            var entry = entries[index];
+            if (!defaultComparer || ReadConstantKey(entry.Key) is not { } candidate)
             {
-                yield return (key, value);
+                yield return entry;
+            }
+            else if (!seen.Contains(candidate))
+            {
+                yield return entry;
+                if (entry.ReplacesEarlierValue)
+                {
+                    seen.Add(candidate);
+                }
             }
         }
     }
@@ -1224,11 +1302,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return source switch
         {
             IConversionOperation { OperatorMethod: null } conversion => ReadListElements(conversion.Operand),
-            IArrayCreationOperation array => array.Initializer?.ElementValues.ToList(),
+            IArrayCreationOperation { Initializer: { } initializer } => [.. ReadArrayElements(initializer)],
             IInvocationOperation invocation => ReadListInvocationElements(invocation),
             IObjectCreationOperation creation when types.HasIndexedConstructor(creation.Type!) => ReadListConstructorElements(creation),
             _ => null
         };
+    }
+
+    private static IEnumerable<IOperation> ReadArrayElements(IArrayInitializerOperation initializer)
+    {
+        return initializer.ElementValues.SelectMany(value => value is IArrayInitializerOperation row ? ReadArrayElements(row) : [value]);
     }
 
     private List<IOperation>? ReadListInvocationElements(IInvocationOperation invocation)
@@ -3315,16 +3398,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        var seen = new HashSet<(ITypeSymbol Type, object Value)>();
-        for (var position = known.Entries.Count - 1; position >= 0; position--)
+        foreach (var entry in ReadRetainedDictionaryEntries(known.Entries, defaultComparer: true))
         {
-            var (entryKey, entryValue) = known.Entries[position];
-            if (ReadConstantKey(entryKey) is not { } key)
+            if (ReadConstantKey(entry.Key) is null)
             {
                 return null;
             }
 
-            if (seen.Add(key) && ExposesUnprotectedCollection(entryValue))
+            if (ExposesUnprotectedCollection(entry.Value))
             {
                 return true;
             }
@@ -3449,6 +3530,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesCopiedElements(IOperation source)
     {
+        if (ExposesCopiedIndexedElements(source) is { } exposesIndexed)
+        {
+            return exposesIndexed;
+        }
+
         source = ResolveProjectionSource(source);
         if (IsKnownEmpty(source))
         {
@@ -3479,12 +3565,25 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ICoalesceOperation coalesce => ExposesCopiedElements(coalesce.Value) || ExposesCopiedElements(coalesce.WhenNull),
             ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedElements(arm.Value)),
             IArrayCreationOperation { Initializer: { } initializer } =>
-                initializer.ElementValues.Any(ExposesUnprotectedCollection),
+                ReadArrayElements(initializer).Any(ExposesUnprotectedCollection),
             IObjectCreationOperation { Type: { } type } creation when types.RetainsConstructorElements(type) =>
                 ExposesCopiedConstructorElements(creation),
             IInvocationOperation invocation => ExposesCopiedInvocationElements(invocation),
             _ => ExposesCollectionElements(source)
         };
+    }
+
+    private bool? ExposesCopiedIndexedElements(IOperation source)
+    {
+        if (projectedInputs.Count == 0 || ResolveIndexedReceiver(source) is not IParameterReferenceOperation parameter
+            || !projectedInputs.ContainsKey(parameter.Parameter)
+            || ReadIndexedSequenceSnapshot(source) is not { Stages.Length: > 0 } snapshot)
+        {
+            return null;
+        }
+
+        return snapshot.Elements.SelectMany((element, index) => ReadIndexedElementAlternatives(index, element, snapshot.Stages))
+            .Any(candidate => candidate.Analysis.ExposesUnprotectedCollection(candidate.Value));
     }
 
     private bool ExposesCopiedInvocationElements(IInvocationOperation invocation)
