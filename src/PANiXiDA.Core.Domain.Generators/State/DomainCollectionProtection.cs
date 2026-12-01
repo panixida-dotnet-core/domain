@@ -1661,8 +1661,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return input;
         }
 
-        var assignments = selector.Operation.Body.Descendants().OfType<ISimpleAssignmentOperation>()
-            .Where(assignment => FindEnclosingSelector(assignment) == selector.Operation)
+        var assignments = selector.Operation.Body.Descendants().OfType<IAssignmentOperation>()
+            .Where(assignment => assignment is ISimpleAssignmentOperation or ICoalesceAssignmentOperation
+                && FindEnclosingSelector(assignment) == selector.Operation)
             .Select(assignment => (Assignment: assignment, Indices: ReadIndexedWriteIndices(receiver, assignment)))
             .Where(write => !write.Indices.IsEmpty).ToArray();
         if (assignments.Length == 0)
@@ -1678,10 +1679,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         foreach (var (assignment, indices) in assignments)
         {
             var overwrites = new Lazy<ILookup<BasicBlock, int>>(() => assignments
-                .Where(write => projected.MatchIndices(indices, write.Indices) == true)
+                .Where(write => write.Assignment is ISimpleAssignmentOperation && projected.MatchIndices(indices, write.Indices) == true)
                 .SelectMany(write => FindFlowPositions(flow!, write.Assignment))
                 .ToLookup(position => position.Block, position => position.Index));
-            if (retained.Any(outcome => CanReachIndexedRead(flow, assignment, outcome, overwrites)))
+            if (retained.Any(outcome => CanReachIndexedRead(flow, assignment, outcome, overwrites))
+                && (assignment is not ICoalesceAssignmentOperation || !projected.HasNonNullIndexedCell(receiver, indices, selector.Operation,
+                    assignments.Where(write => projected.MatchIndices(indices, write.Indices) != false).Select(write => write.Assignment))))
             {
                 var analysis = new DomainCollectionProtection(types, projected.projectedInputs, activeIndexedAssignments.Add(assignment));
                 var replacesPrevious = flow is not null && retained.All(outcome => !CanReachIndexedReadFromEntry(flow, outcome, overwrites));
@@ -2203,8 +2206,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 .ToLookup(position => position.Block, position => position.Index);
         });
 
-        var initiallyNonNull = new Lazy<bool>(() => HasNonNullIndexedInitializer(receiver, indices, selector)
-            && assignments.All(write => write.Assignment is ICoalesceAssignmentOperation || IsKnownNonNull(write.Assignment.Value)));
+        var initiallyNonNull = new Lazy<bool>(() => HasNonNullIndexedCell(receiver.Parameter, indices, selector,
+            assignments.Select(write => write.Assignment)));
 
         var reachingWrites = assignments.Where(write => !activeIndexedAssignments.Contains(write.Assignment)
                 && CanReachIndexedRead(flow.Value, write.Assignment, access, overwrites)
@@ -2226,20 +2229,27 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ? false : null;
     }
 
-    private bool HasNonNullIndexedInitializer(IParameterReferenceOperation receiver, ImmutableArray<IOperation> indices,
+    private bool HasNonNullIndexedCell(IParameterSymbol receiver, ImmutableArray<IOperation> indices,
+        IAnonymousFunctionOperation selector, IEnumerable<IAssignmentOperation> assignments)
+    {
+        return HasNonNullIndexedInitializer(receiver, indices, selector)
+            && assignments.All(assignment => assignment is ICoalesceAssignmentOperation || IsKnownNonNull(assignment.Value));
+    }
+
+    private bool HasNonNullIndexedInitializer(IParameterSymbol receiver, ImmutableArray<IOperation> indices,
         IAnonymousFunctionOperation selector)
     {
-        if (projectedInputs.GetValueOrDefault(receiver.Parameter)?.IsExact != true)
+        if (projectedInputs.GetValueOrDefault(receiver)?.Value is not { } value)
         {
             return false;
         }
 
-        var source = ResolveProjectionValue(receiver);
+        var source = ResolveProjectionValue(value);
         var invocation = (IInvocationOperation)selector.Parent!.Parent!.Parent!;
         if (UnwrapPreservingConversions(GetArgument(invocation, 0)) is not IArrayCreationOperation { Initializer: { } input }
             || !input.ElementValues.Any(element => ReferenceEquals(UnwrapPreservingConversions(element), source))
             || selector.Body.Descendants().OfType<IParameterReferenceOperation>().Any(reference =>
-                SymbolEqualityComparer.Default.Equals(reference.Parameter, receiver.Parameter)
+                SymbolEqualityComparer.Default.Equals(reference.Parameter, receiver)
                 && (FindEnclosingSelector(reference) != selector || ReadIndexedAccess(reference.Parent!)?.Receiver != reference))
             || selector.Syntax.DescendantNodes().Any(node => node is RefExpressionSyntax or ArgumentSyntax { RefKindKeyword.RawKind: not 0 }))
         {
