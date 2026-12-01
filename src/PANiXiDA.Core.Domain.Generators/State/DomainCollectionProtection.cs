@@ -162,6 +162,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             IInvocationOperation invocation => ExposesInvocation(invocation),
             IArrayElementReferenceOperation element => ExposesArrayElement(element),
             IParameterReferenceOperation reference => ExposesParameter(reference),
+            ILocalReferenceOperation local => ExposesSelectorTuple(local) || HasUnprotectedType(local.Type),
             IFieldReferenceOperation field => ExposesField(field),
             IPropertyReferenceOperation property => ExposesProperty(property),
             IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
@@ -182,7 +183,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         if (ReadTupleElement(field) is not { } value)
         {
-            return HasUnprotectedType(field.Type);
+            return ExposesSelectorTuple(field) || HasUnprotectedType(field.Type);
         }
 
         var target = GetTupleProjectionType(field);
@@ -193,6 +194,102 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return ExposesUnprotectedCollection(value);
+    }
+
+    private bool ExposesSelectorTuple(IOperation read)
+    {
+        var (root, path) = ReadTupleMemberPath(read);
+        if (root is not ILocalReferenceOperation local || ResolveIndexedReceiver(local) is not ITupleOperation initializer)
+        {
+            return false;
+        }
+
+        var selector = FindEnclosingSelector(local)!;
+        var writes = ReadSelectorTupleWrites(local.Local, selector);
+        if (writes is null || ReadSelectorFlow(selector) is not { } flow)
+        {
+            return false;
+        }
+
+        return ReadTuplePayloads(initializer, []).Any(leaf => ExposesLeaf(leaf, write: null))
+            || writes.Any(write => !activeIndexedAssignments.Contains(write.Assignment) && ReadTuplePayloads(write.Assignment.Value, write.Path)
+                .Any(leaf => ExposesLeaf(leaf, write.Assignment)));
+
+        bool ExposesLeaf((ImmutableArray<string> Path, IOperation Value) leaf, ISimpleAssignmentOperation? write)
+        {
+            if (!leaf.Path.AsSpan().StartsWith(path.AsSpan()))
+            {
+                return false;
+            }
+
+            var overwrites = new Lazy<ILookup<BasicBlock, int>>(() => writes
+                .Where(candidate => leaf.Path.AsSpan().StartsWith(candidate.Path.AsSpan()))
+                .SelectMany(candidate => FindFlowPositions(flow, candidate.Assignment)).ToLookup(position => position.Block, position => position.Index));
+            if (write is null)
+            {
+                return CanReachIndexedReadFromEntry(flow, read, overwrites) && ExposesUnprotectedCollection(leaf.Value);
+            }
+
+            return CanReachIndexedRead(flow, write, read, overwrites)
+                && new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(write)).ExposesUnprotectedCollection(leaf.Value);
+        }
+    }
+
+    private static List<(ImmutableArray<string> Path, ISimpleAssignmentOperation Assignment)>? ReadSelectorTupleWrites(
+        ILocalSymbol local, IAnonymousFunctionOperation selector)
+    {
+        var writes = new List<(ImmutableArray<string>, ISimpleAssignmentOperation)>();
+        foreach (var reference in selector.Body.Descendants().OfType<ILocalReferenceOperation>()
+            .Where(reference => SymbolEqualityComparer.Default.Equals(reference.Local, local) && IsSelectorValueMutation(reference)))
+        {
+            var target = ReadSelectorValueTarget(reference);
+            var (root, path) = ReadTupleMemberPath(target);
+            if (root != reference || FindEnclosingSelector(target) != selector)
+            {
+                return null;
+            }
+
+            if (target.Parent is ISimpleAssignmentOperation assignment)
+            {
+                writes.Add((path, assignment));
+            }
+            else if (!IsScalar(UnwrapNullableType(target.Type!)))
+            {
+                return null;
+            }
+        }
+
+        return writes;
+    }
+
+    private static (IOperation Root, ImmutableArray<string> Path) ReadTupleMemberPath(IOperation value)
+    {
+        var fields = new Stack<string>();
+        while (value is IFieldReferenceOperation { Field.CorrespondingTupleField: { } field, Instance: { } receiver })
+        {
+            fields.Push(field.Name);
+            value = receiver;
+        }
+
+        return (value, [.. fields]);
+    }
+
+    private static IEnumerable<(ImmutableArray<string> Path, IOperation Value)> ReadTuplePayloads(IOperation value, ImmutableArray<string> path)
+    {
+        if (value is not ITupleOperation tuple)
+        {
+            yield return (path, value);
+            yield break;
+        }
+
+        var fields = ((INamedTypeSymbol)tuple.Type!).TupleElements;
+        for (var index = 0; index < fields.Length; index++)
+        {
+            foreach (var leaf in ReadTuplePayloads(tuple.Elements[index], path.Add(GetTupleFieldName(fields[index]))))
+            {
+                yield return leaf;
+            }
+        }
     }
 
     private ITypeSymbol GetTupleProjectionType(IFieldReferenceOperation field)
@@ -3362,7 +3459,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static bool IsSelectorValueMutation(ILocalReferenceOperation reference)
     {
-        IOperation target = reference;
+        var target = ReadSelectorValueTarget(reference);
+        return IsIndexedReceiverReassigned(target)
+            || target.Parent is IIncrementOrDecrementOperation
+            || target.Parent is IInvocationOperation { TargetMethod.IsReadOnly: false } && target.Type!.IsValueType;
+    }
+
+    private static IOperation ReadSelectorValueTarget(IOperation target)
+    {
         while (target.Parent switch
         {
             IMemberReferenceOperation => true,
@@ -3373,9 +3477,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             target = target.Parent!;
         }
 
-        return IsIndexedReceiverReassigned(target)
-            || target.Parent is IIncrementOrDecrementOperation
-            || target.Parent is IInvocationOperation { TargetMethod.IsReadOnly: false } && target.Type!.IsValueType;
+        return target;
     }
 
     private static bool IsIndexedReceiverReassigned(IOperation reference)
