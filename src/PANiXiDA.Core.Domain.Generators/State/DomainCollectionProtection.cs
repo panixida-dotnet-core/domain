@@ -1452,7 +1452,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private List<IOperation>? ReadSelectElements(IInvocationOperation invocation)
     {
         var inputs = ReadSelectInputs(invocation, requireSingle: true);
-        return inputs is null || inputs.Any(RequiresAdditionalBinding) ? null : inputs.Select(input => input.Value!).ToList();
+        return inputs is null || inputs.Any(RequiresAdditionalBinding) ? null : [.. inputs.Select(input => input.Value!)];
     }
 
     private List<ProjectionInput>? ReadSelectInputs(IInvocationOperation invocation, bool requireSingle)
