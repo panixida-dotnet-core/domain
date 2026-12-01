@@ -757,8 +757,9 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool? ExposesProjectedDictionary(IOperation receiver, bool keys, ITypeSymbol? filterType = null, IOperation? selectedKey = null)
     {
-        return ReadDictionaryProjection(receiver, out var matchesKeys) is { } invocation
-            ? ExposesDictionaryProjection(invocation, keys, filterType, matchesKeys ? selectedKey : null) : null;
+        var invocation = ReadDictionaryProjection(receiver, out var matchesKeys);
+        var lookupKey = matchesKeys ? selectedKey : null;
+        return invocation is null ? null : ExposesDictionaryProjection(invocation, keys, filterType, lookupKey);
     }
 
     private IInvocationOperation? ReadDictionaryProjection(IOperation receiver, out bool matchesKeys)
@@ -813,7 +814,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
-        return argument is null ? inputs : ReadProjectionSelector(argument.Value) is { } selector
+        if (argument is null)
+        {
+            return inputs;
+        }
+
+        return ReadProjectionSelector(argument.Value) is { } selector
             ? ReadSelectorInputs(inputs, selector, requireExact: false) : null;
     }
 
