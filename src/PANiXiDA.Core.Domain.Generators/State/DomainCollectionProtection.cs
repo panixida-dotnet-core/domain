@@ -315,9 +315,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return ExposesDictionaryValue(known.Entries, known.DefaultComparer, index);
         }
 
-        return UnwrapPreservingConversions(receiver) is IInvocationOperation invocation
-            && types.IsDictionaryProjection(invocation.TargetMethod)
-            ? ExposesDictionaryProjection(invocation, keys: false, selectedKey: index) : null;
+        return ExposesProjectedDictionary(receiver, keys: false, selectedKey: index);
     }
 
     private IEnumerable<IOperation> ReadKnownPropertyValues(IPropertyReferenceOperation property)
@@ -754,9 +752,25 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         var name = property.Property.Name;
         return name is "Keys" or "Values" && property.Instance is { } receiver
-            && ResolveProjectionSource(receiver) is IInvocationOperation invocation
-            && types.IsDictionaryProjection(invocation.TargetMethod)
-            ? ExposesDictionaryProjection(invocation, name == "Keys", filterType) : null;
+            ? ExposesProjectedDictionary(receiver, keys: name == "Keys", filterType) : null;
+    }
+
+    private bool? ExposesProjectedDictionary(IOperation receiver, bool keys, ITypeSymbol? filterType = null, IOperation? selectedKey = null)
+    {
+        var source = ResolveProjectionValue(receiver);
+        while (source is IInvocationOperation { TargetMethod.Name: "WithComparers", Instance: { } previous } update
+            && types.IsImmutableCollectionType(update.TargetMethod.ContainingType))
+        {
+            if (update.TargetMethod.ContainingType.Name != "ImmutableDictionary" || !UsesDefaultKeyEquality(update))
+            {
+                selectedKey = null;
+            }
+
+            source = ResolveProjectionValue(previous);
+        }
+
+        return source is IInvocationOperation invocation && types.IsDictionaryProjection(invocation.TargetMethod)
+            ? ExposesDictionaryProjection(invocation, keys, filterType, selectedKey) : null;
     }
 
     private bool ExposesDictionaryProjection(IInvocationOperation invocation, bool? keys = null, ITypeSymbol? filterType = null,
