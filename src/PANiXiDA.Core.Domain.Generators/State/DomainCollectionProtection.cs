@@ -685,8 +685,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var elements = ReadListElements(source);
         var members = ((INamedTypeSymbol)invocation.Type!).TypeArguments;
         var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
-        var key = selectedKey is not null && UsesDefaultKeyEquality(invocation)
-            ? ReadBoundConstant(selectedKey, ReadProjectionConstant) : null;
+        var canSelect = CreateDictionaryKeyFilter(invocation, keySelector, selectedKey);
         return (keys is not false && ExposesMember(keySelector, members[0]))
             || (keys is not true && ExposesValue());
 
@@ -698,21 +697,28 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
                 return ExposesMember(ReadProjectionSelector(argument.Value), members[1]);
             }
 
-            return ExposesForProjectionInputs(source, elements, input => CanSelect(input) && (filterType is null
+            return ExposesForProjectionInputs(source, elements, input => canSelect(input) && (filterType is null
                 ? input.ExposesCollection() : input.ExposesFilteredCollection(filterType)));
         }
 
         bool ExposesMember(ProjectionSelector? selector, ITypeSymbol resultType)
         {
-            return ExposesForProjectionInputs(source, elements, input => CanSelect(input) && (selector is null
+            return ExposesForProjectionInputs(source, elements, input => canSelect(input) && (selector is null
                 ? ExposesOpaqueProjection(invocation, resultType, filterType)
                 : BindProjection(selector, input).ExposesProjectionValues(selector, filterType)));
         }
+    }
 
-        bool CanSelect(ProjectionInput input)
+    private Func<ProjectionInput, bool> CreateDictionaryKeyFilter(IInvocationOperation invocation, ProjectionSelector? selector,
+        IOperation? selectedKey)
+    {
+        if (selectedKey is null || selector is null || !UsesDefaultKeyEquality(invocation)
+            || ReadBoundConstant(selectedKey, ReadProjectionConstant) is not { } requested)
         {
-            return key is not { } requested || keySelector is null || MatchesProjectedKey(keySelector, input, requested);
+            return _ => true;
         }
+
+        return input => MatchesProjectedKey(selector, input, requested);
     }
 
     private bool UsesDefaultKeyEquality(IInvocationOperation invocation)
