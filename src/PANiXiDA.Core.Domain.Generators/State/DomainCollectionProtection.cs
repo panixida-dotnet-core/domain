@@ -730,11 +730,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             var keys = new HashSet<BoundConstant>(entries.Select(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant))
                 .OfType<BoundConstant>());
-            updates.RemoveAll(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant) is { } key && keys.Contains(key));
+            RemoveShadowedDictionaryEntries(updates, keys);
         }
 
         updates.Reverse();
         entries.InsertRange(0, updates);
+    }
+
+    private void RemoveShadowedDictionaryEntries(List<DictionaryEntry> entries, HashSet<BoundConstant> existingKeys)
+    {
+        entries.RemoveAll(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant) is { } key && existingKeys.Contains(key));
     }
 
     private void RemoveKnownDictionaryKeys(IInvocationOperation invocation, List<DictionaryEntry> entries,
@@ -1036,13 +1041,57 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             retained.Add((adds, [.. candidates]));
         }
 
+        var originalKeys = matchesKeys && retained.Any(update => update.Adds)
+            ? ReadGuaranteedDictionaryKeys(invocation, excluded) : [];
         var added = new List<DictionaryEntry>();
         foreach (var (adds, entries) in Enumerable.Reverse(retained))
         {
+            if (adds)
+            {
+                RemoveShadowedDictionaryEntries(entries, originalKeys);
+            }
+
             ApplyDictionaryUpdates(added, entries, adds, matchesKeys);
         }
 
         return new DictionaryProjection(invocation, matchesKeys, excluded, added);
+    }
+
+    private HashSet<BoundConstant> ReadGuaranteedDictionaryKeys(IInvocationOperation invocation, HashSet<BoundConstant> excluded)
+    {
+        var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
+        if (keySelector is null || ReadGuaranteedDictionaryInputs(GetArgument(invocation, 0)) is not { } inputs)
+        {
+            return [];
+        }
+
+        var keys = new HashSet<BoundConstant>();
+        foreach (var input in inputs)
+        {
+            var projected = BindProjection(keySelector, input);
+            var choices = projected.ReadProjectionValues(keySelector).Take(2).ToArray();
+            if (choices.Length == 1 && ReadBoundConstant(choices[0], projected.ReadProjectionConstant) is { } key
+                && !excluded.Contains(key))
+            {
+                keys.Add(key);
+            }
+        }
+
+        return keys;
+    }
+
+    private List<ProjectionInput>? ReadGuaranteedDictionaryInputs(IOperation source)
+    {
+        var canUseSource = ReadProjectedIndexedSnapshot(source) is { } snapshot
+            ? snapshot.TracksContents && snapshot.Stages.Length == 0
+            : projectedInputs.Count == 0 || !source.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(IsBoundCollection);
+        return canUseSource ? ReadSequenceInputs(source, requireExact: true) : null;
+    }
+
+    private bool IsBoundCollection(IParameterReferenceOperation reference)
+    {
+        return projectedInputs.ContainsKey(reference.Parameter) && ResolveProjectionValue(reference).Type is { } type
+            && types.IsCollection(type);
     }
 
     private bool RetainDictionaryUpdate(DictionaryEntry entry, bool adds, HashSet<BoundConstant> excluded)
@@ -1231,7 +1280,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool UsesDefaultComparer(IOperation comparer)
     {
         return ReadBoundConstant(comparer, ReadProjectionConstant) is { Value: null }
-            || UnwrapPreservingConversions(comparer) is IPropertyReferenceOperation property && types.IsDefaultComparer(property.Property);
+            || ResolveProjectionValue(comparer) is IPropertyReferenceOperation property && types.IsDefaultComparer(property.Property);
     }
 
     private bool MatchesProjectedKey(ProjectionSelector selector, ProjectionInput input, BoundConstant? requested,
@@ -3575,15 +3624,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool? ExposesCopiedIndexedElements(IOperation source)
     {
-        if (projectedInputs.Count == 0 || ResolveIndexedReceiver(source) is not IParameterReferenceOperation parameter
-            || !projectedInputs.ContainsKey(parameter.Parameter)
-            || ReadIndexedSequenceSnapshot(source) is not { Stages.Length: > 0 } snapshot)
+        if (ReadProjectedIndexedSnapshot(source) is not { Stages.Length: > 0 } snapshot)
         {
             return null;
         }
 
         return snapshot.Elements.SelectMany((element, index) => ReadIndexedElementAlternatives(index, element, snapshot.Stages))
             .Any(candidate => candidate.Analysis.ExposesUnprotectedCollection(candidate.Value));
+    }
+
+    private (List<IOperation> Elements, ImmutableArray<IndexedMutation>[] Stages, bool TracksContents)? ReadProjectedIndexedSnapshot(IOperation source)
+    {
+        return projectedInputs.Count != 0 && ResolveIndexedReceiver(source) is IParameterReferenceOperation parameter
+            && projectedInputs.ContainsKey(parameter.Parameter) ? ReadIndexedSequenceSnapshot(source) : null;
     }
 
     private bool ExposesCopiedInvocationElements(IInvocationOperation invocation)
