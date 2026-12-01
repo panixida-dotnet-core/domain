@@ -674,14 +674,14 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         var read = UnwrapPreservingConversions(argument);
         var operation = FindEnclosingSelector(read)!;
-        if (HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, read))
+        if (HasUntrackedIndexedReceiverUse(parameter.Parameter, operation, allowRemovalKeyReads: true))
         {
             return [];
         }
 
         var selector = ReadProjectionSelector(operation.Parent!)!;
         var input = projectedInputs[parameter.Parameter];
-        var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], read);
+        var current = CarryIndexedMutations(selector, parameter.Parameter, input, [read], allowRemovalKeyReads: true);
         var stages = current.IndexedMutations.Reverse().Concat(ReadIndexedReceiverInputs(input.Value!)
             .SelectMany(previous => previous.IndexedMutations.Reverse())).ToArray();
         return elements.Select((element, index) => ReadGuaranteedIndexedConstant(index, element, stages)).OfType<BoundConstant>();
@@ -1896,7 +1896,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private ProjectionInput CarryIndexedMutations(ProjectionSelector selector, IParameterSymbol receiver, ProjectionInput input,
-        IEnumerable<IOperation> retainedValues, IOperation? trackedRead = null)
+        IEnumerable<IOperation> retainedValues, bool allowRemovalKeyReads = false)
     {
         if (selector.WrittenVariables.Contains(receiver, SymbolEqualityComparer.Default))
         {
@@ -1920,7 +1920,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var flow = ReadSelectorFlow(selector.Operation);
-        var canReplacePrevious = flow is not null && !HasUntrackedIndexedReceiverUse(receiver, selector.Operation, trackedRead);
+        var canReplacePrevious = flow is not null && !HasUntrackedIndexedReceiverUse(receiver, selector.Operation, allowRemovalKeyReads);
         var mutations = ImmutableArray.CreateBuilder<IndexedMutation>();
         foreach (var (assignment, indices) in assignments)
         {
@@ -2510,7 +2510,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return elements?.All(IsKnownNonNull) == true;
     }
 
-    private bool HasUntrackedIndexedReceiverUse(IParameterSymbol receiver, IAnonymousFunctionOperation selector, IOperation? trackedRead = null)
+    private bool HasUntrackedIndexedReceiverUse(IParameterSymbol receiver, IAnonymousFunctionOperation selector, bool allowRemovalKeyReads = false)
     {
         return selector.Body.Descendants().Where(reference => reference is IParameterReferenceOperation or ILocalReferenceOperation)
             .Any(reference => ResolveIndexedReceiver(reference, selector) is IParameterReferenceOperation resolved
@@ -2519,11 +2519,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
         bool IsTrackedUse(IOperation reference)
         {
-            if (reference == trackedRead)
-            {
-                return true;
-            }
-
             if (FindEnclosingSelector(reference) != selector)
             {
                 return false;
@@ -2537,9 +2532,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
             return value.Parent is IReturnOperation || ReadIndexedAccess(value.Parent!)?.Receiver == value
                 || IsIndexedReceiverMetadataRead(value.Parent!)
+                || (allowRemovalKeyReads && IsDictionaryRemovalArgument(value.Parent!))
                 || (value.Parent is IVariableInitializerOperation initializer
                     && IsStableIndexedAlias(((IVariableDeclaratorOperation)initializer.Parent!).Symbol, selector));
         }
+    }
+
+    private bool IsDictionaryRemovalArgument(IOperation operation)
+    {
+        return operation is IArgumentOperation { Parent: IInvocationOperation { TargetMethod.Name: RemoveRange } invocation }
+            && types.IsImmutableCollectionType(invocation.TargetMethod.ContainingType)
+            && invocation.TargetMethod.ContainingType.Arity == 2;
     }
 
     private bool IsIndexedReceiverMetadataRead(IOperation operation)
