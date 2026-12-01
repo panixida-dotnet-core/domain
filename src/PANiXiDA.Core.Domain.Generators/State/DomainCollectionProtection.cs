@@ -631,8 +631,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (invocation.TargetMethod.Name is "Add" or SetItem && invocation.Arguments.Length == 2
             && ReadDictionaryEntries(instance) is { } known)
         {
-            AppendDictionaryUpdates(known.Entries, [(GetArgument(invocation, 0), GetArgument(invocation, 1))],
-                keepExistingKeys: known.DefaultComparer && invocation.TargetMethod.Name == "Add", updateKeysKnown: true);
+            ApplyDictionaryUpdates(known.Entries, [(GetArgument(invocation, 0), GetArgument(invocation, 1))],
+                add: invocation.TargetMethod.Name == "Add", known.DefaultComparer);
             return known;
         }
 
@@ -640,8 +640,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             && ReadDictionaryEntries(instance) is { } originalEntries
             && ReadDictionaryCopySource(invocation.Arguments[0].Value, out var updateKeysKnown) is { } updates)
         {
-            AppendDictionaryUpdates(originalEntries.Entries, updates,
-                keepExistingKeys: originalEntries.DefaultComparer && invocation.TargetMethod.Name == AddRange, updateKeysKnown);
+            ApplyDictionaryUpdates(originalEntries.Entries, updates,
+                add: invocation.TargetMethod.Name == AddRange, originalEntries.DefaultComparer);
             return (originalEntries.Entries, originalEntries.DefaultComparer && updateKeysKnown);
         }
 
@@ -660,19 +660,24 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return null;
     }
 
-    private void AppendDictionaryUpdates(List<(IOperation Key, IOperation Value)> entries,
-        List<(IOperation Key, IOperation Value)> updates, bool keepExistingKeys, bool updateKeysKnown)
+    private void ApplyDictionaryUpdates(List<(IOperation Key, IOperation Value)> entries,
+        List<(IOperation Key, IOperation Value)> updates, bool add, bool defaultComparer)
     {
-        if (!keepExistingKeys)
+        if (!add)
         {
             entries.AddRange(updates);
             return;
         }
 
-        var keys = new HashSet<BoundConstant>(entries.Select(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant))
-            .OfType<BoundConstant>());
-        entries.AddRange(updates.Where(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant) is not { } key
-            || (updateKeysKnown ? keys.Add(key) : !keys.Contains(key))));
+        if (defaultComparer)
+        {
+            var keys = new HashSet<BoundConstant>(entries.Select(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant))
+                .OfType<BoundConstant>());
+            updates.RemoveAll(entry => ReadBoundConstant(entry.Key, ReadProjectionConstant) is { } key && keys.Contains(key));
+        }
+
+        updates.Reverse();
+        entries.InsertRange(0, updates);
     }
 
     private void RemoveKnownDictionaryKeys(IInvocationOperation invocation, List<(IOperation Key, IOperation Value)> entries,
