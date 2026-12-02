@@ -84,7 +84,7 @@ internal sealed partial class DomainCollectionProtection
 
     private IOperation? ReadAnonymousMember(IOperation receiver, IPropertySymbol member)
     {
-        return ResolveStableMethodLocal(ResolveProjectionSource(receiver)) switch
+        return ResolveMemberReceiver(receiver) switch
         {
             IAnonymousObjectCreationOperation creation => ReadAssignedProperty(creation.Initializers, member),
             IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member)
@@ -109,7 +109,7 @@ internal sealed partial class DomainCollectionProtection
 
     private IEnumerable<IOperation> ReadRecordMember(IOperation receiver, IPropertySymbol member)
     {
-        receiver = ResolveStableMethodLocal(ResolveProjectionSource(receiver));
+        receiver = ResolveMemberReceiver(receiver);
         if (receiver is IConversionOperation { OperatorMethod: null } conversion)
         {
             return ReadRecordMember(conversion.Operand, member);
@@ -195,7 +195,7 @@ internal sealed partial class DomainCollectionProtection
 
     private ImmutableArray<IArgumentOperation> ReadKeyValuePairArguments(IOperation receiver)
     {
-        return ResolveProjectionSource(receiver) switch
+        return ResolveMemberReceiver(receiver) switch
         {
             IObjectCreationOperation creation when types.IsKeyValuePair(creation.Type!) =>
                 creation.Arguments,
@@ -223,10 +223,10 @@ internal sealed partial class DomainCollectionProtection
 
     private IOperation? ReadReferenceTupleArgument(IOperation receiver, int ordinal)
     {
-        receiver = ResolveProjectionSource(receiver);
+        receiver = ResolveMemberReceiver(receiver);
         if (ordinal == 0 && receiver is IPropertyReferenceOperation { Property.Name: "Rest", Instance: { } outer } rest
             && types.IsReferenceTuple(rest.Property.ContainingType)
-            && ResolveProjectionSource(outer) is IInvocationOperation { Arguments.Length: 8 } factory
+            && ResolveMemberReceiver(outer) is IInvocationOperation { Arguments.Length: 8 } factory
             && types.IsReferenceTupleFactory(factory.TargetMethod))
         {
             return GetArgument(factory, 7);
@@ -244,6 +244,8 @@ internal sealed partial class DomainCollectionProtection
             _ => null
         };
     }
+
+    private IOperation ResolveMemberReceiver(IOperation receiver) => ResolveStableMethodLocal(ResolveProjectionSource(receiver));
 
     private static IOperation? FindArgumentValue(ImmutableArray<IArgumentOperation> arguments, int ordinal)
     {

@@ -2,6 +2,19 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Key-value pair reads follow stable local initializers")]
+    [InlineData("var pair = new KeyValuePair<int, object>(0, _items); return pair.Value;", true)]
+    [InlineData("var pair = KeyValuePair.Create((object)_items, 0); var alias = pair; return alias.Key;", true)]
+    [InlineData("var pair = KeyValuePair.Create(0, (object)_items.AsReadOnly()); return pair.Value;", false)]
+    [InlineData("KeyValuePair<int, object>? pair = KeyValuePair.Create(0, (object)_items); return pair.Value.Value;", true)]
+    [InlineData("var pair = KeyValuePair.Create(0, (object)_items); pair = KeyValuePair.Create(0, (object)1); return pair.Value;", false)]
+    public Task Analyze_Should_FollowKeyValuePairLocals(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get() { {{body}} }
+            """, reports);
+    }
+
     [Theory(DisplayName = "Dictionary exposure follows the entries that reach the result")]
     [InlineData("public object Items => new Dictionary<Id, Id>().AsReadOnly();", false)]
     [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object>(new[] { new KeyValuePair<object, object>(_items, 1) }));", true)]

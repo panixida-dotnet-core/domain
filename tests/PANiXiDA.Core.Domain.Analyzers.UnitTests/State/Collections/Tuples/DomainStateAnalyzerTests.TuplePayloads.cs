@@ -2,6 +2,20 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Reference tuple reads follow stable local initializers")]
+    [InlineData("var tuple = new Tuple<object>(_items); return tuple.Item1;", true)]
+    [InlineData("var tuple = new Tuple<object>(_items.AsReadOnly()); return tuple.Item1;", false)]
+    [InlineData("var tuple = Tuple.Create<object>(_items); var alias = tuple; return alias.Item1;", true)]
+    [InlineData("var tuple = new Tuple<Tuple<object>>(new(_items)); return tuple.Item1.Item1;", true)]
+    [InlineData("var tuple = Tuple.Create<int, int, int, int, int, int, int, object>(1, 2, 3, 4, 5, 6, 7, _items); return tuple.Rest.Item1;", true)]
+    [InlineData("var tuple = new Tuple<object>(_items); tuple = new Tuple<object>(1); return tuple.Item1;", false)]
+    public Task Analyze_Should_FollowReferenceTupleLocals(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get() { {{body}} }
+            """, reports);
+    }
+
     [Theory(DisplayName = "Tuple snapshots track fields from opaque properties and preserve known property values")]
     [InlineData("public object Get() { var pair = Pair; pair.Item2 = null; return pair; } private (int, List<Id>?) Pair => (0, _items);", false)]
     [InlineData("public object Get() { var pair = Pair; pair.Item1 = 1; return pair; } private (int, List<Id>?) Pair => (0, _items);", true)]
