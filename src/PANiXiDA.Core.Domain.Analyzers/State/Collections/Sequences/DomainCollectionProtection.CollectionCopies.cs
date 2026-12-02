@@ -5,6 +5,12 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
+    private static readonly HashSet<string> ListQueryMethods = new(StringComparer.Ordinal)
+    {
+        nameof(List<>.BinarySearch), nameof(List<>.Contains), nameof(List<>.Exists), nameof(List<>.FindIndex),
+        nameof(List<>.FindLastIndex), nameof(List<>.IndexOf), nameof(List<>.LastIndexOf), nameof(List<>.TrueForAll)
+    };
+
     private bool ExposesCopiedElements(IOperation source) => WithExposureResults().ReadCopiedElements(source);
 
     private bool ReadCopiedElements(IOperation source)
@@ -36,7 +42,27 @@ internal sealed partial class DomainCollectionProtection
 
     private bool MayChangeCopiedElements(ILocalReferenceOperation reference) =>
         IsSelectorValueMutation(reference) || ReadSelectorValueTarget(reference) == reference
-        && !(reference.Parent is IInvocationOperation invocation && IsReadOnlyWrapperFactory(invocation.TargetMethod));
+        && (ReadCollectionUseInvocation(reference) is not { } invocation || !IsReadOnlyCollectionCall(invocation.TargetMethod));
+
+    private static IInvocationOperation? ReadCollectionUseInvocation(ILocalReferenceOperation reference)
+    {
+        IOperation value = reference;
+        while (value.Parent is IConversionOperation conversion && PreservesValue(conversion))
+        {
+            value = conversion;
+        }
+
+        return value.Parent switch
+        {
+            IInvocationOperation invocation => invocation,
+            IArgumentOperation { Parent: IInvocationOperation invocation } => invocation,
+            _ => null
+        };
+    }
+
+    private bool IsReadOnlyCollectionCall(IMethodSymbol method) =>
+        IsReadOnlyWrapperFactory(method) || types.IsEnumerableScalarQuery(method)
+        || types.IsListType(method.ContainingType) && ListQueryMethods.Contains(method.Name);
 
     private bool CheckCopiedElements(IOperation source)
     {

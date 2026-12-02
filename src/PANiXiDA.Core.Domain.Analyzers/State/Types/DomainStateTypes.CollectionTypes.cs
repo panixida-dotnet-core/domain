@@ -4,6 +4,12 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Types;
 
 internal sealed partial class DomainStateTypes
 {
+    private static readonly HashSet<string> EnumerableScalarQueries = new(StringComparer.Ordinal)
+    {
+        nameof(Enumerable.All), nameof(Enumerable.Any), nameof(Enumerable.Contains), nameof(Enumerable.Count),
+        nameof(Enumerable.LongCount), nameof(Enumerable.SequenceEqual)
+    };
+
     internal bool UsesTypedValueEquality(ITypeSymbol type)
     {
         return type.SpecialType == SpecialType.None && !IsImmutableCollectionType(type) && !IsMemoryView(type)
@@ -172,6 +178,11 @@ internal sealed partial class DomainStateTypes
     internal bool IsEnumerableWhere(IMethodSymbol method)
     {
         return method.Name == "Where" && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
+    }
+
+    internal bool IsEnumerableScalarQuery(IMethodSymbol method)
+    {
+        return EnumerableScalarQueries.Contains(method.Name) && Matches(method.ContainingType, enumerableMethods);
     }
 
     internal bool IsEnumerableElementPreserving(IMethodSymbol method)
