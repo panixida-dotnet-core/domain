@@ -18,6 +18,9 @@ internal sealed partial class DomainCollectionProtection
     private static IOperation ResolveSelectorLocal(IOperation value) =>
         value is ILocalReferenceOperation ? ResolveIndexedReceiver(value, requireUnchangedValue: true) : value;
 
+    private static IOperation ResolveCollectionValue(IOperation value) =>
+        ResolveStableMethodLocal(ResolveSelectorLocal(ResolveConditionalAccess(value)));
+
     private static IOperation ResolveStableMethodLocal(IOperation value, Func<ILocalReferenceOperation, IOperation, bool>? canFollow = null)
     {
         while (value is ILocalReferenceOperation { Local.Type.IsTupleType: false } local && FindEnclosingSelector(local) is null)

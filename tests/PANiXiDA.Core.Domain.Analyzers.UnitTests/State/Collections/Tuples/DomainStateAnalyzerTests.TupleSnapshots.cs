@@ -2,6 +2,27 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Tuple initializers reuse snapshots in methods with loops")]
+    [InlineData("1", false)]
+    [InlineData("_items", true)]
+    public Task Analyze_Should_ReuseTupleSnapshots_When_MethodContainsLoop(string payload, bool reports)
+    {
+        const int localCount = 36;
+        var locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
+            $"var value{index} = choose ? value{index - 1} : value{index - 1};"));
+        var member = $$"""
+            public object Get(bool choose, int count)
+            {
+                while (count-- > 0) { }
+                var value0 = (0, (object){{payload}});
+                {{locals}}
+                return value{{localCount}};
+            }
+            """;
+
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Collection exposure uses the tuple fields that reach the return")]
     [InlineData("public ImmutableArray<object> Get() => new[] { new[] { KeyValuePair.Create(0, (object)_items), KeyValuePair.Create(1, (object)2) } }.Select(pairs => { var captured = pairs[0].Key; captured = 3; pairs[0] = KeyValuePair.Create(0, (object)1); pairs[1] = KeyValuePair.Create(1, (object)captured); return pairs; }).SelectMany(pairs => pairs).Select(pair => pair.Value).OfType<object>().ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<(int, object)> Get() => new[] { 0 }.Select(_ => { var pair = (0, (object)_items); pair.Item2 = 1; return pair; }).ToImmutableArray();", false)]

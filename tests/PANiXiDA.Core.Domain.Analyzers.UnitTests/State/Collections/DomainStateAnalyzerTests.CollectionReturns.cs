@@ -23,6 +23,8 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; _ = values.IndexOf(1); return values.AsReadOnly(); }", false)]
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; _ = values.Any(); return values.AsReadOnly(); }", false)]
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { _items }; _ = values.Count(); return values.AsReadOnly(); }", true)]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; _ = new List<object> { new Probe(_items) }.Contains(values); return values.AsReadOnly(); } private sealed class Probe(List<Id> items) { public override bool Equals(object? other) { ((List<object>)other!).Add(items); return true; } public override int GetHashCode() => 0; }", true)]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; _ = Enumerable.Contains<object>(new object[] { new Probe(_items) }, values); return values.AsReadOnly(); } private sealed class Probe(List<Id> items) { public override bool Equals(object? other) { ((List<object>)other!).Add(items); return true; } public override int GetHashCode() => 0; }", true)]
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new CustomList(); _ = values.Contains(_items); return values.AsReadOnly(); } private sealed class CustomList : List<object> { public new bool Contains(object item) { Add(item); return true; } }", true)]
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; _ = values.Any(_ => { values.Add(_items); return true; }); return values.AsReadOnly(); }", true)]
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; _ = new MutatingObserver(values, _items); return values.AsReadOnly(); } private sealed class MutatingObserver { public MutatingObserver(List<object> values, List<Id> items) => values.Add(items); }", true)]
@@ -32,6 +34,7 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; var alias = values; var result = values.AsReadOnly(); alias[0] = _items; return result; }", true)]
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; if (values.Count > 0) return values.AsReadOnly(); return ImmutableArray<object>.Empty; }", false)]
     [InlineData("public IReadOnlyCollection<object> Get() { object[] values = [_items]; return Array.AsReadOnly(values); }", true)]
+    [InlineData("public IReadOnlyCollection<object> Get() { object[] values = [1]; _ = Array.AsReadOnly(values); return Array.AsReadOnly(values); }", false)]
     [InlineData("public IReadOnlyCollection<Id> Get() { var values = new List<Id>(); var result = values.AsReadOnly(); values.Add(new Id(Guid.Empty)); return result; }", false)]
     public Task Analyze_Should_ReadStableLocalElements_When_ReturningAReadOnlyWrapper(string member, bool reports)
     {

@@ -76,7 +76,7 @@ internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
 
     internal bool ExposesUnprotectedCollection(IOperation operation)
     {
-        operation = ResolveStableMethodLocal(ResolveSelectorLocal(ResolveConditionalAccess(operation)));
+        operation = ResolveCollectionValue(operation);
         var analysis = WithExposureResults();
         return analysis.ReadExposure(operation, elementsOnly: false, analysis.CheckCollectionExposure);
     }

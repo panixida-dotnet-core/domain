@@ -42,9 +42,9 @@ internal sealed partial class DomainCollectionProtection
 
     private bool MayChangeCopiedElements(ILocalReferenceOperation reference) =>
         IsSelectorValueMutation(reference) || ReadSelectorValueTarget(reference) == reference
-        && (ReadCollectionUseInvocation(reference) is not { } invocation || !IsReadOnlyCollectionCall(invocation.TargetMethod));
+        && !IsReadOnlyCollectionUse(reference);
 
-    private static IInvocationOperation? ReadCollectionUseInvocation(ILocalReferenceOperation reference)
+    private bool IsReadOnlyCollectionUse(ILocalReferenceOperation reference)
     {
         IOperation value = reference;
         while (value.Parent is IConversionOperation conversion && PreservesValue(conversion))
@@ -54,15 +54,13 @@ internal sealed partial class DomainCollectionProtection
 
         return value.Parent switch
         {
-            IInvocationOperation invocation => invocation,
-            IArgumentOperation { Parent: IInvocationOperation invocation } => invocation,
-            _ => null
+            IInvocationOperation invocation => IsReadOnlyWrapperFactory(invocation.TargetMethod)
+                || types.IsListType(invocation.TargetMethod.ContainingType) && ListQueryMethods.Contains(invocation.TargetMethod.Name),
+            IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation invocation } =>
+                types.IsEnumerableScalarQuery(invocation.TargetMethod) || IsReadOnlyWrapperFactory(invocation.TargetMethod),
+            _ => false
         };
     }
-
-    private bool IsReadOnlyCollectionCall(IMethodSymbol method) =>
-        IsReadOnlyWrapperFactory(method) || types.IsEnumerableScalarQuery(method)
-        || types.IsListType(method.ContainingType) && ListQueryMethods.Contains(method.Name);
 
     private bool CheckCopiedElements(IOperation source)
     {

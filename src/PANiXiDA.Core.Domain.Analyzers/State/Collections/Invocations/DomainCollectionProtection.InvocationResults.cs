@@ -7,14 +7,14 @@ internal sealed partial class DomainCollectionProtection
 {
     private IOperation? GetKnownTaskResult(IOperation operation)
     {
-        return operation switch
+        return ResolveCollectionValue(operation) switch
         {
             IInvocationOperation invocation => GetKnownInvocationTaskResult(invocation),
             IObjectCreationOperation { Constructor: { } constructor, Arguments.Length: 1 } creation
                 when types.IsValueTaskResultConstructor(constructor) => creation.Arguments[0].Value,
             IPropertyReferenceOperation property when property.Property.Name == "Result" && types.IsTaskType(property.Property.ContainingType)
-                => GetKnownTaskResult(ResolveConditionalAccess(property.Instance!)),
-            IAwaitOperation awaited => GetKnownTaskResult(ResolveConditionalAccess(awaited.Operation)),
+                => GetKnownTaskResult(property.Instance!),
+            IAwaitOperation awaited => GetKnownTaskResult(awaited.Operation),
             _ => null
         };
     }
@@ -29,15 +29,16 @@ internal sealed partial class DomainCollectionProtection
 
         if (IsTaskForwarder(method))
         {
-            return GetKnownTaskResult(ResolveConditionalAccess(invocation.Instance!));
+            return GetKnownTaskResult(invocation.Instance!);
         }
 
         if (method.Name == "GetResult"
-            && invocation.Instance is IInvocationOperation { TargetMethod.Name: "GetAwaiter", Instance: { } receiver } awaiter
+            && invocation.Instance is { } instance
+            && ResolveCollectionValue(instance) is IInvocationOperation { TargetMethod.Name: "GetAwaiter", Instance: { } receiver } awaiter
             && IsTaskAwaiter(awaiter)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, awaiter.TargetMethod.ReturnType))
         {
-            return GetKnownTaskResult(ResolveConditionalAccess(receiver));
+            return GetKnownTaskResult(receiver);
         }
 
         return null;
@@ -46,7 +47,7 @@ internal sealed partial class DomainCollectionProtection
     private bool IsTaskAwaiter(IInvocationOperation awaiter)
     {
         return types.IsTaskType(awaiter.TargetMethod.ContainingType)
-            || awaiter.Instance is IInvocationOperation { TargetMethod.Name: "ConfigureAwait" } configured
+            || ResolveCollectionValue(awaiter.Instance!) is IInvocationOperation { TargetMethod.Name: "ConfigureAwait" } configured
                 && types.IsTaskType(configured.TargetMethod.ContainingType);
     }
 
