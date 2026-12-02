@@ -631,19 +631,15 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         ImmutableArray<string> path, Stack<int> positions)
     {
         var info = assignment.SemanticModel!.GetDeconstructionInfo((AssignmentExpressionSyntax)assignment.Syntax);
-        var source = assignment.Value.Type;
+        IEnumerable<(ITypeSymbol? Type, DeconstructionInfo Info)> outputs = [(assignment.Value.Type, info)];
         foreach (var index in positions)
         {
-            if (index >= info.Nested.AsSpan().Length)
-            {
-                return null;
-            }
-
-            source = ReadDeconstructionOutputType(source, info.Method, index);
-            info = info.Nested[index];
+            outputs = outputs.SelectMany(output => output.Info.Nested.AsSpan().ToArray().Skip(index).Take(1)
+                .Select(nested => (ReadDeconstructionOutputType(output.Type, output.Info.Method, index), nested)));
         }
 
-        return new TupleWrite(path, assignment, target, sourceType: source, outputConversion: info.Conversion.GetValueOrDefault().MethodSymbol);
+        return outputs.Select(output => (TupleWrite?)new TupleWrite(path, assignment, target, sourceType: output.Type,
+            outputConversion: output.Info.Conversion.GetValueOrDefault().MethodSymbol)).FirstOrDefault();
     }
 
     private static ITypeSymbol? ReadDeconstructionOutputType(ITypeSymbol? type, IMethodSymbol? method, int index)
