@@ -642,21 +642,71 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         if (value is IInvocationOperation invocation && types.IsEnumerableElementOperator(invocation.TargetMethod))
         {
-            return ReadPositionalInputs(GetArgument(invocation, 0)) is { } elements
-                ? ReadSelectedTuplePayloads(invocation, elements, type, path, snapshots) : [new TuplePayload(path, value, this)];
+            return ReadSelectedTuplePayloads(invocation, type, path, snapshots);
         }
 
         return (HasUnprotectedType(type) || types.HasErasedType(type)) && IsOpaqueTupleSource(value)
             ? ReadOpaqueTupleFields(value, type, path) : [new TuplePayload(path, value, this)];
     }
 
-    private IEnumerable<TuplePayload> ReadSelectedTuplePayloads(IInvocationOperation invocation, List<ProjectionInput> elements,
-        ITypeSymbol type, ImmutableArray<string> path, TupleSnapshots snapshots)
+    private IEnumerable<TuplePayload> ReadSelectedTuplePayloads(IInvocationOperation invocation, ITypeSymbol type,
+        ImmutableArray<string> path, TupleSnapshots snapshots)
     {
-        var selected = SelectEnumerableElementInputs(invocation, elements, ReadEnumerableElementFallback(invocation)).ToArray();
-        return selected.Length == 0 ? ReadTupleFields(invocation, type, path, _ => false)
-            : selected.SelectMany(input => new DomainCollectionProtection(types, projectedInputs.SetItems(input.Bindings), activeIndexedAssignments)
-                .ReadTuplePayloads(input.Value!, path, snapshots));
+        var source = GetArgument(invocation, 0);
+        var fallback = ReadEnumerableElementFallback(invocation);
+        if (ReadPositionalInputs(source) is { } exact)
+        {
+            return ReadInputs(SelectEnumerableElementInputs(invocation, exact, fallback));
+        }
+
+        var payloads = ReadPossibleTupleInputs(source) is { } possible
+            ? ReadInputs(possible) : ReadDeclaredSequenceTupleFields(invocation, source, type, path);
+        return fallback is null ? payloads : payloads.Concat(ReadTuplePayloads(fallback, path, snapshots));
+
+        IEnumerable<TuplePayload> ReadInputs(IEnumerable<ProjectionInput> inputs)
+        {
+            var selected = inputs.ToArray();
+            return selected.Length == 0 ? ReadTupleFields(invocation, type, path, _ => false)
+                : selected.SelectMany(input => new DomainCollectionProtection(types, projectedInputs.SetItems(input.Bindings), activeIndexedAssignments)
+                    .ReadTuplePayloads(input.PossibleValue!, path, snapshots));
+        }
+    }
+
+    private IEnumerable<ProjectionInput>? ReadPossibleTupleInputs(IOperation source)
+    {
+        if (ReadSequenceInputs(source, requireExact: false) is { } inputs)
+        {
+            return inputs;
+        }
+
+        if (ResolveProjectionValue(source) is not IInvocationOperation invocation)
+        {
+            return null;
+        }
+
+        var method = invocation.TargetMethod;
+        if (types.IsEnumerableWhere(method) || types.IsEnumerableElementPreserving(method))
+        {
+            return ReadPossibleTupleInputs(GetArgument(invocation, 0));
+        }
+
+        if (method.Name == nameof(Enumerable.Select) && types.IsEnumerableProjection(method)
+            && ReadProjectionSelector(GetArgument(invocation, 1)) is { } selector)
+        {
+            var projected = BindProjection(selector, CreateProjectionInput(GetArgument(invocation, 0)));
+            return projected.ReadProjectionValues(selector).Select(projected.CreateExactProjectionInput);
+        }
+
+        return null;
+    }
+
+    private IEnumerable<TuplePayload> ReadDeclaredSequenceTupleFields(IInvocationOperation invocation, IOperation source, ITypeSymbol type,
+        ImmutableArray<string> path)
+    {
+        var resolved = ResolveProjectionValue(source);
+        var exposesErased = new Lazy<bool>(() => ExposesCopiedElements(source) && (!HasUnprotectedType(type)
+            || resolved is not (IParameterReferenceOperation or IFieldReferenceOperation or ILocalReferenceOperation)));
+        return ReadTupleFields(invocation, type, path, fieldType => HasUnprotectedType(fieldType) || types.HasErasedType(fieldType) && exposesErased.Value);
     }
 
     private bool IsOpaqueTupleSource(IOperation value) => value switch
