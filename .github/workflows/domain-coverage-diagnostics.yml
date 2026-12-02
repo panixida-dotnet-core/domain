@@ -24,8 +24,10 @@ jobs:
                           path = node.attrib.get("filename", "")
                           if "src/" not in path or "/obj/" in path:
                               continue
-                          for line in node.findall("lines/line"):
-                              condition = line.attrib.get("condition-coverage", "")
-                              if condition and not condition.startswith("100%"):
-                                  print(path, line.attrib["number"], condition)
+                          for method in node.findall("methods/method"):
+                              for line in method.findall("lines/line"):
+                                  condition = line.attrib.get("condition-coverage", "")
+                                  if condition and not condition.startswith("100%"):
+                                      print(path, node.attrib["name"], method.attrib["name"], line.attrib["number"], condition,
+                                            [(entry.attrib) for entry in line.findall("conditions/condition")])
                   PY
