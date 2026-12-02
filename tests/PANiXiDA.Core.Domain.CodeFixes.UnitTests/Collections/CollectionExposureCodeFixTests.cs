@@ -34,6 +34,8 @@ public sealed class CollectionExposureCodeFixTests
     [InlineData("public IEnumerable Get() { var items = _items; return /* before */ items /* after */; }",
         "return /* before */ items.AsReadOnly() /* after */;")]
     [InlineData("public IEnumerable<object> Get(List<string> items) => items;", "=> items.AsReadOnly();")]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1, _items.AsReadOnly() }; return values; }", "return values.AsReadOnly();")]
+    [InlineData("public IReadOnlyCollection<object> Get() { List<object> values = [1, _items.AsReadOnly()]; return values; }", "return values.AsReadOnly();")]
     public async Task CodeFix_Should_WrapList_When_ReturnTypeIsCompatible(string member, string expected)
     {
         using var workspace = new AdhocWorkspace();
@@ -62,6 +64,11 @@ public sealed class CollectionExposureCodeFixTests
     [InlineData("public object Items => _items;")]
     [InlineData("public IReadOnlyList<ItemId> Items => (IReadOnlyList<ItemId>)_items;")]
     [InlineData("public IReadOnlyList<List<ItemId>> Get(List<List<ItemId>> items) => items;")]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { _items }; return values; }")]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { _items }; var alias = values; return alias; }")]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object>(); values.Add(_items); return values; }")]
+    [InlineData("public IReadOnlyCollection<object> Get(List<object> values) => values;")]
+    [InlineData("private readonly List<object> _values = [new List<ItemId>()]; public IReadOnlyCollection<object> Get() => _values;")]
     [InlineData("public IReadOnlyList<ItemId> Get(DerivedList items) => items; public sealed class DerivedList : List<ItemId>;")]
     [InlineData("public IReadOnlyList<ItemId> Get(bool flag) => flag ? _items : new List<ItemId>();")]
     [InlineData("public IEnumerable<IReadOnlyList<ItemId>> Get() { yield return _items; }")]

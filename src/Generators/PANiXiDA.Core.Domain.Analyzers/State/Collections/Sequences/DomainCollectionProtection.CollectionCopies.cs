@@ -13,6 +13,13 @@ internal sealed partial class DomainCollectionProtection
 
     private bool ExposesCopiedElements(IOperation source) => WithExposureResults().ReadCopiedElements(source);
 
+    internal bool CanWrapListReturn(IOperation source, ITypeSymbol elementType)
+    {
+        var (resolved, unknownContents) = ResolveCopiedElementsLocal(source);
+        return !unknownContents && (!types.HasErasedType(elementType) || resolved is IObjectCreationOperation
+            || GetCollectionExpression(resolved) is not null) && !ExposesCopiedElements(resolved);
+    }
+
     private bool ReadCopiedElements(IOperation source)
     {
         if (ExposesCopiedIndexedElements(source) is { } exposesIndexed)

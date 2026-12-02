@@ -93,7 +93,7 @@ internal sealed partial class DomainCollectionProtection
             return true;
         }
 
-        if (type.Locations.Any(location => location.IsInMetadata))
+        if (HasMetadataDeclaration(type))
         {
             return creation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
         }

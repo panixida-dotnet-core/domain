@@ -38,7 +38,8 @@ public sealed partial class DomainStateAnalyzer
                 && types.IsReadOnlyCollectionInterface(target)
                 && types.IsListType(list)
                 && list.Locations.All(location => location.IsInMetadata)
-                && !types.ContainsUnprotectedCollection(list.TypeArguments[0]);
+                && !types.ContainsUnprotectedCollection(list.TypeArguments[0])
+                && protection.CanWrapListReturn(conversion.Operand, list.TypeArguments[0]);
         }
 
         public void AnalyzeFieldInitializer(OperationAnalysisContext context)

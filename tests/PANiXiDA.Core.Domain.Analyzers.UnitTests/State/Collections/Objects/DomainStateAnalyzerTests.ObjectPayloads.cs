@@ -25,10 +25,20 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("new ReferencedPayload(1)", false)]
     [InlineData("new ReferencedScalar(1)", false)]
     [InlineData("new ReferencedTypedPayload(new List<object> { _items })", true)]
+    [InlineData("new ReferencedPayload(_items).Value", true)]
+    [InlineData("new ReferencedPayload(_items.AsReadOnly()).Value", false)]
+    [InlineData("new ReferencedPayload(_items) { Value = 1 }.Value", false)]
+    [InlineData("new ReferencedPayload(_items).Count", false)]
+    [InlineData("new ReferencedPayload(_items).Token", false)]
+    [InlineData("new ReferencedTypedPayload(new List<object> { _items }).Value", true)]
     public async Task Analyze_Should_CheckConstructorPayloadsOfRecordsFromMetadata(string expression, bool reports)
     {
         var external = CreateCompilation("""
-            public sealed record ReferencedPayload(object Value);
+            public sealed record ReferencedPayload(object Value)
+            {
+                public int Count => 1;
+                public Guid Token => Guid.Empty;
+            }
             public sealed record ReferencedScalar(int Value);
             public sealed record ReferencedTypedPayload
             {

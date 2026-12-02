@@ -71,7 +71,7 @@ internal sealed partial class DomainCollectionProtection
     {
         var type = property.ContainingType;
         return type.IsAnonymousType || types.IsKeyValuePair(type) || types.IsReferenceTuple(type) || (type.IsRecord
-            && property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax));
+            && (HasMetadataDeclaration(type) || property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax)));
     }
 
     private IEnumerable<IOperation?> ReadObjectMember(IOperation receiver, IPropertySymbol member,
@@ -158,10 +158,23 @@ internal sealed partial class DomainCollectionProtection
             return [assigned];
         }
 
+        if (HasMetadataDeclaration(member.ContainingType))
+        {
+            return ReadMetadataRecordArguments(creation, member.Type).DefaultIfEmpty();
+        }
+
         var constants = ReadArgumentConstants(creation.Arguments);
         return creation.Arguments.Where(argument => GetPositionalProperties(argument, constants).Any(property => SameProperty(property, member)))
             .Select(argument => argument.Value).DefaultIfEmpty();
     }
+
+    private static IEnumerable<IOperation> ReadMetadataRecordArguments(IObjectCreationOperation creation, ITypeSymbol memberType)
+    {
+        return IsScalar(UnwrapNullableType(memberType)) ? [] : creation.Arguments.Select(argument => argument.Value)
+            .Where(value => ReadTypeFilterMatch(ResolveCollectionValue(value), memberType) != false);
+    }
+
+    private static bool HasMetadataDeclaration(ITypeSymbol type) => type.Locations.Any(location => location.IsInMetadata);
 
     private IOperation? ReadFactoryObjectMember(IInvocationOperation invocation, IPropertySymbol member) =>
         types.IsReferenceTupleFactory(invocation.TargetMethod)

@@ -31,6 +31,38 @@ public sealed partial class DomainStateAnalyzerTests
             """, reports);
     }
 
+    [Theory(DisplayName = "Array element reads inspect the selected index across receiver alternatives")]
+    [InlineData("var values = choose ? new object[] { _items } : new object[] { 1 }; return values[0];", true)]
+    [InlineData("var values = choose ? new object[] { _items, 1 } : new object[] { 2, 3 }; return values[1];", false)]
+    [InlineData("var values = false ? new object[] { _items } : new object[] { 1 }; return values[0];", false)]
+    [InlineData("var values = candidate ?? new object[] { _items }; return values[0];", true)]
+    [InlineData("var values = candidate ?? new object[] { _items.AsReadOnly() }; return values[0];", false)]
+    [InlineData("var values = choose switch { true => new object[] { 1 }, false => new object[] { _items } }; return values[0];", true)]
+    [InlineData("var values = choose ? new object[,] { { 1, 2 } } : new object[,] { { _items, 3 } }; return values[0, 0];", true)]
+    public Task Analyze_Should_FollowArrayElementsAcrossReceiverAlternatives(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, object[]? candidate) { {{body}} }
+            """, reports);
+    }
+
+    [Fact(DisplayName = "Array element reads reuse shared local receiver alternatives")]
+    public Task Analyze_Should_ReuseArrayElementReceiverAlternatives()
+    {
+        const int localCount = 30;
+        string locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
+            $"var values{index} = choose ? values{index - 1} : values{index - 1};"));
+
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose)
+            {
+                var values0 = new object[] { _items, 1 };
+                {{locals}}
+                return values{{localCount}}[1];
+            }
+            """, reports: false);
+    }
+
     [Theory(DisplayName = "Type filters narrow the potential contents of changed ordinary arrays")]
     [InlineData("var values = new object[] { 1 }; values[0] = _items; return new object[] { values[0] }.OfType<object>().ToImmutableArray();", true)]
     [InlineData("var values = new object[] { 1 }; values[0] = _items; return new object[] { values[0] }.OfType<List<Id>>().ToImmutableArray();", true)]

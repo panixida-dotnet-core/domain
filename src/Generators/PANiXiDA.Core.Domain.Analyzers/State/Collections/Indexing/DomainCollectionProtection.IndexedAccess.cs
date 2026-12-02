@@ -34,11 +34,28 @@ internal sealed partial class DomainCollectionProtection
             return written;
         }
 
-        var (resolved, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(instance));
-        return unknownContents
-            ? filterType is null || (types.HasErasedType(filterType) || HasUnprotectedType(filterType))
-                && ReadTypeFilterMatch(access, filterType) != false
-            : ExposesArraySourceElement(ResolveProjectionValue(resolved), access, filterType);
+        return ExposesArrayReceiverElement(instance, access, filterType);
+    }
+
+    private bool ExposesArrayReceiverElement(IOperation receiver, IArrayElementReferenceOperation access, ITypeSymbol? filterType,
+        HashSet<IOperation>? visitedChoices = null)
+    {
+        var (resolved, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(receiver));
+        if (unknownContents)
+        {
+            return filterType is null || (types.HasErasedType(filterType) || HasUnprotectedType(filterType))
+                && ReadTypeFilterMatch(access, filterType) != false;
+        }
+
+        var source = ResolveProjectionValue(resolved);
+        if (source is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation)
+        {
+            visitedChoices ??= [];
+            return visitedChoices.Add(source) && ReadValueAlternatives(source, ReadProjectionConstant)
+                .Any(value => ExposesArrayReceiverElement(value, access, filterType, visitedChoices));
+        }
+
+        return ExposesArraySourceElement(source, access, filterType);
     }
 
     private bool ExposesArraySourceElement(IOperation source, IArrayElementReferenceOperation access, ITypeSymbol? filterType)
