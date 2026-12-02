@@ -60,10 +60,12 @@ internal sealed partial class DomainCollectionProtection
 
         return value.Parent switch
         {
-            IInvocationOperation invocation => IsReadOnlyWrapperFactory(invocation.TargetMethod)
+            IInvocationOperation invocation => IsReadOnlyWrapperFactory(invocation.TargetMethod) || IsCollectionCopy(invocation.TargetMethod)
                 || types.IsListType(invocation.TargetMethod.ContainingType) && ListQueryMethods.Contains(invocation.TargetMethod.Name),
             IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation invocation } =>
-                types.IsEnumerableScalarQuery(invocation.TargetMethod) || IsReadOnlyWrapperFactory(invocation.TargetMethod),
+                types.IsEnumerableScalarQuery(invocation.TargetMethod) || IsReadOnlyWrapperFactory(invocation.TargetMethod)
+                || invocation.Arguments.Length == 1 && (types.IsEnumerableCopy(invocation.TargetMethod)
+                    || types.IsImmutableCollectionCopy(invocation.TargetMethod)),
             _ => false
         };
     }

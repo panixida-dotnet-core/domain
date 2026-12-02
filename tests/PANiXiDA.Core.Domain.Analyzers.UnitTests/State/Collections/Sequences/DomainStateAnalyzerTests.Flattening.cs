@@ -2,6 +2,33 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Flattened projections bound expansion before applying a partition")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task Analyze_Should_BoundFlattenedProjectionInputs(bool resultSelector, bool exposesItems)
+    {
+        string flatten = resultSelector
+            ? ".SelectMany(value => new[] { value, value }, (source, item) => item)"
+            : ".SelectMany(value => new[] { value, value })";
+        string chain = string.Concat(Enumerable.Repeat(flatten, 25));
+        string item = exposesItems ? "_items" : "1";
+
+        return CheckReturnedCollectionAsync($$"""
+            public ImmutableArray<object> Get() => new object[] { {{item}} }{{chain}}.Take(1).ToImmutableArray();
+            """, exposesItems);
+    }
+
+    [Fact(DisplayName = "Large projections fall back to analyzing their possible values")]
+    public Task Analyze_Should_BoundSelectorProjectionInputs()
+    {
+        string items = string.Join(", ", Enumerable.Repeat("1", 70));
+        return CheckReturnedCollectionAsync($$"""
+            public ImmutableArray<object> Get() => new object[] { _items, {{items}} }
+                .Select(item => item).Take(1).ToImmutableArray();
+            """, reports: true);
+    }
+
     [Theory(DisplayName = "Collection exposure follows values selected by flattened sequences")]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.SelectMany(_ => new object[] { _items }).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.SelectMany(_ => new object[] { _items.AsReadOnly() }).ToImmutableArray();", false)]

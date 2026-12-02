@@ -7,6 +7,8 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
+    private const int MaxProjectionInputs = 64;
+
     private List<IOperation>? ReadAddedElements(IInvocationOperation invocation)
     {
         if (ReadListElements(GetArgument(invocation, 0)) is not { } elements)
@@ -246,7 +248,8 @@ internal sealed partial class DomainCollectionProtection
         var results = new List<ProjectionInput>();
         foreach (var input in inputs)
         {
-            if (ReadSelectorInputOutputs(selector, input, requireExact) is not { } alternatives)
+            if (ReadSelectorInputOutputs(selector, input, requireExact) is not { } alternatives
+                || alternatives.Count > MaxProjectionInputs - results.Count)
             {
                 return null;
             }
@@ -320,6 +323,11 @@ internal sealed partial class DomainCollectionProtection
 
             if (resultSelector is null)
             {
+                if (items.Count > MaxProjectionInputs - results.Count)
+                {
+                    return false;
+                }
+
                 results.AddRange(items);
                 continue;
             }
@@ -327,7 +335,8 @@ internal sealed partial class DomainCollectionProtection
             foreach (var item in items)
             {
                 var projected = BindProjection(resultSelector, outer, item);
-                if (projected.ReadSelectorOutputs(resultSelector, requireExact) is not { } outputs)
+                if (projected.ReadSelectorOutputs(resultSelector, requireExact) is not { } outputs
+                    || outputs.Length > MaxProjectionInputs - results.Count)
                 {
                     return false;
                 }
