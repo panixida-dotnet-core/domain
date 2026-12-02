@@ -2302,11 +2302,15 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("ReadOnlyMemory<Id>", "var values = (new CustomView(), 0); (Items, _) = values;", true)]
     [InlineData("CustomResult", "var values = (new List<Id>(), 0); (Items, _) = values;", true)]
     [InlineData("CustomResult", "var values = (default(Id), 0); (Items, _) = values;", false)]
+    [InlineData("CustomResult", "(Items, _) = new ProjectedResult<List<Id>>(new List<Id>(), 0);", true)]
+    [InlineData("CustomResult", "(Items, _) = new ProjectedResult<Id>(default, 0);", false)]
+    [InlineData("ReadOnlyMemory<Id>", "(Items, _) = new ProjectedResult<CustomView>(new CustomView(), 0);", true)]
     public async Task Analyze_Should_RespectElementConversion_When_AnAlreadyTypedValueIsDeconstructed(
         string targetType, string assignment, bool reports)
     {
         var compilation = CreateCompilation($$"""
             public sealed record MemoryResult(Memory<Id> Items, int Count);
+            public sealed record ProjectedResult<T>(T Items, int Count);
             public sealed class Model : IEntity
             {
                 public {{targetType}} Items { get; private set; }

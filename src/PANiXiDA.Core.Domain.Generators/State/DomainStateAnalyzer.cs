@@ -323,7 +323,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             var member = GetExposedStorage(target);
             if (member is not null && (value is not null || valueType is not null))
             {
-                if (value is not null && (info.Conversion is null || SymbolEqualityComparer.Default.Equals(value.Type, target.Type)))
+                if (value is not null && SymbolEqualityComparer.Default.Equals(value.Type, target.Type))
                 {
                     AnalyzeExpression(context, member, value);
                 }
