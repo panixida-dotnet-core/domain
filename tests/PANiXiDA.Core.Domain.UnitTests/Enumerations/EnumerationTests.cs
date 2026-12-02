@@ -4,16 +4,44 @@ namespace PANiXiDA.Core.Domain.UnitTests.Enumerations;
 
 public sealed partial class EnumerationTests
 {
-    [Fact(DisplayName = "Enumeration exposes identifier and name")]
+    [Fact(DisplayName = "Enumeration exposes identifier and name with rank unset by default")]
     public void Properties_ReturnConstructorValues()
     {
         TestEnumeration item = TestEnumeration.First;
 
         int id = item.Id;
         string name = item.Name;
+        int? rank = item.Rank;
 
         id.Should().Be(1);
         name.Should().Be("First");
+        rank.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "Enumeration lookup preserves optional and duplicate ranks in identifier order")]
+    public void GetAll_WithRanks_PreservesRankMetadataInIdentifierOrder()
+    {
+        int?[] expectedRanks = [20, 10, 10, null];
+
+        IEnumerable<int?> ranks = RankedEnumeration.GetAll().Select(item => item.Rank);
+
+        ranks.Should().Equal(expectedRanks);
+    }
+
+    [Fact(DisplayName = "Enumeration rank does not affect equality or comparison")]
+    public void EqualityAndComparison_WithRanks_UseIdentifier()
+    {
+        RankedEnumeration first = RankedEnumeration.First;
+        var sameId = new RankedEnumeration(first.Id, "Renamed", rank: 0);
+        RankedEnumeration second = RankedEnumeration.Second;
+
+        int comparison = first.CompareTo(second);
+
+        first.Should().Be(sameId);
+        (first == sameId).Should().BeTrue();
+        first.GetHashCode().Should().Be(sameId.GetHashCode());
+        first.CompareTo(sameId).Should().Be(0);
+        comparison.Should().BeLessThan(0);
     }
 
     [Fact(DisplayName = "GetAll returns declared enumeration values")]
@@ -415,6 +443,15 @@ public sealed partial class EnumerationTests
     {
         public static readonly TestEnumeration First = new(1, "First");
         public static readonly TestEnumeration Second = new(2, "Second");
+    }
+
+    private sealed partial class RankedEnumeration(int id, string name, int? rank)
+        : Enumeration<RankedEnumeration>(id, name, rank)
+    {
+        public static readonly RankedEnumeration First = new(1, "First", rank: 20);
+        public static readonly RankedEnumeration Second = new(2, "Second", rank: 10);
+        public static readonly RankedEnumeration Third = new(3, "Third", rank: 10);
+        public static readonly RankedEnumeration Fourth = new(4, "Fourth", rank: null);
     }
 
     private sealed partial class EnumerationWithIgnoredField(int id, string name)
