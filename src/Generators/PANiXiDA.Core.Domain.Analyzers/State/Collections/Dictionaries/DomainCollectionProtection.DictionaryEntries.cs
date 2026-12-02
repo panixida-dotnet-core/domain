@@ -214,12 +214,20 @@ internal sealed partial class DomainCollectionProtection
                 else
                 {
                     keysKnown = false;
+                    if (HasCollectionBearingPairValue(source))
+                    {
+                        return null;
+                    }
                 }
             }
         }
 
         return keysKnown || entries.Count != 0 ? entries : null;
     }
+
+    private bool HasCollectionBearingPairValue(IOperation source) =>
+        types.GetCollectionElements(source.Type).OfType<INamedTypeSymbol>().Where(types.IsKeyValuePair)
+            .Any(pair => HasUnprotectedType(pair.TypeArguments[1]));
 
     private IEnumerable<DictionaryEntry?> ReadDictionaryPairAlternatives(IOperation value)
     {

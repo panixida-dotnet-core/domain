@@ -2,6 +2,28 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Indexed receivers preserve known task payloads")]
+    [InlineData("public object Get() => Task.FromResult(new object[] { _items }).Result[0];", true)]
+    [InlineData("public object Get() => Task.FromResult(new object[] { _items, 1 }).Result[1];", false)]
+    [InlineData("public async Task<object> Get() => (await Task.FromResult(new object[] { _items }))[0];", true)]
+    [InlineData("public object Get() => new ValueTask<List<object>>(new List<object> { _items, 1 }).Result[1];", false)]
+    [InlineData("public object Get() => new ValueTask<List<object>>(new List<object> { _items, 1 }).Result[0];", true)]
+    [InlineData("public object Get() { var values = new object[] { 1 }; var task = Task.FromResult(values); values[0] = _items; return task.Result[0]; }", true)]
+    public Task Analyze_Should_CheckIndexedTaskResults(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
+    [Theory(DisplayName = "Enumerable identity preserves whether its receiver exposes a collection")]
+    [InlineData("public IEnumerable<Id> Get() => _items.AsReadOnly().AsEnumerable();", false)]
+    [InlineData("public IEnumerable<Id> Get() => Enumerable.AsEnumerable(_items);", true)]
+    [InlineData("public IEnumerable<object> Get() => ImmutableArray.Create<object>(_items).AsEnumerable();", true)]
+    [InlineData("public IEnumerable<Id> Get() => AsEnumerable(_items.AsReadOnly()); private static IEnumerable<Id> AsEnumerable(IEnumerable<Id> source) => source;", true)]
+    public Task Analyze_Should_PreserveProtectionThroughAsEnumerable(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Indexed list returns follow stable local receivers and selected elements")]
     [InlineData("var values = new List<object> { _items, 1 }; return values[1];", false)]
     [InlineData("var values = new List<object> { _items, 1 }; return values[0];", true)]

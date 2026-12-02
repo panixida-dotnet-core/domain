@@ -41,8 +41,23 @@ internal sealed partial class DomainCollectionProtection
             : null;
     }
 
-    private IOperation? ReadBuilderSource(IInvocationOperation invocation)
+    private bool? ExposesBuilderResult(IInvocationOperation invocation)
     {
+        var original = ReadBuilderSource(invocation, out var unknownContents);
+        if (unknownContents)
+        {
+            return true;
+        }
+
+        return original is null ? null : types.ContainsMutableCollection(invocation.TargetMethod.ReturnType)
+            || ExposesUnprotectedCollection(original);
+    }
+
+    private IOperation? ReadBuilderSource(IInvocationOperation invocation) => ReadBuilderSource(invocation, out _);
+
+    private IOperation? ReadBuilderSource(IInvocationOperation invocation, out bool unknownContents)
+    {
+        unknownContents = false;
         var method = invocation.TargetMethod;
         if (method.Name is not ("ToImmutable" or "MoveToImmutable" or "DrainToImmutable")
             || method.ContainingType is not { Name: "Builder", ContainingType: { } collection }
@@ -53,7 +68,9 @@ internal sealed partial class DomainCollectionProtection
             return null;
         }
 
-        return ResolveConditionalAccess(receiver) is IInvocationOperation
+        var (resolved, mayHaveChanged) = ResolveCopiedElementsLocal(ResolveProjectionSource(receiver));
+        unknownContents = mayHaveChanged;
+        return resolved is IInvocationOperation
         {
             TargetMethod.Name: "ToBuilder",
             Instance: { } original,

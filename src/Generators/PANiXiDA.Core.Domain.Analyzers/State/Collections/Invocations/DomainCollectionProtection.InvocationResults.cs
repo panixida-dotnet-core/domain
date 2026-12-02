@@ -57,14 +57,19 @@ internal sealed partial class DomainCollectionProtection
     private bool? ExposesKnownInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (method.Name == nameof(Enumerable.AsEnumerable) && types.IsEnumerableElementPreserving(method))
+        {
+            return ExposesUnprotectedCollection(GetArgument(invocation, 0));
+        }
+
         if (types.IsReferenceTupleFactory(method) || types.IsKeyValuePairFactory(method))
         {
             return invocation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
         }
 
-        if (ReadBuilderSource(invocation) is { } original)
+        if (ExposesBuilderResult(invocation) is bool builderExposes)
         {
-            return types.ContainsMutableCollection(method.ReturnType) || ExposesUnprotectedCollection(original);
+            return builderExposes;
         }
 
         if (types.IsEnumerableElementOperator(method))

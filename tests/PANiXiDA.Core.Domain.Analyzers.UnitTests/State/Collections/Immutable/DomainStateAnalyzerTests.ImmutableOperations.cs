@@ -2,6 +2,19 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Immutable snapshots follow stable builder locals and guard potentially changed elements")]
+    [InlineData("public ImmutableArray<object> Get() { var builder = ImmutableArray.Create<object>(_items).ToBuilder(); return builder.ToImmutable(); }", true)]
+    [InlineData("public ImmutableArray<object> Get() { var builder = ImmutableArray.Create<object>(_items.AsReadOnly()).ToBuilder(); return builder.ToImmutable(); }", false)]
+    [InlineData("public ImmutableArray<object> Get() { var builder = ImmutableArray.Create<object>(_items).ToBuilder(); var alias = builder; return alias.ToImmutable(); }", true)]
+    [InlineData("public ImmutableArray<object> Get() { var builder = ImmutableArray.Create<object>(1).ToBuilder(); builder[0] = _items; return builder.ToImmutable(); }", true)]
+    [InlineData("public ImmutableArray<object> Get() { var builder = ImmutableArray.Create<object>(1).ToBuilder(); builder.Add(_items); return builder.ToImmutable(); }", true)]
+    [InlineData("public object Get() { var builder = ImmutableDictionary<int, object>.Empty.Add(0, _items).Add(1, 1).ToBuilder(); return builder.ToImmutable()[1]; }", false)]
+    [InlineData("public object Get() { var builder = ImmutableDictionary<int, object>.Empty.Add(0, _items).Add(1, 1).ToBuilder(); return builder.ToImmutable()[0]; }", true)]
+    public Task Analyze_Should_FollowImmutableBuilderLocals(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Collection exposure follows elements retained by immutable operations")]
     [InlineData("public object Items => ImmutableArray<Id>.Empty.ToBuilder();", true)]
     [InlineData("public object Items => ImmutableList<object>.Empty.Add(_items)[0];", true)]

@@ -2,6 +2,18 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Unresolved dictionary pairs preserve collection-bearing value types")]
+    [InlineData("List<Id>?", "null", "_items", true)]
+    [InlineData("IReadOnlyCollection<Id>?", "null", "_items", true)]
+    [InlineData("int", "1", "0", false)]
+    public Task Analyze_Should_RetainTypedValuesWhenPairsCannotBeReconstructed(string type, string safe, string value, bool reports)
+    {
+        return CheckReturnedCollectionAsync($"""
+            public object? Get() => new[] { ReadPair(), KeyValuePair.Create<int, {{type}}>(1, {{safe}}) }.ToImmutableDictionary()[0];
+            private KeyValuePair<int, {{type}}> ReadPair() => new(0, {{value}});
+            """, reports);
+    }
+
     [Theory(DisplayName = "Dictionary copies keep the key and value of each possible pair")]
     [InlineData("(choose ? KeyValuePair.Create(0, (object)_items) : KeyValuePair.Create(0, (object)1))", 0, true)]
     [InlineData("(choose ? KeyValuePair.Create(0, (object)_items) : KeyValuePair.Create(0, (object)1))", 1, false)]

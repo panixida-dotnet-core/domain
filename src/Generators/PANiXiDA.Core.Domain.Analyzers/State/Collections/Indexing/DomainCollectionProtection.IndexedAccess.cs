@@ -57,6 +57,11 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var source = ResolveProjectionValue(resolved);
+        if (GetKnownTaskResult(source) is { } taskResult)
+        {
+            return ExposesIndexedReceiverElement(taskResult, access, filterType, exposesSource, visitedChoices);
+        }
+
         if (source is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation)
         {
             visitedChoices ??= [];
