@@ -10,6 +10,18 @@ public abstract class Enumeration<TEnumeration>(int id, string name) : IEquatabl
     where TEnumeration : Enumeration<TEnumeration>
 {
     /// <summary>
+    /// Initializes an enumeration value with an optional sort rank.
+    /// </summary>
+    /// <param name="id">The stable enumeration value identifier.</param>
+    /// <param name="name">The enumeration value name.</param>
+    /// <param name="rank">The sort rank, or <see langword="null"/> when unspecified.</param>
+    protected Enumeration(int id, string name, int? rank)
+        : this(id, name)
+    {
+        Rank = rank;
+    }
+
+    /// <summary>
     /// Gets the stable enumeration value identifier.
     /// </summary>
     public int Id { get; } = id;
@@ -18,6 +30,11 @@ public abstract class Enumeration<TEnumeration>(int id, string name) : IEquatabl
     /// Gets the enumeration value name.
     /// </summary>
     public string Name { get; } = name;
+
+    /// <summary>
+    /// Gets the explicit sort rank, or <see langword="null"/> when unspecified.
+    /// </summary>
+    public int? Rank { get; }
 
     /// <summary>
     /// Determines whether two enumeration values are equal.
