@@ -87,6 +87,8 @@ internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
             ISwitchExpressionOperation switchExpression => switchExpression.Arms.Any(arm =>
                 ExposesUnprotectedCollection(arm.Value)),
             ITupleOperation tuple => tuple.Elements.Any(ExposesUnprotectedCollection),
+            IDefaultValueOperation { Type.IsTupleType: true } defaultTuple =>
+                ReadDefaultTupleFields(defaultTuple, []).Any(field => field.ExposesCollection()),
             IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
             IInvocationOperation invocation => ExposesInvocation(invocation),
             IArrayElementReferenceOperation element => ExposesArrayElement(element),

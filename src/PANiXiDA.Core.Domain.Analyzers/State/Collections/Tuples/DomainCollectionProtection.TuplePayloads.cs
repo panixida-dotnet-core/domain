@@ -9,7 +9,7 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 internal sealed partial class DomainCollectionProtection
 {
     private readonly struct TuplePayload(ImmutableArray<string> path, IOperation value, DomainCollectionProtection analysis,
-        bool? knownExposure = null, bool nonNull = false, ITypeSymbol? boxedTupleType = null, int boxedTupleDepth = 0)
+        bool? knownExposure = null, bool? nonNull = null, ITypeSymbol? boxedTupleType = null, int boxedTupleDepth = 0)
     {
         public ImmutableArray<string> Path { get; } = path;
 
@@ -19,7 +19,7 @@ internal sealed partial class DomainCollectionProtection
 
         public bool? KnownExposure { get; } = knownExposure;
 
-        public bool NonNull { get; } = nonNull;
+        public bool? NonNull { get; } = nonNull;
 
         public ITypeSymbol? BoxedTupleType { get; } = boxedTupleType;
 
@@ -29,9 +29,9 @@ internal sealed partial class DomainCollectionProtection
 
         public bool CanContainCollection() => Value.Type is not { } type || !IsScalar(UnwrapNullableType(type));
 
-        public bool IsKnownNonNull() => NonNull || KnownExposure is null && Analysis.IsKnownNonNullTupleValue(Value);
+        public bool IsKnownNonNull() => NonNull ?? (KnownExposure is null && Analysis.IsKnownNonNullTupleValue(Value));
 
-        public bool IsKnownNull() => KnownExposure is null
+        public bool IsKnownNull() => NonNull is false || KnownExposure is null
             && Analysis.ResolveProjectionValue(Value).ConstantValue is { HasValue: true, Value: null };
 
         public TuplePayload WithPath(ImmutableArray<string> updatedPath)
@@ -66,6 +66,11 @@ internal sealed partial class DomainCollectionProtection
         if (value is IObjectCreationOperation { Type: INamedTypeSymbol { IsTupleType: true } tupleType } creation)
         {
             return ReadTupleConstructionPayloads(creation, tupleType, path, snapshots);
+        }
+
+        if (value is IDefaultValueOperation { Type.IsTupleType: true } defaultTuple)
+        {
+            return ReadDefaultTupleFields(defaultTuple, path);
         }
 
         if (GetTupleConversion(value) is { } conversion && conversion.Type!.IsTupleType)
@@ -174,6 +179,9 @@ internal sealed partial class DomainCollectionProtection
         return ReadTupleFields(value, type, path, fieldType => HasUnprotectedType(fieldType) || exposesErasedPayload && types.HasErasedType(fieldType));
     }
 
+    private IEnumerable<TuplePayload> ReadDefaultTupleFields(IDefaultValueOperation value, ImmutableArray<string> path) =>
+        ReadTupleFields(value, value.Type!, path, HasUnprotectedType);
+
     private IEnumerable<TuplePayload> ReadTupleFields(IOperation value, ITypeSymbol type, ImmutableArray<string> path,
         Func<ITypeSymbol, bool> exposes)
     {
@@ -183,7 +191,18 @@ internal sealed partial class DomainCollectionProtection
                 ReadTupleFields(value, field.Type, path.AddRange(GetTupleFieldPath(field)), exposes));
         }
 
-        return [new TuplePayload(path, value, this, exposes(type))];
+        var nonNull = value is IDefaultValueOperation ? IsDefaultTupleFieldNonNull(type) : null;
+        return [new TuplePayload(path, value, this, nonNull is not false && exposes(type), nonNull)];
+    }
+
+    private static bool? IsDefaultTupleFieldNonNull(ITypeSymbol type)
+    {
+        if (type.IsReferenceType)
+        {
+            return false;
+        }
+
+        return type.IsValueType ? SymbolEqualityComparer.Default.Equals(type, UnwrapNullableType(type)) : null;
     }
 
     private static TuplePayload ConvertTuplePayload(TuplePayload leaf, CSharpCompilation compilation, ITypeSymbol source, ITypeSymbol target,

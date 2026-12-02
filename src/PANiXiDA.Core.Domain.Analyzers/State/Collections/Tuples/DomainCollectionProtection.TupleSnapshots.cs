@@ -144,9 +144,20 @@ internal sealed partial class DomainCollectionProtection
         return !IsScalar(filterType) && ReadTypeFilterMatch(read, filterType) != false && leaf.ExposesCollection();
     }
 
-    private IEnumerable<TuplePayload>? ReadSelectorTuplePayloads(IOperation read, TupleSnapshots? snapshots = null)
+    private IEnumerable<TuplePayload>? ReadSelectorTuplePayloads(IOperation read, TupleSnapshots? snapshots = null,
+        ImmutableArray<string> componentPath = default)
     {
         var (root, path) = ReadTupleStoragePath(read);
+        if (!componentPath.IsDefault)
+        {
+            path = path.AddRange(componentPath);
+        }
+
+        if (root is IDefaultValueOperation { Type.IsTupleType: true } defaultTuple)
+        {
+            return SelectTuplePath(ReadDefaultTupleFields(defaultTuple, []), path);
+        }
+
         if (ReadReferenceSymbol(root) is not { } symbol)
         {
             return null;
@@ -216,7 +227,7 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var seen = new HashSet<(string Path, IOperation Value, ImmutableDictionary<ISymbol, ProjectionInput> Bindings, bool? KnownExposure,
-            bool NonNull, ITypeSymbol? BoxedTupleType, int BoxedTupleDepth)>();
+            bool? NonNull, ITypeSymbol? BoxedTupleType, int BoxedTupleDepth)>();
         var snapshot = payloads.Where(leaf => seen.Add((string.Join(".", leaf.Path), leaf.Value, leaf.Analysis.projectedInputs,
             leaf.KnownExposure, leaf.NonNull, leaf.BoxedTupleType, leaf.BoxedTupleDepth))).ToArray();
         snapshots.Payloads.Add(key, snapshot);
@@ -393,16 +404,16 @@ internal sealed partial class DomainCollectionProtection
         return resolved as ITupleOperation;
     }
 
-    internal bool? ExposesTupleLocalComponent(ILocalReferenceOperation local, ImmutableArray<int> positions,
+    internal bool? ExposesTupleComponent(IOperation tuple, ImmutableArray<int> positions,
         ITypeSymbol source, ITypeSymbol target)
     {
-        var path = ReadTupleComponentPath((INamedTypeSymbol)local.Local.Type, positions);
-        if (ReadLocalTupleSnapshot(local, local, path, new TupleSnapshots()) is not { } payloads)
+        var path = ReadTupleComponentPath((INamedTypeSymbol)tuple.Type!, positions);
+        if (ReadSelectorTuplePayloads(tuple, componentPath: path) is not { } payloads)
         {
             return null;
         }
 
-        var compilation = (CSharpCompilation)local.SemanticModel!.Compilation;
+        var compilation = (CSharpCompilation)tuple.SemanticModel!.Compilation;
         return !IsScalar(UnwrapNullableType(target))
             && payloads.Any(leaf => ConvertTuplePayload(leaf, compilation, source, target, 0).ExposesCollection());
     }
@@ -418,7 +429,7 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var initial = ReadTuplePayloads(initializer.Value, [], snapshots);
-        var flow = owner is IAnonymousFunctionOperation selector ? ReadTupleSelectorFlow(selector, snapshots) : ReadTupleLocalFlow(owner, snapshots);
+        var flow = ReadTupleLocalFlow(owner, snapshots);
         return flow is null ? ReadTupleSnapshotWithoutFlow(read, path, initial, writes, snapshots)
             : ReadTupleSnapshot(read, path, initial, writes, flow, snapshots);
     }

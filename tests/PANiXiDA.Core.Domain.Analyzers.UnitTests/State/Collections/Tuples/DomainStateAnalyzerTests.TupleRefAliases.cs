@@ -20,4 +20,15 @@ public sealed partial class DomainStateAnalyzerTests
     {
         return CheckReturnedCollectionAsync(member, reports);
     }
+
+    [Theory(DisplayName = "Deconstruction reads the reaching fields of a tuple ref alias")]
+    [InlineData("public void Get(out object item) { var pair = ((object)_items, 0); ref var alias = ref pair; (item, _) = alias; }", true)]
+    [InlineData("public void Get(out object item) { var pair = ((object)_items, 0); ref var alias = ref pair; alias.Item1 = 1; (item, _) = alias; }", false)]
+    [InlineData("public void Get(out object item) { var pair = (0, ((object)1, 0)); ref var alias = ref pair.Item2; alias.Item1 = _items; (item, _) = alias; }", true)]
+    [InlineData("public void Get(out object item) { var pair = ((object)_items, ((object)1, 0)); ref var alias = ref pair.Item2; (item, _) = alias; }", false)]
+    [InlineData("public void Get(out object item) { ref var alias = ref _pair; (item, _) = alias; } private (object, int) _pair = (1, 0);", false)]
+    public Task Analyze_Should_ReadTupleRefAliases_When_Deconstructing(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
 }
