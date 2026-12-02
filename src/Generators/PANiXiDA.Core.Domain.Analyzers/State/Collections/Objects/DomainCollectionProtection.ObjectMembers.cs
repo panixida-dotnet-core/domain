@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
@@ -70,8 +69,8 @@ internal sealed partial class DomainCollectionProtection
     private bool IsObjectPayloadProperty(IPropertySymbol property)
     {
         var type = property.ContainingType;
-        return type.IsAnonymousType || types.IsKeyValuePair(type) || types.IsReferenceTuple(type) || (type.IsRecord
-            && (HasMetadataDeclaration(type) || property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax)));
+        return type.IsAnonymousType || types.IsKeyValuePair(type) || types.IsReferenceTuple(type)
+            || (type.IsRecord && !property.IsIndexer);
     }
 
     private IEnumerable<IOperation?> ReadObjectMember(IOperation receiver, IPropertySymbol member,

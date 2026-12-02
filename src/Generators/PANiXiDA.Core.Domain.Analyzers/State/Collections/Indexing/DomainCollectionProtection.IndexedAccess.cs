@@ -13,13 +13,22 @@ internal sealed partial class DomainCollectionProtection
     {
         var index = access.Arguments[0].Value;
         var instance = ResolveIndexedReceiver(access.Instance!);
-        if (types.IsListType(access.Property.ContainingType)
+        var isList = types.IsListType(access.Property.ContainingType);
+        if (isList
             && ExposesChangedIndexedElement(access, instance, [index], (analysis, value) => analysis.ExposesIndexedValue(value, filterType)) is bool written)
         {
             return written;
         }
 
-        var receiver = ResolveProjectionSource(instance);
+        return isList
+            ? ExposesIndexedReceiverElement(instance, access, filterType, ExposesSource)
+            : ExposesSource(ResolveProjectionSource(instance));
+
+        bool ExposesSource(IOperation receiver) => ExposesPositionalSourceElement(receiver, index, access, filterType);
+    }
+
+    private bool ExposesPositionalSourceElement(IOperation receiver, IOperation index, IPropertyReferenceOperation access, ITypeSymbol? filterType)
+    {
         return ReadPositionalInputs(receiver) is { } elements
             ? SelectIndexedElements(elements, index).Any(element => element.ExposesCollection(filterType))
             : (HasUnprotectedType(access.Type) && (filterType is null || ReadTypeFilterMatch(access, filterType) != false))
@@ -34,11 +43,11 @@ internal sealed partial class DomainCollectionProtection
             return written;
         }
 
-        return ExposesArrayReceiverElement(instance, access, filterType);
+        return ExposesIndexedReceiverElement(instance, access, filterType, source => ExposesArraySourceElement(source, access, filterType));
     }
 
-    private bool ExposesArrayReceiverElement(IOperation receiver, IArrayElementReferenceOperation access, ITypeSymbol? filterType,
-        HashSet<IOperation>? visitedChoices = null)
+    private bool ExposesIndexedReceiverElement(IOperation receiver, IOperation access, ITypeSymbol? filterType,
+        Func<IOperation, bool> exposesSource, HashSet<IOperation>? visitedChoices = null)
     {
         var (resolved, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(receiver));
         if (unknownContents)
@@ -52,10 +61,10 @@ internal sealed partial class DomainCollectionProtection
         {
             visitedChoices ??= [];
             return visitedChoices.Add(source) && ReadValueAlternatives(source, ReadProjectionConstant)
-                .Any(value => ExposesArrayReceiverElement(value, access, filterType, visitedChoices));
+                .Any(value => ExposesIndexedReceiverElement(value, access, filterType, exposesSource, visitedChoices));
         }
 
-        return ExposesArraySourceElement(source, access, filterType);
+        return exposesSource(source);
     }
 
     private bool ExposesArraySourceElement(IOperation source, IArrayElementReferenceOperation access, ITypeSymbol? filterType)

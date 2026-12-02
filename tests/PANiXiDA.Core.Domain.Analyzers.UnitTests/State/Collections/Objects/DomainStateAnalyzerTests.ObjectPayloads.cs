@@ -4,6 +4,28 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Record properties follow explicit object and copy initializers")]
+    [InlineData("new InitializedPayload { Value = _items }.Value", true)]
+    [InlineData("new InitializedPayload { Value = _items.AsReadOnly() }.Value", false)]
+    [InlineData("(new InitializedPayload() with { Value = _items }).Value", true)]
+    [InlineData("(new InitializedPayload { Value = _items } with { Value = 1 }).Value", false)]
+    [InlineData("(new InitializedPayload { Value = _items } with { Other = 1 }).Value", true)]
+    [InlineData("new InitializedPayload().Value", false)]
+    [InlineData("new InitializedPayload()[1]", false)]
+    public Task Analyze_Should_ReadExplicitlyInitializedRecordProperties(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get() => {{expression}};
+
+            public sealed record InitializedPayload
+            {
+                public object Value { get; init; } = null!;
+                public int Other { get; init; }
+                public object this[int index] => index;
+            }
+            """, reports);
+    }
+
     [Theory(DisplayName = "Anonymous member reads inspect the selected receiver alternatives")]
     [InlineData("var payload = choose ? new { Value = (object)_items } : new { Value = (object)1 }; return payload.Value;", true)]
     [InlineData("var payload = choose ? new { Value = (object)_items.AsReadOnly() } : new { Value = (object)1 }; return payload.Value;", false)]

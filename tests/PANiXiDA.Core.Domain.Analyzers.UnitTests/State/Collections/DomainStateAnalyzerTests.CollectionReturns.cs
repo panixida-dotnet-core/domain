@@ -2,6 +2,21 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Indexed list returns follow stable local receivers and selected elements")]
+    [InlineData("var values = new List<object> { _items, 1 }; return values[1];", false)]
+    [InlineData("var values = new List<object> { _items, 1 }; return values[0];", true)]
+    [InlineData("var values = new List<object> { _items, 1 }; var alias = values; return alias[1];", false)]
+    [InlineData("List<object> values = [_items, 1]; return values[1];", false)]
+    [InlineData("var values = new List<object> { _items, 1 }; values[1] = _items; return values[1];", true)]
+    [InlineData("var values = choose ? new List<object> { _items, 1 } : new List<object> { 2, 3 }; return values[1];", false)]
+    [InlineData("var values = choose ? new List<object> { 1, 2 } : new List<object> { 3, _items }; return values[1];", true)]
+    public Task Analyze_Should_FollowOrdinaryListElements(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose) { {{body}} }
+            """, reports);
+    }
+
     [Theory(DisplayName = "Returns follow stable collection locals in ordinary methods")]
     [InlineData("public IReadOnlyCollection<Id> Get() { IReadOnlyCollection<Id> result = _items.AsReadOnly(); return result; }", false)]
     [InlineData("public IReadOnlyCollection<Id> Get() { IReadOnlyCollection<Id> result = _items; return result; }", true)]
