@@ -84,7 +84,7 @@ internal sealed partial class DomainCollectionProtection
 
     private IOperation? ReadAnonymousMember(IOperation receiver, IPropertySymbol member)
     {
-        return ResolveProjectionSource(receiver) switch
+        return ResolveStableMethodLocal(ResolveProjectionSource(receiver)) switch
         {
             IAnonymousObjectCreationOperation creation => ReadAssignedProperty(creation.Initializers, member),
             IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member)

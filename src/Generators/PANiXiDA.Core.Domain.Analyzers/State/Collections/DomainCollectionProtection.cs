@@ -11,6 +11,22 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
 {
+    private sealed class ImmutableSetComparer<T> : IEqualityComparer<ImmutableHashSet<T>> where T : notnull
+    {
+        public bool Equals(ImmutableHashSet<T>? first, ImmutableHashSet<T>? second) => first!.SetEquals(second!);
+
+        public int GetHashCode(ImmutableHashSet<T> values)
+        {
+            var hash = values.Count;
+            foreach (var value in values)
+            {
+                hash ^= values.KeyComparer.GetHashCode(value);
+            }
+
+            return hash;
+        }
+    }
+
     private const string Reverse = nameof(Enumerable.Reverse);
     private const string AddRange = nameof(ImmutableDictionary<,>.AddRange);
     private const string SetItem = nameof(ImmutableList<>.SetItem);

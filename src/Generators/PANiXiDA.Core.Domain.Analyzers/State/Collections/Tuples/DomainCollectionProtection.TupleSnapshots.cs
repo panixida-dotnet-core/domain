@@ -24,7 +24,7 @@ internal sealed partial class DomainCollectionProtection
 
         public int GetWriteContext(ImmutableHashSet<IOperation> assignments)
         {
-            writeContexts ??= new(new TupleAssignmentSetComparer());
+            writeContexts ??= new(new ImmutableSetComparer<IOperation>());
             if (!writeContexts.TryGetValue(assignments, out var context))
             {
                 context = writeContexts.Count + 1;
@@ -32,22 +32,6 @@ internal sealed partial class DomainCollectionProtection
             }
 
             return context;
-        }
-    }
-
-    private sealed class TupleAssignmentSetComparer : IEqualityComparer<ImmutableHashSet<IOperation>>
-    {
-        public bool Equals(ImmutableHashSet<IOperation>? first, ImmutableHashSet<IOperation>? second) => first!.SetEquals(second!);
-
-        public int GetHashCode(ImmutableHashSet<IOperation> assignments)
-        {
-            var hash = assignments.Count;
-            foreach (var assignment in assignments)
-            {
-                hash ^= assignments.KeyComparer.GetHashCode(assignment);
-            }
-
-            return hash;
         }
     }
 

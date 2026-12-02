@@ -313,7 +313,7 @@ internal sealed partial class DomainCollectionProtection
 
         if (keys)
         {
-            return ReadDictionaryViewOutputs(inputs, additions, keySelector);
+            return ReadDictionaryViewOutputs(property, inputs, additions, keySelector);
         }
 
         var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
@@ -323,16 +323,16 @@ internal sealed partial class DomainCollectionProtection
             return inputs;
         }
 
-        return ReadDictionaryViewOutputs(inputs, additions, ReadProjectionSelector(argument.Value));
+        return ReadDictionaryViewOutputs(property, inputs, additions, ReadProjectionSelector(argument.Value));
     }
 
-    private List<ProjectionInput>? ReadDictionaryViewOutputs(List<ProjectionInput> inputs, List<ProjectionInput> additions,
-        ProjectionSelector? selector)
+    private List<ProjectionInput>? ReadDictionaryViewOutputs(IPropertyReferenceOperation property, List<ProjectionInput> inputs,
+        List<ProjectionInput> additions, ProjectionSelector? selector)
     {
         var outputs = selector is null ? null : ReadSelectorInputs(inputs, selector, requireExact: false);
         if (outputs is null)
         {
-            return additions.Count == 0 ? null : additions;
+            return additions.Count == 0 ? null : [.. additions, CreateProjectionInput(property)];
         }
 
         outputs.AddRange(additions);

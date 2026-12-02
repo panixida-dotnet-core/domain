@@ -11,7 +11,7 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 internal sealed partial class DomainCollectionProtection
 {
     private bool ExposesCopy(IWithOperation copy, ImmutableHashSet<ISymbol> replaced,
-        Dictionary<(IOperation Operation, ImmutableHashSet<ISymbol> Replaced), bool>? exposures = null)
+        Dictionary<IOperation, Dictionary<ImmutableHashSet<ISymbol>, bool>>? exposures = null)
     {
         var type = copy.Type!;
         if (ExposesInitializer(copy.Initializer, replaced)
@@ -24,11 +24,16 @@ internal sealed partial class DomainCollectionProtection
     }
 
     private bool ExposesCopiedInitializer(IOperation operation, ImmutableHashSet<ISymbol> replaced,
-        Dictionary<(IOperation Operation, ImmutableHashSet<ISymbol> Replaced), bool> exposures)
+        Dictionary<IOperation, Dictionary<ImmutableHashSet<ISymbol>, bool>> exposures)
     {
         operation = ResolveStableMethodLocal(ResolveProjectionSource(operation));
-        var key = (operation, replaced);
-        if (exposures.TryGetValue(key, out var cached))
+        if (!exposures.TryGetValue(operation, out var results))
+        {
+            results = new(new ImmutableSetComparer<ISymbol>());
+            exposures.Add(operation, results);
+        }
+
+        if (results.TryGetValue(replaced, out var cached))
         {
             return cached;
         }
@@ -47,7 +52,7 @@ internal sealed partial class DomainCollectionProtection
             _ => operation.Type is { IsRecord: true } type
                 && HasUnprotectedType(type) && HasUnknownRecordMembers(type, [], replaced)
         };
-        exposures[key] = exposes;
+        results[replaced] = exposes;
         return exposes;
     }
 

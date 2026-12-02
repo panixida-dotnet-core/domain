@@ -2,6 +2,20 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Dictionary value projections preserve original values and additions beyond the input limit")]
+    [InlineData("_items", "1", true)]
+    [InlineData("1", "_items", true)]
+    [InlineData("1", "2", false)]
+    public Task Analyze_Should_PreserveDictionaryValuesBeyondProjectionLimit(string original, string added, bool reports)
+    {
+        string keys = string.Join(", ", Enumerable.Range(0, 65));
+        return CheckReturnedCollectionAsync($$"""
+            public ImmutableArray<object> Get() => new[] { {{keys}} }
+                .ToImmutableDictionary(key => key, _ => (object){{original}})
+                .Add(100, {{added}}).Values.Select(value => value).ToImmutableArray();
+            """, reports);
+    }
+
     [Theory(DisplayName = "Dictionary projections preserve exposure of selected keys and values")]
     [InlineData("public object Get() => new[] { 0 }.ToImmutableDictionary(key => key, _ => (object)1).Clear().Add(0, _items).Add(1, 1)[1];", false)]
     [InlineData("public object Get() => _items.ToImmutableDictionary(id => id, id => id);", false)]
