@@ -26,6 +26,11 @@ internal sealed partial class DomainCollectionProtection
         return (root, path);
     }
 
+    private static bool IsTupleAliasBinding(IOperation target, IOperation scope) =>
+        target.Parent is ISimpleAssignmentOperation { IsRef: true }
+        || target.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } alias }
+            && IsStableTupleAlias(alias.Symbol, scope);
+
     private static bool IsStableTupleAlias(ILocalSymbol alias, IOperation scope) =>
         !scope.Descendants().OfType<ISimpleAssignmentOperation>().Any(assignment => assignment.IsRef
             && SymbolEqualityComparer.Default.Equals(ReadReferenceSymbol(assignment.Target), alias));

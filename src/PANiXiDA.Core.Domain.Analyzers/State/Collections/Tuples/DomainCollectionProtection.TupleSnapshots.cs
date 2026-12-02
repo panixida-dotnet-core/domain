@@ -357,9 +357,7 @@ internal sealed partial class DomainCollectionProtection
             }
 
             path = prefix.AddRange(path);
-            if (target.Parent is ISimpleAssignmentOperation { IsRef: true }
-                || target.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } alias }
-                && IsStableTupleAlias(alias.Symbol, scope))
+            if (IsTupleAliasBinding(target, scope))
             {
                 continue;
             }
