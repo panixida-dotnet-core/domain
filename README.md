@@ -64,12 +64,14 @@ project declaring generated types. Declare the type and any containing types as
 `partial`; file-local types are not supported. Constructors, factories, and
 validation are written manually.
 
-With project references, also reference the generator project as an analyzer with
-`OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` as an
+analyzer with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+Add the same reference to `PANiXiDA.Core.Domain.Analyzers` for diagnostics.
 
 ## Diagnostics
 
-Reference the package directly in each project you want to analyze. The following
+Reference the package directly in each project you want to analyze. It includes
+the `SourceGenerators`, `Analyzers`, and `CodeFixes` assemblies. The following
 fixes support Fix All in Solution.
 
 - `PDOMAIN101`, `PDOMAIN201`, `PDOMAIN301` add required `partial` modifiers.
@@ -341,10 +343,10 @@ dotnet restore
 
 ### Format
 
-Build the source generator before formatting to resolve generated members.
+Build the solution before formatting so generated members are available.
 
 ```bash
-dotnet build src/PANiXiDA.Core.Domain.Generators/PANiXiDA.Core.Domain.Generators.csproj --no-restore
+dotnet build --no-restore
 dotnet format
 ```
 
@@ -360,10 +362,17 @@ dotnet build --configuration Release
 dotnet test --configuration Release
 ```
 
+The Enumeration, strongly typed ID, and value object generators each have a
+test project with a folder matching the generator's source folder. The analyzer,
+code fix, and runtime suites also have their own projects.
+
 ### Test with Coverage
 
+To collect coverage for one suite, run its project directly. CI collects and
+combines reports from all suites.
+
 ```bash
-dotnet test --configuration Release --coverage --coverage-output-format xml --coverage-output coverage.xml --results-directory TestResults
+dotnet test --project tests/PANiXiDA.Core.Domain.Analyzers.UnitTests --configuration Release --coverage --coverage-output-format xml --coverage-output coverage.xml --results-directory TestResults
 ```
 
 ### Pack
@@ -383,9 +392,16 @@ Quality Gate succeeds.
 ```text
 .
 |-- src/
-|   |-- PANiXiDA.Core.Domain.Generators/
+|   |-- PANiXiDA.Core.Domain.Analyzers/
+|   |-- PANiXiDA.Core.Domain.CodeFixes/
+|   |-- PANiXiDA.Core.Domain.SourceGenerators/
 |   `-- PANiXiDA.Core.Domain/
 |-- tests/
+|   |-- PANiXiDA.Core.Domain.Analyzers.UnitTests/
+|   |-- PANiXiDA.Core.Domain.CodeFixes.UnitTests/
+|   |-- PANiXiDA.Core.Domain.SourceGenerators.Enumerations.UnitTests/
+|   |-- PANiXiDA.Core.Domain.SourceGenerators.Identifiers.UnitTests/
+|   |-- PANiXiDA.Core.Domain.SourceGenerators.ValueObjects.UnitTests/
 |   `-- PANiXiDA.Core.Domain.UnitTests/
 |-- Directory.Build.props
 |-- Directory.Build.targets

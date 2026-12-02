@@ -1,0 +1,169 @@
+using System.Collections.Immutable;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace PANiXiDA.Core.Domain.Generators.State;
+
+internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
+{
+    private const string Reverse = nameof(Enumerable.Reverse);
+    private const string AddRange = nameof(ImmutableDictionary<,>.AddRange);
+    private const string SetItem = nameof(ImmutableList<>.SetItem);
+    private const string SetItems = nameof(ImmutableDictionary<,>.SetItems);
+    private const string Replace = nameof(ImmutableList<>.Replace);
+    private const string Remove = nameof(ImmutableList<>.Remove);
+    private const string RemoveRange = nameof(ImmutableList<>.RemoveRange);
+    private const string GetRange = nameof(ImmutableList<>.GetRange);
+    private const string Slice = nameof(ReadOnlySpan<>.Slice);
+    private const string TupleRest = "Rest";
+    private const int TupleRestOrdinal = 7;
+
+    private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
+    private static readonly ImmutableDictionary<ISymbol, ProjectionInput> NoProjectionInputs =
+        ImmutableDictionary.Create<ISymbol, ProjectionInput>(SymbolEqualityComparer.Default);
+    private static readonly HashSet<BoundConstant> NoExcludedDictionaryKeys = [];
+    private static readonly ImmutableArray<string> ReferenceTupleMemberNames =
+        ["Item1", "Item2", "Item3", "Item4", "Item5", "Item6", "Item7", "Rest"];
+
+    private static readonly HashSet<string> ImmutableMethodsRetainingElements = new(StringComparer.Ordinal)
+    {
+        "Add", AddRange, "Insert", "InsertRange", "Enqueue", "Push", "Union", "Sort", Reverse,
+        "WithComparer", "WithComparers"
+    };
+
+    private static readonly HashSet<string> ImmutableRemovingMethods = new(StringComparer.Ordinal)
+    {
+        Remove, "RemoveAll", "RemoveAt", RemoveRange, "RemoveWhere", "Except", "Intersect", "Dequeue", "Pop"
+    };
+
+    private static readonly HashSet<string> IndexedImmutableUpdates = new(StringComparer.Ordinal)
+    {
+        "Add", "Push", "Enqueue", "Pop", "Dequeue", SetItem, Replace, GetRange, Slice
+    };
+
+    private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs = NoProjectionInputs;
+    private readonly ImmutableHashSet<IOperation> activeIndexedAssignments = [];
+
+    private DomainCollectionProtection(DomainStateTypes types, ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs,
+        ImmutableHashSet<IOperation> activeIndexedAssignments)
+        : this(types)
+    {
+        this.projectedInputs = projectedInputs;
+        this.activeIndexedAssignments = activeIndexedAssignments;
+    }
+
+    internal bool ExposesUnprotectedCollection(IOperation operation)
+    {
+        operation = ResolveSelectorLocal(ResolveConditionalAccess(operation));
+        if (operation.ConstantValue is { HasValue: true, Value: null })
+        {
+            return false;
+        }
+
+        if (GetKnownTaskResult(operation) is { } result)
+        {
+            return ExposesUnprotectedCollection(result);
+        }
+
+        if (IsKnownEmpty(operation))
+        {
+            return types.ContainsMutableCollection(operation.Type!);
+        }
+
+        return operation switch
+        {
+            IConversionOperation conversion => ExposesThroughConversion(conversion),
+            ISimpleAssignmentOperation assignment => ExposesUnprotectedCollection(assignment.Value),
+            ICoalesceAssignmentOperation assignment => ExposesCoalescingAssignment(assignment, filterType: null),
+            IConditionalOperation conditional => ExposesUnprotectedCollection(conditional.WhenTrue)
+                || ExposesUnprotectedCollection(conditional.WhenFalse!),
+            ICoalesceOperation coalesce => ExposesUnprotectedCollection(coalesce.Value)
+                || ExposesUnprotectedCollection(coalesce.WhenNull),
+            ISwitchExpressionOperation switchExpression => switchExpression.Arms.Any(arm =>
+                ExposesUnprotectedCollection(arm.Value)),
+            ITupleOperation tuple => tuple.Elements.Any(ExposesUnprotectedCollection),
+            IAwaitOperation awaited => HasUnprotectedType(awaited.Type) || ExposesUnprotectedCollection(awaited.Operation),
+            IInvocationOperation invocation => ExposesInvocation(invocation),
+            IArrayElementReferenceOperation element => ExposesArrayElement(element),
+            IParameterReferenceOperation reference => ExposesParameter(reference),
+            ILocalReferenceOperation local => ExposesSelectorTuple(local) ?? HasUnprotectedType(local.Type),
+            IFieldReferenceOperation field => ExposesField(field),
+            IPropertyReferenceOperation property => ExposesProperty(property),
+            IObjectCreationOperation creation => ExposesCreation(creation, NoReplacedMembers),
+            IAnonymousObjectCreationOperation anonymous => ExposesAnonymousInitializer(anonymous, NoReplacedMembers),
+            IWithOperation copy => ExposesCopy(copy, NoReplacedMembers),
+            ICollectionExpressionOperation collection => ExposesCollectionExpression(collection),
+            _ => HasUnprotectedType(operation.Type)
+        };
+    }
+
+    private bool ExposesParameter(IParameterReferenceOperation reference)
+    {
+        return ExposesSelectorTuple(reference) ?? ExposesParameterInput(reference);
+    }
+
+    private bool ExposesParameterInput(IParameterReferenceOperation reference)
+    {
+        var input = projectedInputs.GetValueOrDefault(reference.Parameter);
+        return input?.ExposesCollection() == true || (input?.IsExact != true && HasUnprotectedType(reference.Type));
+    }
+
+    private bool ExposesField(IFieldReferenceOperation field)
+    {
+        if (ExposesSelectorTuple(field) is { } exposes)
+        {
+            return exposes;
+        }
+
+        if (ReadTupleElement(field) is not { } value)
+        {
+            return HasUnprotectedType(field.Type);
+        }
+
+        var target = GetTupleProjectionType(field);
+        if (!SymbolEqualityComparer.Default.Equals(value.Type, target))
+        {
+            var conversion = value.SemanticModel!.ClassifyConversion((ExpressionSyntax)value.Syntax, target, isExplicitInSource: true);
+            return ExposesConvertedValue(value, target, conversion.MethodSymbol);
+        }
+
+        return ExposesUnprotectedCollection(value);
+    }
+
+    private bool ExposesCollectionExpression(ICollectionExpressionOperation collection)
+    {
+        if (collection.Type is INamedTypeSymbol type && types.IsImmutableCollectionType(type))
+        {
+            return types.ContainsMutableCollection(type) || collection.Elements.Any(ExposesCopiedElement);
+        }
+
+        return HasUnprotectedType(collection.Type) || collection.Elements.Any(ExposesElement);
+    }
+
+    private static ICollectionExpressionOperation? GetCollectionExpression(IOperation? operation)
+    {
+        return (operation is IConversionOperation { OperatorMethod: null } conversion ? conversion.Operand : operation)
+            as ICollectionExpressionOperation;
+    }
+
+    private static IOperation GetArgument(IInvocationOperation invocation, int ordinal)
+    {
+        return invocation.Arguments.First(argument => argument.Parameter!.Ordinal == ordinal).Value;
+    }
+
+    private bool ExposesCollectionArgument(IArgumentOperation argument)
+    {
+        var parameterType = argument.Parameter!.OriginalDefinition.Type;
+        return parameterType.TypeKind != TypeKind.TypeParameter && types.IsCollection(parameterType)
+            ? ExposesCopiedElements(argument.Value)
+            : ExposesUnprotectedCollection(argument.Value);
+    }
+
+    private bool HasUnprotectedType(ITypeSymbol? type)
+    {
+        return type is not null && types.ContainsUnprotectedCollection(type);
+    }
+}

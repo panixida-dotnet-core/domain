@@ -1,0 +1,216 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace PANiXiDA.Core.Domain.Generators.State;
+
+internal sealed partial class DomainCollectionProtection
+{
+    private bool ExposesCopiedElements(IOperation source)
+    {
+        if (ExposesCopiedIndexedElements(source) is { } exposesIndexed)
+        {
+            return exposesIndexed;
+        }
+
+        source = ResolveProjectionSource(source);
+        if (IsKnownEmpty(source))
+        {
+            return false;
+        }
+
+        if (GetCollectionExpression(source) is { } literal)
+        {
+            return literal.Elements.Any(ExposesCopiedElement);
+        }
+
+        if (source is IConversionOperation { IsImplicit: true } conversion && PreservesCollectionElements(conversion))
+        {
+            return ExposesCopiedElements(conversion.Operand);
+        }
+
+        if (source is IPropertyReferenceOperation property && ExposesPropertyElements(property) is bool exposes)
+        {
+            return exposes;
+        }
+
+        return source switch
+        {
+            IParameterReferenceOperation parameter when ReadPossibleProjectionSource(parameter) is { } possible =>
+                ExposesCopiedElements(possible) || ExposesCollectionElements(parameter),
+            IConditionalOperation conditional => ExposesCopiedElements(conditional.WhenTrue)
+                || ExposesCopiedElements(conditional.WhenFalse!),
+            ICoalesceOperation coalesce => ExposesCopiedElements(coalesce.Value) || ExposesCopiedElements(coalesce.WhenNull),
+            ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedElements(arm.Value)),
+            IArrayCreationOperation { Initializer: { } initializer } =>
+                ReadArrayElements(initializer).Any(ExposesUnprotectedCollection),
+            IObjectCreationOperation { Type: { } type } creation when types.RetainsConstructorElements(type) =>
+                ExposesCopiedConstructorElements(creation),
+            IInvocationOperation invocation => ExposesCopiedInvocationElements(invocation),
+            _ => ExposesCollectionElements(source)
+        };
+    }
+
+    private bool ExposesCopiedInvocationElements(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        if (types.IsEmptySequenceFactory(method))
+        {
+            return false;
+        }
+
+        if (types.IsEnumerableRepeat(method))
+        {
+            return ExposesRepeatedElements(invocation, ExposesUnprotectedCollection);
+        }
+
+        if (types.IsEnumerableProjection(method))
+        {
+            return ExposesProjectedElements(invocation);
+        }
+
+        if (types.IsEnumerableElementAddition(method))
+        {
+            return ExposesAddedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);
+        }
+
+        if (types.IsEnumerableWhere(method))
+        {
+            return ReadConstantPredicate(GetArgument(invocation, 1)) != false && ExposesCopiedElements(GetArgument(invocation, 0));
+        }
+
+        if (types.IsEnumerableElementPreserving(method))
+        {
+            return ExposesPreservedElements(invocation);
+        }
+
+        if (types.IsEnumerableSelection(method))
+        {
+            return ExposesSelectedElements(invocation);
+        }
+
+        if (IsCollectionCopy(method))
+        {
+            return ExposesCopiedElements(GetCollectionCopySource(invocation));
+        }
+
+        if (IsMemorySlice(method))
+        {
+            return ExposesSliceElements(invocation);
+        }
+
+        if (types.IsMemoryProjection(method))
+        {
+            return ExposesMemoryProjectionElements(invocation);
+        }
+
+        return (invocation.Type is INamedTypeSymbol result && types.IsImmutableCollectionType(result))
+            || IsReadOnlyWrapperFactory(method) || types.IsImmutableCollectionCopy(method)
+                ? ExposesInvocation(invocation)
+                : ExposesCollectionElements(invocation);
+    }
+
+    private bool ExposesCopiedConstructorElements(IObjectCreationOperation creation)
+    {
+        if (creation.Type is { } type && types.IsMemoryView(type) && ReadMemoryElements(creation) is { } elements)
+        {
+            return elements.Any(ExposesUnprotectedCollection);
+        }
+
+        return ExposesInitializer(creation.Initializer) || creation.Arguments.Any(argument =>
+            argument.Parameter is { Type: var parameter } && types.IsCollection(parameter) && ExposesCopiedElements(argument.Value));
+    }
+
+    private bool ExposesCopiedElement(IOperation element)
+    {
+        return element is ISpreadOperation spread
+            ? ExposesCopiedElements(spread.Operand)
+            : ExposesUnprotectedCollection(element);
+    }
+
+    private bool ExposesInvocationElements(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        if (types.IsEnumerableRepeat(method))
+        {
+            return ExposesRepeatedElements(invocation, ExposesUnprotectedCollection);
+        }
+
+        if (types.IsEnumerableProjection(method))
+        {
+            return ExposesProjectedElements(invocation);
+        }
+
+        if (types.IsEnumerableElementAddition(method))
+        {
+            return ExposesAddedElements(invocation, ExposesCopiedElements, ExposesUnprotectedCollection);
+        }
+
+        if (types.IsEnumerableElementPreserving(method))
+        {
+            return ExposesPreservedElements(invocation);
+        }
+
+        if (types.IsEnumerableSelection(method))
+        {
+            return ExposesSelectedElements(invocation);
+        }
+
+        if (IsMemorySlice(method))
+        {
+            return ExposesSliceElements(invocation);
+        }
+
+        if (IsCollectionCopy(method))
+        {
+            return ExposesCopiedElements(GetCollectionCopySource(invocation));
+        }
+
+        if (types.IsMemoryProjection(method))
+        {
+            return ExposesMemoryProjectionElements(invocation);
+        }
+
+        return types.IsProtectedCollectionType(method.ReturnType) && ExposesInvocation(invocation);
+    }
+
+    private bool IsCollectionCopy(IMethodSymbol method)
+    {
+        return types.IsEnumerableCopy(method)
+            || method.Name == "ToArray" && types.RetainsConstructorElements(method.ContainingType);
+    }
+
+    private static IOperation GetCollectionCopySource(IInvocationOperation invocation)
+    {
+        return invocation.Instance ?? GetArgument(invocation, 0);
+    }
+
+    private List<IOperation>? ReadCollectionCopy(IInvocationOperation invocation)
+    {
+        var source = GetCollectionCopySource(invocation);
+        return source.Type is { } type && types.IsMemoryView(type)
+            ? ReadMemoryElements(source)
+            : ReadListElements(source);
+    }
+
+    private bool? ExposesPropertyElements(IPropertyReferenceOperation property)
+    {
+        if (IsMemorySpan(property))
+        {
+            return ExposesCopiedElements(property.Instance!);
+        }
+
+        return ReadDictionaryView(property)?.Any(ExposesUnprotectedCollection) ?? ExposesProjectedDictionaryView(property);
+    }
+
+    private bool IsMemorySpan(IPropertyReferenceOperation property)
+    {
+        return property.Property.Name == "Span" && types.IsMemoryView(property.Property.ContainingType);
+    }
+
+    private bool ExposesElement(IOperation element)
+    {
+        return element is ISpreadOperation spread
+            ? ExposesCollectionElements(spread.Operand)
+            : ExposesUnprotectedCollection(element);
+    }
+}
