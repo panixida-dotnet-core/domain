@@ -27,4 +27,25 @@ public sealed partial class DomainStateAnalyzerTests
     {
         return CheckReturnedCollectionAsync(member, reports);
     }
+
+    [Theory(DisplayName = "Repeated conditional ref bindings reuse the same tuple storage")]
+    [InlineData("_items", true)]
+    [InlineData("1", false)]
+    public Task Analyze_Should_ReuseStorageAcrossConditionalRefBindings(string payload, bool reports)
+    {
+        const int aliasCount = 36;
+        var aliases = string.Join(Environment.NewLine, Enumerable.Range(1, aliasCount).Select(index =>
+            $"ref var alias{index} = ref (choose ? ref alias{index - 1} : ref alias{index - 1});"));
+        var member = $$"""
+            public void Get(bool choose, out object item)
+            {
+                var pair = ((object){{payload}}, 0);
+                ref var alias0 = ref pair;
+                {{aliases}}
+                (item, _) = alias{{aliasCount}};
+            }
+            """;
+
+        return CheckReturnedCollectionAsync(member, reports);
+    }
 }

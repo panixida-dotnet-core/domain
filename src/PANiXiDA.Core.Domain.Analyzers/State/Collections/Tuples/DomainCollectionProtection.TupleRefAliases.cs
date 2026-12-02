@@ -7,8 +7,15 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
-    private static IEnumerable<(IOperation Root, ImmutableArray<string> Path)> ReadTupleStoragePaths(
-        IOperation value, ImmutableArray<string> componentPath, TupleSnapshots snapshots, HashSet<IOperation>? resolving = null)
+    private sealed class TupleAliasResolution
+    {
+        public HashSet<IOperation> ActiveReferences { get; } = [];
+
+        public int CyclesEncountered { get; set; }
+    }
+
+    private static (IOperation Root, ImmutableArray<string> Path)[] ReadTupleStoragePaths(
+        IOperation value, ImmutableArray<string> componentPath, TupleSnapshots snapshots, TupleAliasResolution? resolution = null)
     {
         var (root, path) = ReadTupleMemberPath(value);
         path = path.AddRange(componentPath);
@@ -17,17 +24,32 @@ internal sealed partial class DomainCollectionProtection
             return [(root, path)];
         }
 
-        resolving ??= [];
-        if (!resolving.Add(alias))
+        var key = (alias, string.Join(".", path));
+        if (snapshots.AliasStorage.TryGetValue(key, out var cached))
         {
+            return cached;
+        }
+
+        resolution ??= new TupleAliasResolution();
+        if (!resolution.ActiveReferences.Add(alias))
+        {
+            resolution.CyclesEncountered++;
             return [(root, path)];
         }
 
+        var previousCycles = resolution.CyclesEncountered;
         var resolved = ReadReachingAliasValues(alias, snapshots).SelectMany(value => ReadValueAlternatives(value, readConstant: null))
-            .SelectMany(value => ReadTupleStoragePaths(value, path, snapshots, resolving))
+            .SelectMany(value => ReadTupleStoragePaths(value, path, snapshots, resolution))
             .GroupBy(storage => (ReadReferenceSymbol(storage.Root), string.Join(".", storage.Path))).Select(group => group.First()).ToArray();
-        resolving.Remove(alias);
-        return resolved.Length == 0 ? [(root, path)] : resolved;
+        resolution.ActiveReferences.Remove(alias);
+
+        var storage = resolved.Length == 0 ? [(root, path)] : resolved;
+        if (resolution.CyclesEncountered == previousCycles)
+        {
+            snapshots.AliasStorage.Add(key, storage);
+        }
+
+        return storage;
     }
 
     private static IEnumerable<IOperation> ReadReachingAliasValues(ILocalReferenceOperation alias, TupleSnapshots snapshots)
@@ -47,7 +69,7 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var flow = owner is IAnonymousFunctionOperation selector ? ReadTupleSelectorFlow(selector, snapshots) : ReadTupleLocalFlow(owner, snapshots);
-        var bindings = assignments.Select(assignment => (Position: (IOperation)assignment, Value: assignment.Value))
+        var bindings = assignments.Select(assignment => (Position: (IOperation)assignment, assignment.Value))
             .Prepend((initializer.Parent!, initializer.Value));
 
         return ReadReachingAliasBindings(alias, bindings, flow).Select(binding => binding.Value);
