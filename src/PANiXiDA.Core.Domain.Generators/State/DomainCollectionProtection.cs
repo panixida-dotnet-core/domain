@@ -4997,12 +4997,12 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private static int? ReadRangeBound(ImmutableArray<IArgumentOperation> arguments, int ordinal, int defaultValue)
     {
-        if (arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal) is not { } argument)
+        if (FindArgumentValue(arguments, ordinal) is not { } argument)
         {
             return defaultValue;
         }
 
-        return argument.Value.ConstantValue is { HasValue: true, Value: int value } ? value : null;
+        return argument.ConstantValue is { HasValue: true, Value: int value } ? value : null;
     }
 
     private static bool HasEmptyLength(IInvocationOperation invocation, int lengthOrdinal)

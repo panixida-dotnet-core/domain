@@ -2063,6 +2063,8 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("public ImmutableArray<object> Get() => new[] { false }.SelectMany(include => { include = true; return include ? new[] { 0 } : Array.Empty<int>(); }, (source, item) => (object)_items).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<object> Get() => new[] { 0 }.SelectMany(_ => new[] { false }, (source, item) => { item = true; return item ? (object)_items : 0; }).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<object> Get() => new[] { false }.Select(include => new[] { 0 }.Select(_ => { include = true; return include ? (object)_items : 0; }).ToImmutableArray()).OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<List<Id>> source) => source.Select(value => (object)value).OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get(IEnumerable<int> source) => source.Select(value => (object)value).OfType<object>().ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<object> Get() => new[] { false, true }.SelectMany(include => include ? new[] { 0 } : Array.Empty<int>(), (source, item) => (object)_items).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<object> Get(bool include) => new[] { include }.SelectMany(value => value ? new[] { 0 } : Array.Empty<int>(), (source, item) => (object)_items).ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<object> Get() => new[] { false }.SelectMany(include => include ? new object[] { _items } : Array.Empty<object>()).ToImmutableArray();", false)]
@@ -2362,6 +2364,8 @@ public sealed class DomainStateAnalyzerTests
     [InlineData("Enumerable.Select<int, object>(new[] { 0 }, _ => { return; }).ToImmutableArray()")]
     [InlineData("Enumerable.Select<int, object>(new[] { 0 }, value => { var pair = (0, (object)1); (_, pair.Item2) = new object(); return pair; }).ToImmutableArray()")]
     [InlineData("Enumerable.Select<int, object>(new[] { 0 }, value => { var pair = (0, (object)1); ((_, pair.Item2), _) = (new object(), 0); return pair; }).ToImmutableArray()")]
+    [InlineData("Enumerable.Select<int, object>(new[] { 0 }, value => { var pair = (0, (object)1); dynamic payload = new object(); (_, pair.Item2) = payload; return pair; }).ToImmutableArray()")]
+    [InlineData("Enumerable.Select<int, object>(new[] { 0 }, value => { var pair = (0, (object)1); (_, pair.Item2, _) = new ValueTuple<int, int>(0, 1); return pair; }).ToImmutableArray()")]
     public async Task Analyze_Should_HandleIncompleteExpressions_When_CodeDoesNotCompile(string expression)
     {
         var compilation = CreateCompilation($$"""
