@@ -146,23 +146,24 @@ public sealed partial class DomainStateAnalyzer
             Location location,
             (IOperation Value, ImmutableArray<int> Path)? tupleSource = null)
         {
-            if (info.Nested.IsDefaultOrEmpty)
+            var nested = ReadDeconstructionElements(target, valueType, info);
+            if (nested.IsDefaultOrEmpty)
             {
                 return;
             }
 
             if (value is ITupleOperation tupleValue)
             {
-                for (var index = 0; index < info.Nested.Length; index++)
+                for (var index = 0; index < nested.Length; index++)
                 {
                     var element = tupleValue.Elements[index];
-                    AnalyzeAssignment(context, target.Elements[index], element, element.Type, info.Nested[index], element.Syntax.GetLocation());
+                    AnalyzeAssignment(context, target.Elements[index], element, element.Type, nested[index], element.Syntax.GetLocation());
                 }
 
                 return;
             }
 
-            if (value is ILocalReferenceOperation or IDefaultValueOperation && value.Type!.IsTupleType)
+            if (value is ILocalReferenceOperation or IDefaultValueOperation or IInvocationOperation && value.Type!.IsTupleType)
             {
                 tupleSource = (value, []);
             }
@@ -171,13 +172,23 @@ public sealed partial class DomainStateAnalyzer
                 ? method.Parameters.Select(parameter => parameter.Type)
                 : ((INamedTypeSymbol)valueType!).TupleElements.Select(element => element.Type);
             var position = 0;
-            foreach (var elementType in elementTypes)
+            foreach (var elementType in elementTypes.Take(nested.Length))
             {
                 (IOperation Value, ImmutableArray<int> Path)? field = tupleSource is { } source && info.Method is null
                     ? (source.Value, source.Path.Add(position)) : null;
-                AnalyzeAssignment(context, target.Elements[position], null, elementType, info.Nested[position], location, field);
+                AnalyzeAssignment(context, target.Elements[position], null, elementType, nested[position], location, field);
                 position++;
             }
+        }
+
+        private static ImmutableArray<DeconstructionInfo> ReadDeconstructionElements(ITupleOperation target, ITypeSymbol? source, DeconstructionInfo info)
+        {
+            if (!info.Nested.IsDefaultOrEmpty || source is not INamedTypeSymbol { IsTupleType: true } tuple)
+            {
+                return info.Nested;
+            }
+
+            return [.. Enumerable.Repeat(default(DeconstructionInfo), Math.Min(tuple.TupleElements.Length, target.Elements.Length))];
         }
 
         private void AnalyzeExpression(OperationAnalysisContext context, ISymbol member, IOperation value, bool isReturn = false)

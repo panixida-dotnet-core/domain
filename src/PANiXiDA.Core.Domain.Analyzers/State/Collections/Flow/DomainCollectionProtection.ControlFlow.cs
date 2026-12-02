@@ -18,6 +18,23 @@ internal sealed partial class DomainCollectionProtection
     private static IOperation ResolveSelectorLocal(IOperation value) =>
         value is ILocalReferenceOperation ? ResolveIndexedReceiver(value, requireUnchangedValue: true) : value;
 
+    private static IOperation ResolveStableMethodLocal(IOperation value)
+    {
+        while (value is ILocalReferenceOperation { Local.Type.IsTupleType: false } local && FindEnclosingSelector(local) is null)
+        {
+            var scope = ReadTupleOwner(local);
+            if (ReadLocalInitializer(local, scope) is not { } initializer
+                || !IsStableIndexedAlias(local.Local, scope, requireUnchangedValue: true))
+            {
+                break;
+            }
+
+            value = initializer.Value;
+        }
+
+        return value;
+    }
+
     private static IOperation ResolveIndexedReceiver(IOperation instance, IAnonymousFunctionOperation? owner = null,
         bool requireUnchangedValue = false)
     {

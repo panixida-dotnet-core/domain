@@ -2,6 +2,19 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Returns follow stable collection locals in ordinary methods")]
+    [InlineData("public IReadOnlyCollection<Id> Get() { IReadOnlyCollection<Id> result = _items.AsReadOnly(); return result; }", false)]
+    [InlineData("public IReadOnlyCollection<Id> Get() { IReadOnlyCollection<Id> result = _items; return result; }", true)]
+    [InlineData("public object Get() { IReadOnlyCollection<Id> wrapper = _items.AsReadOnly(); object result = wrapper; return result; }", false)]
+    [InlineData("public object Get() { IReadOnlyCollection<Id> source = _items; object result = source; return result; }", true)]
+    [InlineData("public IReadOnlyCollection<Id> Get() { IReadOnlyCollection<Id> result = _items.AsReadOnly(); result = _items; return result; }", true)]
+    [InlineData("public IReadOnlyCollection<Id> Get() { IReadOnlyCollection<Id> result; result = _items; return result; }", true)]
+    [InlineData("public IReadOnlyCollection<Id> Get() { IReadOnlyCollection<Id> result = _items.AsReadOnly(); Replace(ref result); return result; } private void Replace(ref IReadOnlyCollection<Id> result) => result = _items;", true)]
+    public Task Analyze_Should_FollowStableCollectionLocals_When_ReturningCollections(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Collection returns expose only protected collections")]
     [InlineData("public IReadOnlyCollection<Id> Items => _items;", true)]
     [InlineData("public IReadOnlyCollection<Id> Items => _items.AsReadOnly();", false)]

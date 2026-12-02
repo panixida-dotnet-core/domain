@@ -183,6 +183,11 @@ internal sealed partial class DomainCollectionProtection
             return SelectTuplePath(ReadDefaultTupleFields(defaultTuple, []), path);
         }
 
+        if (root is IInvocationOperation { Type.IsTupleType: true } invocation && types.IsEnumerableElementOperator(invocation.TargetMethod))
+        {
+            return SelectTuplePath(ReadSelectedTuplePayloads(invocation, invocation.Type!, [], snapshots), path);
+        }
+
         if (ReadReferenceSymbol(root) is not { } symbol)
         {
             return null;

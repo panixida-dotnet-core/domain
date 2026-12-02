@@ -4,6 +4,22 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Deconstruction reads payloads selected by an element operator")]
+    [InlineData("public void Get(out object item) { (item, _) = new[] { ((object)_items, 0) }.First(); }", true)]
+    [InlineData("public void Get(out object item) => (item, _) = new[] { ((object)_items, 0) }.First();", true)]
+    [InlineData("public void Get(out object item) => (item, _) = new[] { ((object)_items.AsReadOnly(), 0) }.First();", false)]
+    [InlineData("public void Get(out object item) => (item, _) = new[] { ((object)1, 0), ((object)_items, 1) }.Last();", true)]
+    [InlineData("public void Get(out object item) => (item, _) = new[] { ((object)1, 0), ((object)_items, 1) }.First();", false)]
+    [InlineData("public void Get(out object item) => (_, (item, _)) = new[] { (0, ((object)_items, 1)) }.First();", true)]
+    [InlineData("public void Get(out object? item) => (item, _) = Array.Empty<(List<Id>?, int)>().FirstOrDefault();", false)]
+    [InlineData("public void Get(out object item) => (item, _) = Create(); private (object, int) Create() => (1, 0);", false)]
+    [InlineData("public void Get(out object item) => (item, _) = Create(); private (List<Id>, int) Create() => (_items, 0);", true)]
+    [InlineData("public object Get() => new[] { ((object)_items, 0) }.First().Item1;", true)]
+    public Task Analyze_Should_ReadSelectedTupleFields_When_CheckingCollectionProtection(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Only reaching updates are expanded in a chain of tuple assignments")]
     [InlineData("1", false, false)]
     [InlineData("_items", false, true)]
