@@ -92,6 +92,7 @@ internal sealed partial class DomainCollectionProtection
 
         return operation switch
         {
+            ILocalReferenceOperation local => ExposesLocalCollectionElements(local),
             IConversionOperation conversion when PreservesCollectionElements(conversion) => ExposesCollectionElements(conversion.Operand),
             IConditionalOperation conditional => ExposesCollectionElements(conditional.WhenTrue)
                 || ExposesCollectionElements(conditional.WhenFalse!),
@@ -108,6 +109,12 @@ internal sealed partial class DomainCollectionProtection
                     .Any(argument => types.IsCollection(argument.Parameter!.Type) && ExposesCollectionElements(argument.Value)),
             _ => false
         };
+    }
+
+    private bool ExposesLocalCollectionElements(ILocalReferenceOperation local)
+    {
+        var (source, unknownContents) = ResolveCopiedElementsLocal(local);
+        return unknownContents || source != local && ExposesCopiedElements(source);
     }
 
     private static IOperation ResolveConditionalAccess(IOperation operation)

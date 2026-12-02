@@ -8,7 +8,10 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
-    private bool ExposesProperty(IPropertyReferenceOperation property)
+    private bool ExposesProperty(IPropertyReferenceOperation property) => ExposesKnownProperty(property)
+        ?? (!types.IsDefaultComparer(property.Property) && HasUnprotectedType(property.Type));
+
+    private bool? ExposesKnownProperty(IPropertyReferenceOperation property)
     {
         var values = ReadKnownPropertyValues(property).ToArray();
         if (values.Length != 0)
@@ -26,8 +29,7 @@ internal sealed partial class DomainCollectionProtection
             return types.ContainsMutableCollection(property.Type!) || ExposesCopiedElements(property.Instance!);
         }
 
-        return ExposesProjectedDictionaryView(property)
-            ?? (!types.IsDefaultComparer(property.Property) && HasUnprotectedType(property.Type));
+        return ExposesProjectedDictionaryView(property);
     }
 
     private bool? ExposesIndexedProperty(IPropertyReferenceOperation property)

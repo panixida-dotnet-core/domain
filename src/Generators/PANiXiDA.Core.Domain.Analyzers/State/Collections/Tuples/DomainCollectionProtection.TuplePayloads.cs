@@ -168,6 +168,7 @@ internal sealed partial class DomainCollectionProtection
     private bool IsOpaqueTupleSource(IOperation value) => value switch
     {
         IInvocationOperation invocation => GetKnownTaskResult(invocation) is null && ExposesKnownInvocation(invocation) is null,
+        IPropertyReferenceOperation property => GetKnownTaskResult(property) is null && ExposesKnownProperty(property) is null,
         IParameterReferenceOperation parameter => !projectedInputs.ContainsKey(parameter.Parameter),
         ILocalReferenceOperation or IFieldReferenceOperation { Field.CorrespondingTupleField: null } => true,
         _ => false

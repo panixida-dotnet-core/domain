@@ -2,6 +2,37 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Opaque calls preserve collection elements passed through locals")]
+    [InlineData("var values = new List<object> { _items }; return Copy(values);", true)]
+    [InlineData("var values = new List<object> { _items.AsReadOnly() }; return Copy(values);", false)]
+    [InlineData("var values = new List<object> { 1 }; values.Add(_items); return Copy(values);", true)]
+    [InlineData("var values = new List<object> { _items }; IEnumerable<object> source = values; return Copy(source);", true)]
+    public Task Analyze_Should_Track_OpaqueCollectionArguments(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public ImmutableArray<object> Get() { {{body}} }
+            private static ImmutableArray<object> Copy(IEnumerable<object> source) => source.ToImmutableArray();
+            """, reports);
+    }
+
+    [Fact(DisplayName = "Repeated alternatives in an opaque argument share their collection analysis")]
+    public Task Analyze_Should_ReuseCollectionArgumentResults()
+    {
+        const int alternativeCount = 30;
+        var declarations = Enumerable.Range(1, alternativeCount).Select(index =>
+            $"var values{index} = chooseLeft ? values{index - 1} : values{index - 1};");
+
+        return CheckReturnedCollectionAsync($$"""
+            public ImmutableArray<object> Get(bool chooseLeft)
+            {
+                var values0 = new List<object> { _items.AsReadOnly() };
+                {{string.Join(Environment.NewLine, declarations)}}
+                return Copy(values{{alternativeCount}});
+            }
+            private static ImmutableArray<object> Copy(IEnumerable<object> source) => source.ToImmutableArray();
+            """, reports: false);
+    }
+
     [Theory(DisplayName = "Task result analysis follows stable task and awaiter locals")]
     [InlineData("public object Get() { var pending = Task.FromResult<object>(_items); return pending.Result; }", true)]
     [InlineData("public object Get() { var pending = Task.FromResult<object>(_items.AsReadOnly()); return pending.Result; }", false)]

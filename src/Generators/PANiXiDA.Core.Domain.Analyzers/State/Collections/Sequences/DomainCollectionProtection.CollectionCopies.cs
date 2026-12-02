@@ -20,9 +20,15 @@ internal sealed partial class DomainCollectionProtection
             return exposesIndexed;
         }
 
+        var (resolved, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionSource(source));
+        return unknownContents || ReadExposure(resolved, elementsOnly: true, CheckCopiedElements);
+    }
+
+    private (IOperation Source, bool UnknownContents) ResolveCopiedElementsLocal(IOperation source)
+    {
         var unknownContents = false;
-        source = ResolveStableMethodLocal(ResolveProjectionSource(source), CanFollow);
-        return unknownContents || ReadExposure(source, elementsOnly: true, CheckCopiedElements);
+        var resolved = ResolveStableMethodLocal(source, CanFollow);
+        return (resolved, unknownContents);
 
         bool CanFollow(ILocalReferenceOperation local, IOperation scope)
         {

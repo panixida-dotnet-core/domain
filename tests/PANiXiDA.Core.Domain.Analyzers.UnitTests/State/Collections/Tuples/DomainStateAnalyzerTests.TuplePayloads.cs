@@ -2,6 +2,18 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Tuple snapshots track fields from opaque properties and preserve known property values")]
+    [InlineData("public object Get() { var pair = Pair; pair.Item2 = null; return pair; } private (int, List<Id>?) Pair => (0, _items);", false)]
+    [InlineData("public object Get() { var pair = Pair; pair.Item1 = 1; return pair; } private (int, List<Id>?) Pair => (0, _items);", true)]
+    [InlineData("public object Get() { var pair = Pair; pair.Item2.Item1 = null; return pair; } private (int, (List<Id>?, int)) Pair => (0, (_items, 0));", false)]
+    [InlineData("public object Get() { var pair = new { Pair = (0, (object)_items) }.Pair; pair.Item1 = 1; return pair; }", true)]
+    [InlineData("public object Get() { var pair = Task.FromResult((0, (object)_items)).Result; pair.Item1 = 1; return pair; }", true)]
+    [InlineData("public object Get() { var pair = ((List<Id>?)null, 0); (pair.Item1, pair.Item2) = Task.FromResult((_items, 0)).Result; return pair; }", true)]
+    public Task Analyze_Should_Track_OpaqueTupleProperties(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Collection exposure follows tuple elements")]
     [InlineData("public (object Items, int Count) Get() => (_items, _items.Count);", true)]
     [InlineData("public (object Items, int Count) Get() => (_items.AsReadOnly(), _items.Count);", false)]
