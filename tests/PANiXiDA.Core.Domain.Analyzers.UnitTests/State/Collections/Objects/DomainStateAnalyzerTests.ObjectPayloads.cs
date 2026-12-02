@@ -73,6 +73,14 @@ public sealed partial class DomainStateAnalyzerTests
             """, reports);
     }
 
+    [Theory(DisplayName = "Opaque record alternatives preserve risk through nested reads and type filters")]
+    [InlineData("public IReadOnlyCollection<Id> Get(RecordBox<RecordBox<IReadOnlyCollection<Id>>>? candidate) { var payload = candidate ?? new RecordBox<RecordBox<IReadOnlyCollection<Id>>>(new(_items.AsReadOnly())); return payload.Value.Value; }", true)]
+    [InlineData("public ImmutableArray<object> Get(RecordBox? candidate) { var payload = candidate ?? new RecordBox(1); return new object[] { payload.Value }.OfType<object>().ToImmutableArray(); }", false)]
+    public Task Analyze_Should_ApplyDeclaredTypesToOpaqueRecordMembers(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Fact(DisplayName = "Positional record reads reuse shared alternatives")]
     public Task Analyze_Should_ReusePositionalRecordMemberAlternatives()
     {
