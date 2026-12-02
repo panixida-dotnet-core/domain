@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -19,6 +20,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private const string RemoveRange = nameof(ImmutableList<>.RemoveRange);
     private const string GetRange = nameof(ImmutableList<>.GetRange);
     private const string Slice = nameof(ReadOnlySpan<>.Slice);
+    private const string TupleRest = "Rest";
     private const int TupleRestOrdinal = 7;
 
     private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
@@ -620,11 +622,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             }
 
             var field = type.TupleElements[index];
-            sourcePath.Add(GetTupleFieldName(field));
+            sourcePath.AddRange(GetTupleFieldPath(field));
             sourceType = field.Type;
         }
 
-        return new TupleWrite(path, assignment, target, sourcePath.MoveToImmutable(), sourceType);
+        return new TupleWrite(path, assignment, target, sourcePath.ToImmutable(), sourceType);
     }
 
     private static TupleWrite? ReadUserDeconstructionWrite(IDeconstructionAssignmentOperation assignment, IOperation target,
@@ -662,9 +664,24 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private static (IOperation Root, ImmutableArray<string> Path) ReadTupleMemberPath(IOperation value)
     {
         var fields = new Stack<string>();
-        while (value is IFieldReferenceOperation { Field.CorrespondingTupleField: { } field, Instance: { } receiver })
+        while (value is IFieldReferenceOperation { Instance: { } receiver } reference)
         {
-            fields.Push(field.Name);
+            if (reference.Field.CorrespondingTupleField is { } field)
+            {
+                foreach (var component in GetTupleFieldPath(field).Reverse())
+                {
+                    fields.Push(component);
+                }
+            }
+            else if (reference.Field is { Name: TupleRest, ContainingType.IsTupleType: true })
+            {
+                fields.Push(TupleRest);
+            }
+            else
+            {
+                break;
+            }
+
             value = receiver;
         }
 
@@ -686,7 +703,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (value is ITupleOperation tuple)
         {
             var fields = ((INamedTypeSymbol)tuple.Type!).TupleElements;
-            return tuple.Elements.SelectMany((element, index) => ReadTuplePayloads(element, path.Add(GetTupleFieldName(fields[index])), snapshots));
+            return tuple.Elements.SelectMany((element, index) => ReadTuplePayloads(element, path.AddRange(GetTupleFieldPath(fields[index])), snapshots));
         }
 
         if (value is IObjectCreationOperation { Type: INamedTypeSymbol { IsTupleType: true } tupleType } creation)
@@ -806,7 +823,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         if (type.IsTupleType)
         {
             return ((INamedTypeSymbol)type).TupleElements.SelectMany(field =>
-                ReadTupleFields(value, field.Type, path.Add(GetTupleFieldName(field)), exposes));
+                ReadTupleFields(value, field.Type, path.AddRange(GetTupleFieldPath(field)), exposes));
         }
 
         return [new TuplePayload(path, value, this, exposes(type))];
@@ -818,8 +835,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         while (depth < leaf.Path.Length && source.IsTupleType && target.IsTupleType)
         {
             var name = leaf.Path[depth];
-            source = ((INamedTypeSymbol)source).TupleElements.First(field => GetTupleFieldName(field) == name).Type;
-            target = ((INamedTypeSymbol)target).TupleElements.First(field => GetTupleFieldName(field) == name).Type;
+            source = ReadTuplePathComponentType((INamedTypeSymbol)source, name);
+            target = ReadTuplePathComponentType((INamedTypeSymbol)target, name);
             depth++;
         }
 
@@ -903,8 +920,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         var leading = tupleType.TupleElements.Take(TupleRestOrdinal).SelectMany((field, ordinal) =>
             ReadTupleConstructionField(creation, GetTupleFieldName(field), ordinal, path, snapshots));
-        var rest = ReadTupleInitializerElement(creation, "Rest") ?? FindArgumentValue(creation.Arguments, TupleRestOrdinal);
-        return rest is null ? leading : leading.Concat(ReadTupleRestPayloads(rest, tupleType, path, snapshots));
+        var rest = ReadTupleInitializerElement(creation, TupleRest) ?? FindArgumentValue(creation.Arguments, TupleRestOrdinal);
+        return rest is null ? leading : leading.Concat(ReadTuplePayloads(rest, path.Add(TupleRest), snapshots));
     }
 
     private IEnumerable<TuplePayload> ReadTupleConstructionField(IObjectCreationOperation creation, string name, int ordinal,
@@ -912,24 +929,6 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     {
         var value = ReadTupleInitializerElement(creation, name) ?? FindArgumentValue(creation.Arguments, ordinal);
         return value is null ? [] : ReadTuplePayloads(value, path.Add(name), snapshots);
-    }
-
-    private IEnumerable<TuplePayload> ReadTupleRestPayloads(IOperation rest, INamedTypeSymbol tupleType, ImmutableArray<string> path,
-        TupleSnapshots snapshots)
-    {
-        var fields = ((INamedTypeSymbol)rest.Type!).TupleElements.Select(GetTupleFieldName).ToImmutableArray();
-        return ReadTuplePayloads(rest, [], snapshots).Select(RebasePayload);
-
-        TuplePayload RebasePayload(TuplePayload leaf)
-        {
-            if (leaf.Path.IsEmpty)
-            {
-                return leaf.WithPath(path);
-            }
-
-            var ordinal = TupleRestOrdinal + fields.IndexOf(leaf.Path[0]);
-            return leaf.WithPath(path.Add(GetTupleFieldName(tupleType.TupleElements[ordinal])).AddRange(leaf.Path.RemoveAt(0)));
-        }
     }
 
     private ImmutableArray<IOperation> ReadTupleElements(IOperation value)
@@ -961,6 +960,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             ? conversion
             : null;
     }
+
+    private static ImmutableArray<string> GetTupleFieldPath(IFieldSymbol field)
+    {
+        var name = GetTupleFieldName(field);
+        var index = int.Parse(name.AsSpan("Item".Length), CultureInfo.InvariantCulture) - 1;
+        var item = "Item" + (index % TupleRestOrdinal + 1).ToString(CultureInfo.InvariantCulture);
+        return [.. Enumerable.Repeat(TupleRest, index / TupleRestOrdinal), item];
+    }
+
+    private static ITypeSymbol ReadTuplePathComponentType(INamedTypeSymbol tuple, string name) =>
+        name == TupleRest ? tuple.TypeArguments[TupleRestOrdinal]
+            : tuple.TupleElements.First(field => GetTupleFieldName(field) == name).Type;
 
     private static string GetTupleFieldName(IFieldSymbol field)
     {
