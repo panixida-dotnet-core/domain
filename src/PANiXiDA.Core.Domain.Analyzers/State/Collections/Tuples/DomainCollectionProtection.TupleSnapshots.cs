@@ -12,13 +12,43 @@ internal sealed partial class DomainCollectionProtection
 {
     private sealed class TupleSnapshots
     {
+        private Dictionary<ImmutableHashSet<IOperation>, int>? writeContexts;
+
         public Dictionary<IOperation, TupleSelectorFlow> Flows { get; } = [];
 
         public Dictionary<ILocalReferenceOperation, IOperation[]> AliasBindings { get; } = [];
 
         public Dictionary<(IOperation Read, ISymbol Storage, string Path, ImmutableDictionary<ISymbol, ProjectionInput> Bindings,
-            ImmutableHashSet<IOperation>? ActiveAssignments), TuplePayload[]> Payloads
+            int WriteContext), TuplePayload[]> Payloads
         { get; } = [];
+
+        public int GetWriteContext(ImmutableHashSet<IOperation> assignments)
+        {
+            writeContexts ??= new(new TupleAssignmentSetComparer());
+            if (!writeContexts.TryGetValue(assignments, out var context))
+            {
+                context = writeContexts.Count + 1;
+                writeContexts.Add(assignments, context);
+            }
+
+            return context;
+        }
+    }
+
+    private sealed class TupleAssignmentSetComparer : IEqualityComparer<ImmutableHashSet<IOperation>>
+    {
+        public bool Equals(ImmutableHashSet<IOperation>? first, ImmutableHashSet<IOperation>? second) => first!.SetEquals(second!);
+
+        public int GetHashCode(ImmutableHashSet<IOperation> assignments)
+        {
+            var hash = assignments.Count;
+            foreach (var assignment in assignments)
+            {
+                hash ^= assignments.KeyComparer.GetHashCode(assignment);
+            }
+
+            return hash;
+        }
     }
 
     private readonly struct TupleWrite(ImmutableArray<string> path, IAssignmentOperation assignment,
@@ -239,8 +269,8 @@ internal sealed partial class DomainCollectionProtection
     private TuplePayload[] ReadTupleSnapshot(IOperation read, ISymbol storage, ImmutableArray<string> path, IEnumerable<TuplePayload> initializer,
         List<TupleWrite> writes, TupleSelectorFlow selectorFlow, TupleSnapshots snapshots)
     {
-        var active = selectorFlow.IsAcyclic ? null : activeIndexedAssignments;
-        var key = (read, storage, string.Join(".", path), projectedInputs, active);
+        var writeContext = selectorFlow.IsAcyclic ? 0 : snapshots.GetWriteContext(activeIndexedAssignments);
+        var key = (read, storage, string.Join(".", path), projectedInputs, writeContext);
         if (snapshots.Payloads.TryGetValue(key, out var cached))
         {
             return cached;
@@ -255,10 +285,10 @@ internal sealed partial class DomainCollectionProtection
         var written = writes.Where(write => !activeIndexedAssignments.Contains(write.Assignment)).SelectMany(ReadReachingPayloads);
         var payloads = SelectTuplePath(initialPayloads.Concat(written), path);
         var seen = new HashSet<(string Path, IOperation Value, ImmutableDictionary<ISymbol, ProjectionInput> Bindings, bool? KnownExposure,
-            bool? NonNull, ITypeSymbol? BoxedTupleType, int BoxedTupleDepth, ImmutableHashSet<IOperation>? ActiveAssignments)>();
+            bool? NonNull, ITypeSymbol? BoxedTupleType, int BoxedTupleDepth, int WriteContext)>();
         var snapshot = payloads.Where(leaf => seen.Add((string.Join(".", leaf.Path), leaf.Value, leaf.Analysis.projectedInputs,
             leaf.KnownExposure, leaf.NonNull, leaf.BoxedTupleType, leaf.BoxedTupleDepth,
-            selectorFlow.IsAcyclic ? null : leaf.Analysis.activeIndexedAssignments))).ToArray();
+            selectorFlow.IsAcyclic ? 0 : snapshots.GetWriteContext(leaf.Analysis.activeIndexedAssignments)))).ToArray();
         snapshots.Payloads.Add(key, snapshot);
         return snapshot;
 

@@ -23,6 +23,28 @@ public sealed partial class DomainStateAnalyzerTests
         return CheckReturnedCollectionAsync(member, reports);
     }
 
+    [Theory(DisplayName = "Tuple assignments reuse equivalent write contexts in methods with loops")]
+    [InlineData("value36", false)]
+    [InlineData("((object)_items, value36)", true)]
+    public Task Analyze_Should_ReuseWriteContexts_When_TupleAssignmentsBranch(string result, bool reports)
+    {
+        const int localCount = 36;
+        var locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
+            $"var value{index} = (0, (object)1); value{index} = choose ? value{index - 1} : value{index - 1};"));
+        var member = $$"""
+            public object Get(bool choose, int count)
+            {
+                while (count-- > 0) { }
+                var value0 = (0, (object)1);
+                {{locals}}
+                var result = {{result}};
+                return result;
+            }
+            """;
+
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Collection exposure uses the tuple fields that reach the return")]
     [InlineData("public ImmutableArray<object> Get() => new[] { new[] { KeyValuePair.Create(0, (object)_items), KeyValuePair.Create(1, (object)2) } }.Select(pairs => { var captured = pairs[0].Key; captured = 3; pairs[0] = KeyValuePair.Create(0, (object)1); pairs[1] = KeyValuePair.Create(1, (object)captured); return pairs; }).SelectMany(pairs => pairs).Select(pair => pair.Value).OfType<object>().ToImmutableArray();", false)]
     [InlineData("public ImmutableArray<(int, object)> Get() => new[] { 0 }.Select(_ => { var pair = (0, (object)_items); pair.Item2 = 1; return pair; }).ToImmutableArray();", false)]
