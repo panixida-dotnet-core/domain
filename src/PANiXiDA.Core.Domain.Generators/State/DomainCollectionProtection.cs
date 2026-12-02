@@ -964,7 +964,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private static ImmutableArray<string> GetTupleFieldPath(IFieldSymbol field)
     {
         var name = GetTupleFieldName(field);
-        var index = int.Parse(name.AsSpan("Item".Length), CultureInfo.InvariantCulture) - 1;
+        var index = int.Parse(name.Substring("Item".Length), CultureInfo.InvariantCulture) - 1;
         var item = "Item" + (index % TupleRestOrdinal + 1).ToString(CultureInfo.InvariantCulture);
         return [.. Enumerable.Repeat(TupleRest, index / TupleRestOrdinal), item];
     }
