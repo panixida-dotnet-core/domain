@@ -1,0 +1,33 @@
+name: Domain coverage diagnostics
+on:
+    pull_request:
+permissions:
+    actions: read
+    contents: read
+jobs:
+    missed-branches:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/download-artifact@v8
+              with:
+                  name: test-results-5e42d6412768
+                  run-id: 46784822676
+                  github-token: ${{ github.token }}
+                  path: coverage-input
+            - name: List uncovered production branches
+              run: |
+                  python3 - <<'PY'
+                  from pathlib import Path
+                  import xml.etree.ElementTree as ET
+                  for report in Path("coverage-input").glob("*/coverage.cobertura.xml"):
+                      for node in ET.parse(report).findall(".//class"):
+                          path = node.attrib.get("filename", "")
+                          if "src/" not in path or "/obj/" in path:
+                              continue
+                          for method in node.findall("methods/method"):
+                              for line in method.findall("lines/line"):
+                                  condition = line.attrib.get("condition-coverage", "")
+                                  if line.attrib.get("hits") == "0" or (condition and not condition.startswith("100%")):
+                                      print(path, node.attrib["name"], method.attrib["name"], line.attrib["number"], line.attrib.get("hits"), condition,
+                                            [(entry.attrib) for entry in line.findall("conditions/condition")])
+                  PY
