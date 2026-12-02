@@ -47,26 +47,26 @@ internal sealed partial class DomainCollectionProtection
     }
 
     private bool ExposesIndexedReceiverElement(IOperation receiver, IOperation access, ITypeSymbol? filterType,
-        Func<IOperation, bool> exposesSource, HashSet<IOperation>? visitedChoices = null)
+        Func<IOperation, bool> exposesSource, bool unknownContentsMayExpose = true, HashSet<IOperation>? visitedChoices = null)
     {
         var (resolved, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(receiver));
         if (unknownContents)
         {
-            return filterType is null || (types.HasErasedType(filterType) || HasUnprotectedType(filterType))
-                && ReadTypeFilterMatch(access, filterType) != false;
+            return unknownContentsMayExpose && (filterType is null
+                || (types.HasErasedType(filterType) || HasUnprotectedType(filterType)) && ReadTypeFilterMatch(access, filterType) != false);
         }
 
         var source = ResolveProjectionValue(resolved);
         if (GetKnownTaskResult(source) is { } taskResult)
         {
-            return ExposesIndexedReceiverElement(taskResult, access, filterType, exposesSource, visitedChoices);
+            return ExposesIndexedReceiverElement(taskResult, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices);
         }
 
         if (source is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation)
         {
             visitedChoices ??= [];
             return visitedChoices.Add(source) && ReadValueAlternatives(source, ReadProjectionConstant)
-                .Any(value => ExposesIndexedReceiverElement(value, access, filterType, exposesSource, visitedChoices));
+                .Any(value => ExposesIndexedReceiverElement(value, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices));
         }
 
         return exposesSource(source);

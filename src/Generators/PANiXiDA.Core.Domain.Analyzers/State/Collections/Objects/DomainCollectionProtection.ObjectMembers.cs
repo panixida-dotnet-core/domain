@@ -46,12 +46,21 @@ internal sealed partial class DomainCollectionProtection
 
         var receiver = ResolveProjectionSource(property.Instance!);
         var index = property.Arguments[0].Value;
-        if (IsDictionaryType(type) && ReadDictionaryEntries(receiver) is { } known)
+        if (IsDictionaryType(type))
         {
-            return ExposesDictionaryValue(known.Entries, known.DefaultComparer, index);
+            return ExposesIndexedReceiverElement(receiver, property, filterType: null,
+                source => ExposesDictionarySourceValue(source, property, index),
+                unknownContentsMayExpose: types.HasErasedType(property.Type!) || HasUnprotectedType(property.Type));
         }
 
         return ExposesProjectedDictionary(receiver, keys: false, selectedKey: index);
+    }
+
+    private bool ExposesDictionarySourceValue(IOperation source, IPropertyReferenceOperation property, IOperation index)
+    {
+        return ReadDictionaryEntries(source) is { } known
+            ? ExposesDictionaryValue(known.Entries, known.DefaultComparer, index)
+            : ExposesProjectedDictionary(source, keys: false, selectedKey: index) ?? HasUnprotectedType(property.Type);
     }
 
     private IEnumerable<IOperation?> ReadKnownPropertyValues(IPropertyReferenceOperation property)

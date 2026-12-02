@@ -79,6 +79,11 @@ internal sealed partial class DomainCollectionProtection
 
     private bool CheckCopiedElements(IOperation source)
     {
+        if (GetKnownTaskResult(source) is { } taskResult)
+        {
+            return ExposesCopiedElements(taskResult);
+        }
+
         if (IsKnownEmpty(source))
         {
             return false;

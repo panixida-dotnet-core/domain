@@ -2,6 +2,20 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Dictionary lookups preserve values from stable local receivers")]
+    [InlineData("public object Get() { var values = new Dictionary<int, object> { { 0, _items } }; return values[0]; }", true)]
+    [InlineData("public object Get() { var values = new Dictionary<int, object> { [0] = _items, [1] = 1 }; return values[1]; }", false)]
+    [InlineData("public object Get() { var values = new Dictionary<int, object> { [0] = _items.AsReadOnly() }; var alias = values; return alias[0]; }", false)]
+    [InlineData("public object Get() { var values = new Dictionary<int, object> { [0] = 1 }; values[0] = _items; return values[0]; }", true)]
+    [InlineData("public int Get() { var values = new Dictionary<object, int> { [0] = 1 }; values[0] = 2; return values[0]; }", false)]
+    [InlineData("public object Get(bool choose) { var values = choose ? new Dictionary<int, object> { [0] = _items } : new Dictionary<int, object> { [0] = 1 }; return values[0]; }", true)]
+    [InlineData("public object Get() => Task.FromResult(new Dictionary<int, object> { [0] = _items, [1] = 1 }).Result[0];", true)]
+    [InlineData("public object Get() => Task.FromResult(new Dictionary<int, object> { [0] = _items, [1] = 1 }).Result[1];", false)]
+    public Task Analyze_Should_FollowLocalDictionaryLookupReceivers(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Unresolved dictionary pairs preserve collection-bearing value types")]
     [InlineData("List<Id>?", "null", "_items", true)]
     [InlineData("IReadOnlyCollection<Id>?", "null", "_items", true)]

@@ -2,6 +2,17 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Copied elements follow known task results")]
+    [InlineData("public ImmutableArray<object> Get() => Task.FromResult(new object[] { _items }).Result.ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get() => Task.FromResult(new object[] { _items.AsReadOnly() }).Result.ToImmutableArray();", false)]
+    [InlineData("public async Task<ImmutableArray<object>> Get() => (await Task.FromResult(new object[] { _items })).ToImmutableArray();", true)]
+    [InlineData("public ReadOnlyCollection<object> Get() => Array.AsReadOnly(new ValueTask<object[]>(new object[] { _items }).Result);", true)]
+    [InlineData("public ImmutableArray<object> Get() { var values = new object[] { 1 }; var task = Task.FromResult(values); values[0] = _items; return task.Result.ToImmutableArray(); }", true)]
+    public Task Analyze_Should_CopyElementsFromKnownTaskResults(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Indexed receivers preserve known task payloads")]
     [InlineData("public object Get() => Task.FromResult(new object[] { _items }).Result[0];", true)]
     [InlineData("public object Get() => Task.FromResult(new object[] { _items, 1 }).Result[1];", false)]
