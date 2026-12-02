@@ -633,8 +633,30 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return captured.Select(leaf => leaf.WithPath(path.AddRange(leaf.Path)));
         }
 
-        return value.Type is { IsTupleType: true } type && (HasUnprotectedType(type) || types.HasErasedType(type)) && IsOpaqueTupleSource(value)
+        return value.Type is { IsTupleType: true } type
+            ? ExpandTupleSource(value, type, path, snapshots) : [new TuplePayload(path, value, this)];
+    }
+
+    private IEnumerable<TuplePayload> ExpandTupleSource(IOperation value, ITypeSymbol type, ImmutableArray<string> path,
+        TupleSnapshots snapshots)
+    {
+        if (value is IInvocationOperation invocation && types.IsEnumerableElementOperator(invocation.TargetMethod))
+        {
+            return ReadPositionalInputs(GetArgument(invocation, 0)) is { } elements
+                ? ReadSelectedTuplePayloads(invocation, elements, type, path, snapshots) : [new TuplePayload(path, value, this)];
+        }
+
+        return (HasUnprotectedType(type) || types.HasErasedType(type)) && IsOpaqueTupleSource(value)
             ? ReadOpaqueTupleFields(value, type, path) : [new TuplePayload(path, value, this)];
+    }
+
+    private IEnumerable<TuplePayload> ReadSelectedTuplePayloads(IInvocationOperation invocation, List<ProjectionInput> elements,
+        ITypeSymbol type, ImmutableArray<string> path, TupleSnapshots snapshots)
+    {
+        var selected = SelectEnumerableElementInputs(invocation, elements, ReadEnumerableElementFallback(invocation)).ToArray();
+        return selected.Length == 0 ? ReadTupleFields(invocation, type, path, _ => false)
+            : selected.SelectMany(input => new DomainCollectionProtection(types, projectedInputs.SetItems(input.Bindings), activeIndexedAssignments)
+                .ReadTuplePayloads(input.Value!, path, snapshots));
     }
 
     private bool IsOpaqueTupleSource(IOperation value) => value switch
@@ -648,19 +670,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private IEnumerable<TuplePayload> ReadOpaqueTupleFields(IOperation value, ITypeSymbol type, ImmutableArray<string> path)
     {
         var exposesErasedPayload = value is IInvocationOperation invocation && ExposesErasedPayload(type, invocation.Arguments);
-        return ReadFields(type, path);
+        return ReadTupleFields(value, type, path, fieldType => HasUnprotectedType(fieldType) || exposesErasedPayload && types.HasErasedType(fieldType));
+    }
 
-        IEnumerable<TuplePayload> ReadFields(ITypeSymbol fieldType, ImmutableArray<string> fieldPath)
+    private IEnumerable<TuplePayload> ReadTupleFields(IOperation value, ITypeSymbol type, ImmutableArray<string> path,
+        Func<ITypeSymbol, bool> exposes)
+    {
+        if (type.IsTupleType)
         {
-            if (fieldType.IsTupleType)
-            {
-                return ((INamedTypeSymbol)fieldType).TupleElements.SelectMany(field =>
-                    ReadFields(field.Type, fieldPath.Add(GetTupleFieldName(field))));
-            }
-
-            var exposes = HasUnprotectedType(fieldType) || exposesErasedPayload && types.HasErasedType(fieldType);
-            return [new TuplePayload(fieldPath, value, this, exposes)];
+            return ((INamedTypeSymbol)type).TupleElements.SelectMany(field =>
+                ReadTupleFields(value, field.Type, path.Add(GetTupleFieldName(field)), exposes));
         }
+
+        return [new TuplePayload(path, value, this, exposes(type))];
     }
 
     private static TuplePayload ConvertTuplePayload(TuplePayload leaf, CSharpCompilation compilation, ITypeSymbol source, ITypeSymbol target,
@@ -4311,37 +4333,41 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private bool ExposesEnumerableElement(IInvocationOperation invocation)
     {
         var source = GetArgument(invocation, 0);
-        var fallback = invocation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter is { Ordinal: > 0, OriginalDefinition.Type: ITypeParameterSymbol })?.Value;
-        if (ReadPositionalInputs(source) is not { } elements)
-        {
-            return HasUnprotectedType(invocation.Type) || ExposesCopiedElements(source)
-                || ExposesOptionalCollection(fallback);
-        }
+        var fallback = ReadEnumerableElementFallback(invocation);
+        return ReadPositionalInputs(source) is { } elements
+            ? SelectEnumerableElementInputs(invocation, elements, fallback).Any(element => element.ExposesCollection())
+            : HasUnprotectedType(invocation.Type) || ExposesCopiedElements(source) || ExposesOptionalCollection(fallback);
+    }
 
+    private static IOperation? ReadEnumerableElementFallback(IInvocationOperation invocation) => invocation.Arguments.FirstOrDefault(argument =>
+        argument.Parameter is { Ordinal: > 0, OriginalDefinition.Type: ITypeParameterSymbol })?.Value;
+
+    private IEnumerable<ProjectionInput> SelectEnumerableElementInputs(IInvocationOperation invocation, List<ProjectionInput> elements,
+        IOperation? fallback)
+    {
         var name = invocation.TargetMethod.Name;
         if (name is "ElementAt" or "ElementAtOrDefault")
         {
-            return SelectIndexedElements(elements, GetArgument(invocation, 1)).Any(element => element.ExposesCollection());
+            return SelectIndexedElements(elements, GetArgument(invocation, 1));
         }
 
         if (invocation.Arguments.Length > (fallback is null ? 1 : 2))
         {
-            return elements.Any(element => element.ExposesCollection()) || ExposesOptionalCollection(fallback);
+            return fallback is null ? elements : elements.Append(CreateExactProjectionInput(fallback));
         }
 
         if (elements.Count == 0)
         {
-            return ExposesOptionalCollection(fallback);
+            return fallback is null ? [] : [CreateExactProjectionInput(fallback)];
         }
 
         if (name is "Single" or "SingleOrDefault" && elements.Count != 1)
         {
-            return false;
+            return [];
         }
 
         var position = name is "Last" or "LastOrDefault" ? elements.Count - 1 : 0;
-        return elements[position].ExposesCollection();
+        return [elements[position]];
     }
 
     private bool ExposesOptionalCollection(IOperation? operation)
