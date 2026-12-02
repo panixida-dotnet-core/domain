@@ -46,7 +46,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private sealed class ProjectionInput(Func<bool> exposesCollection, Func<ITypeSymbol, bool> exposesFilteredCollection,
         IOperation? value = null, bool exact = true, ImmutableDictionary<ISymbol, ProjectionInput>? bindings = null,
-        ImmutableArray<ImmutableArray<IndexedMutation>> indexedMutations = default)
+        ImmutableArray<ImmutableArray<IndexedMutation>> indexedMutations = default, Func<ITypeSymbol, bool>? exposesErasedTuple = null)
     {
         public IOperation? Value => exact ? value : null;
 
@@ -61,10 +61,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         public bool ExposesCollection(ITypeSymbol? filterType = null) => filterType is null
             ? exposesCollection() : exposesFilteredCollection(filterType);
 
-        public ProjectionInput WithoutExactValue() => new(exposesCollection, exposesFilteredCollection, value, exact: false, Bindings, IndexedMutations);
+        public bool ExposesErasedTuple(ITypeSymbol type) => exposesErasedTuple!(type);
+
+        public ProjectionInput WithoutExactValue() =>
+            new(exposesCollection, exposesFilteredCollection, value, exact: false, Bindings, IndexedMutations, exposesErasedTuple);
 
         public ProjectionInput WithIndexedMutations(ImmutableArray<IndexedMutation> mutations) =>
-            new(exposesCollection, exposesFilteredCollection, value, exact, Bindings, IndexedMutations.Add(mutations));
+            new(exposesCollection, exposesFilteredCollection, value, exact, Bindings, IndexedMutations.Add(mutations), exposesErasedTuple);
     }
 
     private sealed class IndexedMutation(ImmutableArray<IOperation> indices, IOperation value, DomainCollectionProtection analysis,
@@ -379,28 +382,29 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private IEnumerable<TuplePayload>? ReadSelectorTuplePayloads(IOperation read, TupleSnapshots? snapshots = null)
     {
         var (root, path) = ReadTupleMemberPath(read);
-        if (ReadReferenceSymbol(root) is not { } symbol || FindEnclosingSelector(root) is not { } selector
-            || ReadSelectorTupleInitializer(root, selector) is not { } initializer)
+        if (ReadReferenceSymbol(root) is not { } symbol || FindEnclosingSelector(root) is not { } selector)
         {
             return null;
         }
 
         snapshots ??= new TupleSnapshots();
-        var writes = ReadSelectorTupleWrites(symbol, selector);
-        if (writes is null || ReadTupleSelectorFlow(selector, snapshots) is not { } selectorFlow)
+        if (ReadSelectorTupleInitializer(root, selector, snapshots) is not { } initializer
+            || ReadSelectorTupleWrites(symbol, selector) is not { } writes)
         {
             return null;
         }
 
-        return ReadTupleSnapshot(read, path, initializer, writes, selectorFlow, snapshots);
+        return ReadTupleSelectorFlow(selector, snapshots) is { } selectorFlow
+            ? ReadTupleSnapshot(read, path, initializer, writes, selectorFlow, snapshots)
+            : ReadTupleSnapshotWithoutFlow(read, path, initializer, writes, snapshots);
     }
 
-    private TuplePayload? ReadSelectorTupleInitializer(IOperation root, IAnonymousFunctionOperation selector)
+    private IEnumerable<TuplePayload>? ReadSelectorTupleInitializer(IOperation root, IAnonymousFunctionOperation selector, TupleSnapshots snapshots)
     {
         if (root is ILocalReferenceOperation { Local: { RefKind: RefKind.None, Type.IsTupleType: true } } local
             && ReadSelectorLocalInitializer(local, selector) is { } initializer)
         {
-            return new TuplePayload([], initializer.Value, this);
+            return ReadTuplePayloads(initializer.Value, [], snapshots);
         }
 
         if (root is not IParameterReferenceOperation { Parameter: { RefKind: RefKind.None, Type.IsTupleType: true } } parameter
@@ -409,12 +413,17 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        return input.PossibleValue is { } value
-            ? new TuplePayload([], value, new DomainCollectionProtection(types, projectedInputs.SetItems(input.Bindings), activeIndexedAssignments))
-            : new TuplePayload([], parameter, this, ExposesParameterInput(parameter));
+        if (input.PossibleValue is { } value)
+        {
+            var projected = new DomainCollectionProtection(types, projectedInputs.SetItems(input.Bindings), activeIndexedAssignments);
+            return projected.ReadTuplePayloads(value, [], snapshots);
+        }
+
+        var type = parameter.Parameter.Type;
+        return ReadSequenceTupleFields(parameter, type, [], () => input.ExposesErasedTuple(type));
     }
 
-    private IEnumerable<TuplePayload> ReadTupleSnapshot(IOperation read, ImmutableArray<string> path, TuplePayload initializer,
+    private IEnumerable<TuplePayload> ReadTupleSnapshot(IOperation read, ImmutableArray<string> path, IEnumerable<TuplePayload> initializer,
         List<TupleWrite> writes, TupleSelectorFlow selectorFlow, TupleSnapshots snapshots)
     {
         var key = (read, projectedInputs);
@@ -426,13 +435,10 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         var nonNullCoalesces = new HashSet<IAssignmentOperation>(writes.Select(write => write.Assignment).OfType<ICoalesceAssignmentOperation>()
             .Where(write => write.Syntax.Span.End <= read.Syntax.SpanStart && IsKnownNonNullTupleValue(write.Value)));
         var reachability = new TupleReachability(read, writes, selectorFlow, nonNullCoalesces);
-        var initialPayloads = initializer.KnownExposure.HasValue
-            ? reachability.RetainReachingPayloads([initializer], write: null) : ReadReachingPayloads(initializer.Value, [], write: null);
-        var payloads = initialPayloads
-            .Concat(writes.Where(write => !activeIndexedAssignments.Contains(write.Assignment))
-                .SelectMany(write => ReadReachingPayloads(write.Assignment.Value, write.Path, write)))
-            .Where(leaf => leaf.Path.AsSpan().StartsWith(path.AsSpan()))
-            .Select(leaf => leaf.WithPath(leaf.Path.RemoveRange(0, path.Length)));
+        var initialPayloads = reachability.ReachesRead([], write: null)
+            ? reachability.RetainReachingPayloads(initializer, write: null) : [];
+        var written = writes.Where(write => !activeIndexedAssignments.Contains(write.Assignment)).SelectMany(ReadReachingPayloads);
+        var payloads = SelectTuplePath(initialPayloads.Concat(written), path);
         if (!selectorFlow.IsAcyclic)
         {
             return payloads;
@@ -445,27 +451,56 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         snapshots.Payloads.Add(key, snapshot);
         return snapshot;
 
-        IEnumerable<TuplePayload> ReadReachingPayloads(IOperation value, ImmutableArray<string> origin, TupleWrite? write)
+        IEnumerable<TuplePayload> ReadReachingPayloads(TupleWrite write)
         {
-            if (!reachability.ReachesRead(origin, write))
+            if (!reachability.ReachesRead(write.Path, write))
             {
                 return [];
             }
 
-            var analysis = write is { } current
-                ? new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(current.Assignment)) : initializer.Analysis;
-            if (write is { Assignment: ICoalesceAssignmentOperation, Target: var target }
-                && analysis.ReadTupleSnapshot(target, origin, initializer, writes, selectorFlow, snapshots).ToArray() is { Length: > 0 } previous
+            var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(write.Assignment));
+            if (write.Assignment is ICoalesceAssignmentOperation
+                && analysis.ReadTupleSnapshot(write.Target, write.Path, initializer, writes, selectorFlow, snapshots).ToArray() is { Length: > 0 } previous
                 && previous.All(leaf => leaf.IsKnownNonNull()))
             {
                 return [];
             }
 
-            var written = write is { SourceType: not null } deconstruction
-                ? analysis.ReadDeconstructedTuplePayloads(deconstruction, snapshots) : analysis.ReadTuplePayloads(value, origin, snapshots);
-            return reachability.RetainReachingPayloads(written, write);
+            return reachability.RetainReachingPayloads(analysis.ReadWrittenTuplePayloads(write, snapshots), write);
         }
     }
+
+    private IEnumerable<TuplePayload> ReadTupleSnapshotWithoutFlow(IOperation read, ImmutableArray<string> path,
+        IEnumerable<TuplePayload> initializer, List<TupleWrite> writes, TupleSnapshots snapshots)
+    {
+        var immediate = writes.FirstOrDefault(write => IsImmediateIndexedReplacement(write.Assignment, read));
+        var written = writes.Where(write => !activeIndexedAssignments.Contains(write.Assignment) && MayReachTupleRead(write.Assignment, read))
+            .SelectMany(write =>
+            {
+                var analysis = new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments.Add(write.Assignment));
+                return analysis.ReadWrittenTuplePayloads(write, snapshots)
+                    .Where(leaf => write.Assignment == immediate.Assignment || RetainsEarlierPayload(leaf));
+            });
+        return SelectTuplePath(initializer.Where(RetainsEarlierPayload).Concat(written), path);
+
+        bool RetainsEarlierPayload(TuplePayload leaf) =>
+            immediate.Assignment is null || !leaf.Path.AsSpan().StartsWith(immediate.Path.AsSpan());
+    }
+
+    private static bool MayReachTupleRead(IAssignmentOperation assignment, IOperation read)
+    {
+        return assignment.Syntax.Span.End <= read.Syntax.SpanStart || read.Syntax.Ancestors()
+            .TakeWhile(node => node is not AnonymousFunctionExpressionSyntax).OfType<StatementSyntax>().Any(loop => loop is WhileStatementSyntax or DoStatementSyntax or ForStatementSyntax or CommonForEachStatementSyntax
+                && loop.Span.Contains(assignment.Syntax.Span));
+    }
+
+    private static IEnumerable<TuplePayload> SelectTuplePath(IEnumerable<TuplePayload> payloads, ImmutableArray<string> path) =>
+        payloads.Where(leaf => leaf.Path.AsSpan().StartsWith(path.AsSpan()))
+            .Select(leaf => leaf.WithPath(leaf.Path.RemoveRange(0, path.Length)));
+
+    private IEnumerable<TuplePayload> ReadWrittenTuplePayloads(TupleWrite write, TupleSnapshots snapshots) =>
+        write.SourceType is not null ? ReadDeconstructedTuplePayloads(write, snapshots)
+            : ReadTuplePayloads(write.Assignment.Value, write.Path, snapshots);
 
     private IEnumerable<TuplePayload> ReadDeconstructedTuplePayloads(TupleWrite write, TupleSnapshots snapshots)
     {
@@ -660,7 +695,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var payloads = ReadPossibleTupleInputs(source) is { } possible
-            ? ReadInputs(possible) : ReadDeclaredSequenceTupleFields(invocation, source, type, path);
+            ? ReadInputs(possible) : ReadSequenceTupleFields(invocation, type, path, () => ExposesErasedSequenceTuple(source, type));
         return fallback is null ? payloads : payloads.Concat(ReadTuplePayloads(fallback, path, snapshots));
 
         IEnumerable<TuplePayload> ReadInputs(IEnumerable<ProjectionInput> inputs)
@@ -700,13 +735,16 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return null;
     }
 
-    private IEnumerable<TuplePayload> ReadDeclaredSequenceTupleFields(IInvocationOperation invocation, IOperation source, ITypeSymbol type,
-        ImmutableArray<string> path)
+    private IEnumerable<TuplePayload> ReadSequenceTupleFields(IOperation value, ITypeSymbol type, ImmutableArray<string> path, Func<bool> exposesErased)
     {
-        var resolved = ResolveProjectionValue(source);
-        var exposesErased = new Lazy<bool>(() => ExposesCopiedElements(source) && (!HasUnprotectedType(type)
-            || resolved is not (IParameterReferenceOperation or IFieldReferenceOperation or ILocalReferenceOperation)));
-        return ReadTupleFields(invocation, type, path, fieldType => HasUnprotectedType(fieldType) || types.HasErasedType(fieldType) && exposesErased.Value);
+        var erased = new Lazy<bool>(exposesErased);
+        return ReadTupleFields(value, type, path, fieldType => HasUnprotectedType(fieldType) || types.HasErasedType(fieldType) && erased.Value);
+    }
+
+    private bool ExposesErasedSequenceTuple(IOperation source, ITypeSymbol type)
+    {
+        return ExposesCopiedElements(source) && (!HasUnprotectedType(type)
+            || ResolveProjectionValue(source) is not (IParameterReferenceOperation or IFieldReferenceOperation or ILocalReferenceOperation));
     }
 
     private bool IsOpaqueTupleSource(IOperation value) => value switch
@@ -3375,7 +3413,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private ProjectionInput CreateProjectionInput(IOperation source)
     {
-        return new ProjectionInput(() => ExposesCopiedElements(source), type => ExposesTypeFilteredSource(source, type));
+        return new ProjectionInput(() => ExposesCopiedElements(source), type => ExposesTypeFilteredSource(source, type),
+            exposesErasedTuple: type => ExposesErasedSequenceTuple(source, type));
     }
 
     private DomainCollectionProtection BindProjection(ProjectionSelector selector, ProjectionInput input, ProjectionInput? item = null)
