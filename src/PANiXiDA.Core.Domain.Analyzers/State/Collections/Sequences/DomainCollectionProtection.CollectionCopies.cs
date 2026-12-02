@@ -5,14 +5,41 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
-    private bool ExposesCopiedElements(IOperation source)
+    private bool ExposesCopiedElements(IOperation source) => WithExposureResults().ReadCopiedElements(source);
+
+    private bool ReadCopiedElements(IOperation source)
     {
         if (ExposesCopiedIndexedElements(source) is { } exposesIndexed)
         {
             return exposesIndexed;
         }
 
-        source = ResolveProjectionSource(source);
+        var unknownContents = false;
+        source = ResolveStableMethodLocal(ResolveProjectionSource(source), CanFollow);
+        return unknownContents || ReadExposure(source, elementsOnly: true, CheckCopiedElements);
+
+        bool CanFollow(ILocalReferenceOperation local, IOperation scope)
+        {
+            unknownContents = MayHaveUnknownCopiedElements(local, scope);
+            return !unknownContents;
+        }
+    }
+
+    private bool MayHaveUnknownCopiedElements(ILocalReferenceOperation local, IOperation scope)
+    {
+        return types.GetCollectionElements(local.Type).Any(types.HasErasedType)
+            && scope.Descendants().OfType<ILocalReferenceOperation>().Any(reference => reference != local
+                && SymbolEqualityComparer.Default.Equals(reference.Local, local.Local)
+                && (local.Parent is not IConditionalOperation || reference.Parent != local.Parent)
+                && MayChangeCopiedElements(reference));
+    }
+
+    private bool MayChangeCopiedElements(ILocalReferenceOperation reference) =>
+        IsSelectorValueMutation(reference) || ReadSelectorValueTarget(reference) == reference
+        && !(reference.Parent is IInvocationOperation invocation && IsReadOnlyWrapperFactory(invocation.TargetMethod));
+
+    private bool CheckCopiedElements(IOperation source)
+    {
         if (IsKnownEmpty(source))
         {
             return false;

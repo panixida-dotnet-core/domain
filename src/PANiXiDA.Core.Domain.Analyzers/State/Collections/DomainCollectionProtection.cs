@@ -48,18 +48,41 @@ internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
 
     private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs = NoProjectionInputs;
     private readonly ImmutableHashSet<IOperation> activeIndexedAssignments = [];
+    private readonly Dictionary<(IOperation Operation, bool ElementsOnly), bool>? exposureResults;
 
     private DomainCollectionProtection(DomainStateTypes types, ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs,
-        ImmutableHashSet<IOperation> activeIndexedAssignments)
+        ImmutableHashSet<IOperation> activeIndexedAssignments, Dictionary<(IOperation Operation, bool ElementsOnly), bool>? exposureResults = null)
         : this(types)
     {
         this.projectedInputs = projectedInputs;
         this.activeIndexedAssignments = activeIndexedAssignments;
+        this.exposureResults = exposureResults;
+    }
+
+    private DomainCollectionProtection WithExposureResults() => exposureResults is null
+        ? new DomainCollectionProtection(types, projectedInputs, activeIndexedAssignments, []) : this;
+
+    private bool ReadExposure(IOperation operation, bool elementsOnly, Func<IOperation, bool> analyze)
+    {
+        var key = (operation, elementsOnly);
+        if (!exposureResults!.TryGetValue(key, out var exposes))
+        {
+            exposes = analyze(operation);
+            exposureResults[key] = exposes;
+        }
+
+        return exposes;
     }
 
     internal bool ExposesUnprotectedCollection(IOperation operation)
     {
         operation = ResolveStableMethodLocal(ResolveSelectorLocal(ResolveConditionalAccess(operation)));
+        var analysis = WithExposureResults();
+        return analysis.ReadExposure(operation, elementsOnly: false, analysis.CheckCollectionExposure);
+    }
+
+    private bool CheckCollectionExposure(IOperation operation)
+    {
         if (operation.ConstantValue is { HasValue: true, Value: null })
         {
             return false;

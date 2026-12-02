@@ -15,6 +15,43 @@ public sealed partial class DomainStateAnalyzerTests
         return CheckReturnedCollectionAsync(member, reports);
     }
 
+    [Theory(DisplayName = "Read-only wrappers preserve the exposure of local source elements")]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { _items }; IReadOnlyCollection<object> result = values.AsReadOnly(); return result; }", true)]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; IReadOnlyCollection<object> result = values.AsReadOnly(); return result; }", false)]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; _ = values.AsReadOnly(); return values.AsReadOnly(); }", false)]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; var result = values.AsReadOnly(); values.Add(_items); return result; }", true)]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; values[0] = _items; return values.AsReadOnly(); }", true)]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; var alias = values; var result = values.AsReadOnly(); alias[0] = _items; return result; }", true)]
+    [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; if (values.Count > 0) return values.AsReadOnly(); return ImmutableArray<object>.Empty; }", false)]
+    [InlineData("public IReadOnlyCollection<object> Get() { object[] values = [_items]; return Array.AsReadOnly(values); }", true)]
+    [InlineData("public IReadOnlyCollection<Id> Get() { var values = new List<Id>(); var result = values.AsReadOnly(); values.Add(new Id(Guid.Empty)); return result; }", false)]
+    public Task Analyze_Should_ReadStableLocalElements_When_ReturningAReadOnlyWrapper(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
+    [Theory(DisplayName = "Branching ordinary locals reuse collection exposure results")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Analyze_Should_ReuseExposure_When_LocalInitializersBranch(bool copied)
+    {
+        const int localCount = 36;
+        var initial = copied ? "new List<object> { 1 }" : "_items.AsReadOnly()";
+        var locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
+            $"var value{index} = choose ? value{index - 1} : value{index - 1};"));
+        var returnValue = copied ? $"value{localCount}.AsReadOnly()" : $"value{localCount}";
+        var member = $$"""
+            public object Get(bool choose)
+            {
+                var value0 = {{initial}};
+                {{locals}}
+                return {{returnValue}};
+            }
+            """;
+
+        return CheckReturnedCollectionAsync(member, reports: false);
+    }
+
     [Theory(DisplayName = "Collection returns expose only protected collections")]
     [InlineData("public IReadOnlyCollection<Id> Items => _items;", true)]
     [InlineData("public IReadOnlyCollection<Id> Items => _items.AsReadOnly();", false)]
