@@ -25,6 +25,16 @@ public sealed partial class EnumerationGenerationTests
         second.Should().NotBeAssignableTo<InitiallyUnusedEnumeration[]>();
     }
 
+    [Fact(DisplayName = "Generated enumeration lookup preserves optional and duplicate ranks in identifier order")]
+    public void GetAll_WithRanks_PreservesRankMetadataInIdentifierOrder()
+    {
+        int?[] expectedRanks = [20, 10, 10, null];
+
+        IEnumerable<int?> ranks = RankedEnumeration.GetAll().Select(item => item.Rank);
+
+        ranks.Should().Equal(expectedRanks);
+    }
+
     [Fact(DisplayName = "Generated enumeration lists cannot be modified through a collection interface")]
     public void GetAll_WhenMutatedThroughCollectionInterface_RejectsChanges()
     {
@@ -154,6 +164,15 @@ public sealed partial class EnumerationGenerationTests
     {
         public static readonly InitiallyUnusedEnumeration Second = new(2, "Second");
         public static readonly InitiallyUnusedEnumeration First = new(1, "First");
+    }
+
+    private sealed partial class RankedEnumeration(int id, string name, int? rank = null)
+        : Enumeration<RankedEnumeration>(id, name, rank)
+    {
+        public static readonly RankedEnumeration Third = new(3, "Third", rank: 10);
+        public static readonly RankedEnumeration First = new(1, "First", rank: 20);
+        public static readonly RankedEnumeration Fourth = new(4, "Fourth");
+        public static readonly RankedEnumeration Second = new(2, "Second", rank: 10);
     }
 
     private sealed partial class MixedEnumeration(int id, string name) : Enumeration<MixedEnumeration>(id, name)

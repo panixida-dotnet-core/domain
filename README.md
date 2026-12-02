@@ -294,12 +294,12 @@ using PANiXiDA.Core.Domain.Enumerations;
 
 public sealed partial class OrderStatus : Enumeration<OrderStatus>
 {
-    public static readonly OrderStatus Draft = new(1, "Draft");
-    public static readonly OrderStatus Submitted = new(2, "Submitted");
+    public static readonly OrderStatus Draft = new(1, "Draft", rank: 10);
+    public static readonly OrderStatus Submitted = new(2, "Submitted", rank: 20);
     public static readonly OrderStatus Cancelled = new(3, "Cancelled");
 
-    private OrderStatus(int id, string name)
-        : base(id, name)
+    private OrderStatus(int id, string name, int? rank = null)
+        : base(id, name, rank)
     {
     }
 }
@@ -327,6 +327,7 @@ Enumeration behavior:
 - `TryFromName` returns `false` for null, empty, whitespace, or unknown names; `FromName` throws `InvalidOperationException` in each of these cases.
 - Names are compared with `StringComparer.Ordinal`.
 - Duplicate identifiers or names throw `InvalidOperationException` on first use.
+- `Rank` is optional sort metadata for consumers. It defaults to `null`, and multiple values can share the same rank.
 - Equality and ordering are based on identifiers within the concrete enumeration type.
 
 ## Configuration
