@@ -323,14 +323,14 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             var member = GetExposedStorage(target);
             if (member is not null && (value is not null || valueType is not null))
             {
-                if (value is not null)
+                if (value is not null && info.Conversion is null)
                 {
                     AnalyzeExpression(context, member, value);
                 }
                 else
                 {
                     var projection = (valueType!, target.Type!, info.Conversion.GetValueOrDefault().MethodSymbol);
-                    AnalyzeCollectionValue(context, member, null, projection, location);
+                    AnalyzeCollectionValue(context, member, value, projection, location);
                 }
             }
         }
@@ -345,6 +345,10 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
         {
             switch (value)
             {
+                case ILocalReferenceOperation { Local.Type.IsTupleType: true } local
+                    when DomainCollectionProtection.ReadStableTupleLocal(local) is { } initializer:
+                    AnalyzeDeconstructedElements(context, target, initializer, valueType, info, location);
+                    break;
                 case IConversionOperation { OperatorMethod: null } conversion:
                     AnalyzeDeconstruction(context, target, conversion.Operand, conversion.Operand.Type, info, location);
                     break;
@@ -426,9 +430,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            if (!(value is not null
-                ? protection.ExposesUnprotectedCollection(value)
-                : protection.ExposesUnprotectedProjection(projection.Source, projection.Target, projection.Operator)))
+            if (!ExposesCollectionValue(value, projection))
             {
                 return;
             }
@@ -443,6 +445,17 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             {
                 pendingBaseViolations.Enqueue((member, location, canWrapReturn));
             }
+        }
+
+        private bool ExposesCollectionValue(IOperation? value, (ITypeSymbol Source, ITypeSymbol Target, IMethodSymbol? Operator) projection)
+        {
+            if (value is null)
+            {
+                return protection.ExposesUnprotectedProjection(projection.Source, projection.Target, projection.Operator);
+            }
+
+            return projection.Target is null ? protection.ExposesUnprotectedCollection(value)
+                : protection.ExposesConvertedValue(value, projection.Target, projection.Operator);
         }
 
         private void Report(

@@ -404,7 +404,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private IEnumerable<TuplePayload>? ReadSelectorTupleInitializer(IOperation root, IAnonymousFunctionOperation selector, TupleSnapshots snapshots)
     {
         if (root is ILocalReferenceOperation { Local: { RefKind: RefKind.None, Type.IsTupleType: true } } local
-            && ReadSelectorLocalInitializer(local, selector) is { } initializer)
+            && ReadLocalInitializer(local, selector.Body) is { } initializer)
         {
             return ReadTuplePayloads(initializer.Value, [], snapshots);
         }
@@ -3926,7 +3926,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             || IsIndexedReceiverMetadataRead(use)
             || (sequenceRead is not null && IsDictionarySequenceArgument(use))
             || (use is IVariableInitializerOperation initializer
-                && IsStableIndexedAlias(((IVariableDeclaratorOperation)initializer.Parent!).Symbol, selector));
+                && IsStableIndexedAlias(((IVariableDeclaratorOperation)initializer.Parent!).Symbol, selector.Body));
     }
 
     private static bool IsUnsupportedIndexedWrite(IOperation cell)
@@ -4021,8 +4021,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         instance = UnwrapPreservingConversions(instance);
         while (instance is ILocalReferenceOperation local && (owner ?? FindEnclosingSelector(local)) is { } selector)
         {
-            if (ReadSelectorLocalInitializer(local, selector) is not { } initializer
-                || !IsStableIndexedAlias(local.Local, selector, requireUnchangedValue))
+            if (ReadLocalInitializer(local, selector.Body) is not { } initializer
+                || !IsStableIndexedAlias(local.Local, selector.Body, requireUnchangedValue))
             {
                 break;
             }
@@ -4041,15 +4041,29 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return instance;
     }
 
-    private static IVariableInitializerOperation? ReadSelectorLocalInitializer(ILocalReferenceOperation local, IAnonymousFunctionOperation selector)
+    internal static ITupleOperation? ReadStableTupleLocal(ILocalReferenceOperation value)
     {
-        return selector.Body.Descendants().OfType<IVariableDeclaratorOperation>().FirstOrDefault(candidate =>
+        var scope = ReadOperationRoot(value);
+        IOperation resolved = value;
+        while (resolved is ILocalReferenceOperation local
+            && ReadLocalInitializer(local, scope) is { } initializer
+            && IsStableIndexedAlias(local.Local, scope, requireUnchangedValue: true))
+        {
+            resolved = initializer.Value;
+        }
+
+        return resolved as ITupleOperation;
+    }
+
+    private static IVariableInitializerOperation? ReadLocalInitializer(ILocalReferenceOperation local, IOperation scope)
+    {
+        return scope.Descendants().OfType<IVariableDeclaratorOperation>().FirstOrDefault(candidate =>
             candidate.Syntax.Span.End < local.Syntax.SpanStart && SymbolEqualityComparer.Default.Equals(candidate.Symbol, local.Local))?.Initializer;
     }
 
-    private static bool IsStableIndexedAlias(ILocalSymbol alias, IAnonymousFunctionOperation selector, bool requireUnchangedValue = false)
+    private static bool IsStableIndexedAlias(ILocalSymbol alias, IOperation scope, bool requireUnchangedValue = false)
     {
-        return alias.RefKind == RefKind.None && !selector.Body.Descendants().OfType<ILocalReferenceOperation>().Any(reference =>
+        return alias.RefKind == RefKind.None && !scope.Descendants().OfType<ILocalReferenceOperation>().Any(reference =>
             SymbolEqualityComparer.Default.Equals(reference.Local, alias) && (requireUnchangedValue
                 ? IsSelectorValueMutation(reference) : IsIndexedReceiverReassigned(reference)));
     }
@@ -4107,14 +4121,19 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        IOperation root = selector;
-        while (root.Parent is { } parent)
-        {
-            root = parent;
-        }
-
+        var root = ReadOperationRoot(selector);
         var graph = ControlFlowGraph.Create(root.Syntax, root.SemanticModel!)!;
         return FindSelectorFlow(graph, selector.Syntax);
+    }
+
+    private static IOperation ReadOperationRoot(IOperation operation)
+    {
+        while (operation.Parent is { } parent)
+        {
+            operation = parent;
+        }
+
+        return operation;
     }
 
     private static ControlFlowGraph? FindSelectorFlow(ControlFlowGraph graph, SyntaxNode selector)
@@ -5029,7 +5048,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return ExposesConvertedValue(conversion.Operand, conversion.Type!, conversion.OperatorMethod);
     }
 
-    private bool ExposesConvertedValue(IOperation operand, ITypeSymbol target, IMethodSymbol? operatorMethod)
+    internal bool ExposesConvertedValue(IOperation operand, ITypeSymbol target, IMethodSymbol? operatorMethod)
     {
         if (IsScalar(UnwrapNullableType(target)))
         {
