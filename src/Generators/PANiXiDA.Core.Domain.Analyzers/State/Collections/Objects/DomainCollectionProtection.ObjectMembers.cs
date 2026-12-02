@@ -232,7 +232,16 @@ internal sealed partial class DomainCollectionProtection
         }
     }
 
-    private IOperation ResolveMemberReceiver(IOperation receiver) => ResolveStableMethodLocal(ResolveProjectionSource(receiver));
+    private IOperation ResolveMemberReceiver(IOperation receiver)
+    {
+        receiver = ResolveStableMethodLocal(ResolveProjectionSource(receiver));
+        while (GetKnownTaskResult(receiver) is { } result)
+        {
+            receiver = ResolveStableMethodLocal(ResolveProjectionSource(result));
+        }
+
+        return receiver;
+    }
 
     private static IOperation? FindArgumentValue(ImmutableArray<IArgumentOperation> arguments, int ordinal)
     {

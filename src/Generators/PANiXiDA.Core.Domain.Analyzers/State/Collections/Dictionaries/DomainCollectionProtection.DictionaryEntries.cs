@@ -205,21 +205,47 @@ internal sealed partial class DomainCollectionProtection
         {
             var alternatives = ReadIndexedElementAlternatives(index, snapshot.Elements[index], snapshot.Stages).ToArray();
             keysKnown &= alternatives.Length == 1;
-            foreach (var (value, analysis) in alternatives)
+            foreach (var entry in alternatives.SelectMany(alternative => alternative.Analysis.ReadDictionaryPairAlternatives(alternative.Value)))
             {
-                var arguments = analysis.ReadKeyValuePairArguments(value);
-                if (arguments.Length != 2)
+                if (entry is { } known)
+                {
+                    entries.Add(known);
+                }
+                else
                 {
                     keysKnown = false;
-                    continue;
                 }
-
-                entries.Add(new DictionaryEntry(analysis.ResolveProjectionValue(FindArgumentValue(arguments, 0)!),
-                    analysis.ResolveProjectionValue(FindArgumentValue(arguments, 1)!)));
             }
         }
 
         return keysKnown || entries.Count != 0 ? entries : null;
+    }
+
+    private IEnumerable<DictionaryEntry?> ReadDictionaryPairAlternatives(IOperation value)
+    {
+        var candidates = ReadDictionaryPairValues(value, []).Distinct().ToArray();
+        var isSingle = candidates.Length == 1;
+        foreach (var candidate in candidates)
+        {
+            var arguments = ReadKeyValuePairArguments(candidate);
+            yield return arguments.Length == 2
+                ? new DictionaryEntry(ResolveProjectionValue(FindArgumentValue(arguments, 0)!),
+                    ResolveProjectionValue(FindArgumentValue(arguments, 1)!), replacesEarlierValue: isSingle, keyMayBeAbsent: !isSingle)
+                : null;
+        }
+    }
+
+    private IEnumerable<IOperation> ReadDictionaryPairValues(IOperation value, HashSet<IOperation> visitedChoices)
+    {
+        value = ResolveMemberReceiver(value);
+        if (value is not (IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation))
+        {
+            return [value];
+        }
+
+        return visitedChoices.Add(value)
+            ? ReadValueAlternatives(value, ReadProjectionConstant).SelectMany(candidate => ReadDictionaryPairValues(candidate, visitedChoices))
+            : [];
     }
 
     private ImmutableArray<IArgumentOperation> ReadKeyValuePairArguments(IOperation receiver)

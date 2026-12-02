@@ -2,6 +2,38 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Dictionary copies keep the key and value of each possible pair")]
+    [InlineData("(choose ? KeyValuePair.Create(0, (object)_items) : KeyValuePair.Create(0, (object)1))", 0, true)]
+    [InlineData("(choose ? KeyValuePair.Create(0, (object)_items) : KeyValuePair.Create(0, (object)1))", 1, false)]
+    [InlineData("(choose ? KeyValuePair.Create(0, (object)1) : KeyValuePair.Create(0, (object)_items))", 0, true)]
+    [InlineData("(false ? KeyValuePair.Create(0, (object)_items) : KeyValuePair.Create(0, (object)1))", 0, false)]
+    [InlineData("(choose switch { true => KeyValuePair.Create(2, (object)1), false => KeyValuePair.Create(0, (object)_items) })", 0, true)]
+    [InlineData("(choose switch { true => KeyValuePair.Create(2, (object)1), false => KeyValuePair.Create(0, (object)_items) })", 2, false)]
+    [InlineData("((KeyValuePair<int, object>?)null ?? KeyValuePair.Create(0, (object)_items))", 0, true)]
+    public Task Analyze_Should_RetainDictionaryPairAlternatives(string pair, int lookup, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose) => new[] { {{pair}}, KeyValuePair.Create(1, (object)1) }.ToImmutableDictionary()[{{lookup}}];
+            """, reports);
+    }
+
+    [Fact(DisplayName = "Dictionary copies reuse shared pair alternatives")]
+    public Task Analyze_Should_ReuseDictionaryPairAlternatives()
+    {
+        const int localCount = 30;
+        string locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
+            $"var pair{index} = choose ? pair{index - 1} : pair{index - 1};"));
+
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose)
+            {
+                var pair0 = KeyValuePair.Create(0, (object)_items);
+                {{locals}}
+                return new[] { pair{{localCount}}, KeyValuePair.Create(1, (object)1) }.ToImmutableDictionary()[0];
+            }
+            """, reports: true);
+    }
+
     [Theory(DisplayName = "Dictionary replacement accounts for the equality of erased stable locals")]
     [InlineData("object value = new EqualList();", true)]
     [InlineData("object value = new List<Id>();", false)]
@@ -146,6 +178,8 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.SetItems(new Dictionary<int, object> { [0] = _items })[0];", true)]
     [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.SetItems(new[] { KeyValuePair.Create(0, (object)_items) })[0];", true)]
     [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.SetItems(new[] { KeyValuePair.Create(0, (object)_items), KeyValuePair.Create(0, (object)1) })[0];", false)]
+    [InlineData("public object Get(bool choose) => ImmutableDictionary<int, object>.Empty.Add(0, _items).SetItems(new[] { choose ? KeyValuePair.Create(0, (object)1) : KeyValuePair.Create(1, (object)2) })[0];", true)]
+    [InlineData("public object Get(bool choose) => ImmutableDictionary<int, object>.Empty.Add(0, _items).SetItems(new[] { choose ? KeyValuePair.Create(0, (object)1) : KeyValuePair.Create(1, (object)2), KeyValuePair.Create(0, (object)3) })[0];", false)]
     [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.SetItems(new[] { KeyValuePair.Create(0, (object)_items) })[1];", false)]
     [InlineData("public object Get() => ImmutableSortedDictionary<int, object>.Empty.SetItems(new[] { KeyValuePair.Create(0, (object)_items) })[0];", true)]
     [InlineData("public object Get() => ImmutableDictionary<string, object>.Empty.SetItems(new Dictionary<string, object>(StringComparer.InvariantCultureIgnoreCase) { [\"a\"] = 1, [\"A\"] = _items })[\"a\"];", true)]

@@ -4,6 +4,18 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Object member reads inspect known task results")]
+    [InlineData("public object Get() => Task.FromResult(new RecordBox(_items)).Result.Value;", true)]
+    [InlineData("public object Get() { var task = Task.FromResult(new RecordBox(_items.AsReadOnly())); return task.Result.Value; }", false)]
+    [InlineData("public async Task<object> Get() => (await Task.FromResult(new RecordBox(_items))).Value;", true)]
+    [InlineData("public object Get() => new ValueTask<KeyValuePair<int, object>>(KeyValuePair.Create(0, (object)_items)).Result.Value;", true)]
+    [InlineData("public object Get() => Task.FromResult(Tuple.Create<object>(_items)).GetAwaiter().GetResult().Item1;", true)]
+    [InlineData("public object Get(Task<RecordBox> pending) => pending.Result.Value;", false)]
+    public Task Analyze_Should_ReadObjectMembersFromKnownTaskResults(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Record properties follow explicit object and copy initializers")]
     [InlineData("new InitializedPayload { Value = _items }.Value", true)]
     [InlineData("new InitializedPayload { Value = _items.AsReadOnly() }.Value", false)]
