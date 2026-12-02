@@ -50,6 +50,22 @@ public sealed partial class DomainStateAnalyzerTests
             """, reports);
     }
 
+    [Theory(DisplayName = "Key-value pair member reads preserve the selected receiver alternatives")]
+    [InlineData("var pair = choose ? new KeyValuePair<int, object>(0, _items) : new KeyValuePair<int, object>(0, 1); return pair.Value;", true)]
+    [InlineData("var pair = choose ? KeyValuePair.Create(0, (object)_items.AsReadOnly()) : KeyValuePair.Create(0, (object)1); return pair.Value;", false)]
+    [InlineData("var pair = false ? KeyValuePair.Create(0, (object)_items) : KeyValuePair.Create(0, (object)1); return pair.Value;", false)]
+    [InlineData("var pair = candidate ?? KeyValuePair.Create(0, (object)_items); return pair.Value;", true)]
+    [InlineData("KeyValuePair<int, object>? pair = choose ? KeyValuePair.Create(0, (object)_items) : KeyValuePair.Create(0, (object)1); return pair.Value.Value;", true)]
+    [InlineData("var pair = choose switch { true => KeyValuePair.Create((object)_items, 0), false => KeyValuePair.Create((object)1, 0) }; return pair.Key;", true)]
+    [InlineData("var pair = choose ? KeyValuePair.Create(0, KeyValuePair.Create(0, (object)_items)) : KeyValuePair.Create(0, KeyValuePair.Create(0, (object)1)); return pair.Value.Value;", true)]
+    [InlineData("var pair = choose ? new RecordBox<KeyValuePair<int, object>>(KeyValuePair.Create(0, (object)_items)) : new RecordBox<KeyValuePair<int, object>>(KeyValuePair.Create(0, (object)1)); return pair.Value.Value;", true)]
+    public Task Analyze_Should_FollowPairMembersAcrossReceiverAlternatives(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, KeyValuePair<int, object>? candidate) { {{body}} }
+            """, reports);
+    }
+
     [Theory(DisplayName = "Dictionary exposure follows the entries that reach the result")]
     [InlineData("public object Items => new Dictionary<Id, Id>().AsReadOnly();", false)]
     [InlineData("public ReadOnlyDictionary<object, object> Items => new(new Dictionary<object, object>(new[] { new KeyValuePair<object, object>(_items, 1) }));", true)]

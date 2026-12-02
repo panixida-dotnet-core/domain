@@ -14,7 +14,7 @@ internal sealed partial class DomainCollectionProtection
     private bool? ExposesKnownProperty(IPropertyReferenceOperation property)
     {
         var values = ReadKnownPropertyValues(property).ToArray();
-        if (values.Length != 0)
+        if (values.Any(value => value is not null))
         {
             return values.Any(value => value is null ? HasUnprotectedType(property.Type) : ExposesUnprotectedCollection(value));
         }
@@ -57,22 +57,8 @@ internal sealed partial class DomainCollectionProtection
 
     private IEnumerable<IOperation?> ReadKnownPropertyValues(IPropertyReferenceOperation property)
     {
-        if (property.Instance is { } receiver && IsObjectPayloadProperty(property.Property))
-        {
-            return ReadObjectMember(receiver, property.Property);
-        }
-
-        IOperation? value;
-        if (property.Instance is not null && types.IsKeyValuePair(property.Property.ContainingType))
-        {
-            value = ReadKeyValuePairMember(property);
-        }
-        else
-        {
-            value = ReadReferenceTupleMember(property);
-        }
-
-        return value is null ? [] : [value];
+        return property.Instance is { } receiver && IsObjectPayloadProperty(property.Property)
+            ? ReadObjectMember(receiver, property.Property) : [];
     }
 
     private bool ExposesAnonymousInitializer(IAnonymousObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
@@ -81,9 +67,10 @@ internal sealed partial class DomainCollectionProtection
             IsRetainedInitializerMember(assignment.Target, replaced) && ExposesUnprotectedCollection(assignment.Value));
     }
 
-    private static bool IsObjectPayloadProperty(IPropertySymbol property)
+    private bool IsObjectPayloadProperty(IPropertySymbol property)
     {
-        return property.ContainingType.IsAnonymousType || (property.ContainingType.IsRecord
+        var type = property.ContainingType;
+        return type.IsAnonymousType || types.IsKeyValuePair(type) || types.IsReferenceTuple(type) || (type.IsRecord
             && property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax));
     }
 
@@ -91,9 +78,24 @@ internal sealed partial class DomainCollectionProtection
         Dictionary<(IOperation Receiver, IPropertySymbol Member), IOperation?[]>? alternatives = null)
     {
         receiver = ResolveMemberReceiver(receiver);
+        if (types.IsKeyValuePair(member.ContainingType)
+            && FindArgumentValue(ReadKeyValuePairArguments(receiver), ReadTupleOrPairMemberOrdinal(member)) is { } pairMember)
+        {
+            return [pairMember];
+        }
+
         if (receiver is IConversionOperation { OperatorMethod: null } conversion)
         {
             return ReadObjectMember(conversion.Operand, member, alternatives);
+        }
+
+        if (receiver is IPropertyReferenceOperation
+            {
+                Instance: { } nullable,
+                Property: { Name: "Value", ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
+            })
+        {
+            return ReadObjectMember(nullable, member, alternatives);
         }
 
         if (!HasMemberDeclaringType(receiver.Type, member.ContainingType))
@@ -104,14 +106,14 @@ internal sealed partial class DomainCollectionProtection
         return receiver switch
         {
             IAnonymousObjectCreationOperation anonymous => [ReadAssignedProperty(anonymous.Initializers, member)],
-            IObjectCreationOperation creation => ReadCreatedRecordMember(creation, member).DefaultIfEmpty(),
+            IObjectCreationOperation creation => ReadCreatedObjectMember(creation, member),
+            IInvocationOperation invocation => [ReadFactoryObjectMember(invocation, member)],
             IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member) is { } assigned
                 ? [assigned] : ReadObjectMember(copy.Operand, member, alternatives),
             IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation =>
                 ReadObjectMemberAlternatives(receiver, member, alternatives ?? []),
-            IPropertyReferenceOperation { Instance: { } instance } property when IsObjectPayloadProperty(property.Property) =>
-                ReadObjectMember(instance, property.Property, alternatives).SelectMany(value => value is null
-                    ? [null] : ReadObjectMember(value, member, alternatives)),
+            IPropertyReferenceOperation { Instance: not null } property when IsObjectPayloadProperty(property.Property) =>
+                ReadNestedObjectMember(property, member, alternatives),
             _ => [null]
         };
     }
@@ -122,16 +124,35 @@ internal sealed partial class DomainCollectionProtection
         var key = (receiver, member);
         if (!alternatives.TryGetValue(key, out var values))
         {
-            values = ReadValueAlternatives(receiver, ReadProjectionConstant)
-                .SelectMany(value => ReadObjectMember(value, member, alternatives)).Distinct().ToArray();
+            values = [.. ReadValueAlternatives(receiver, ReadProjectionConstant)
+                .SelectMany(value => ReadObjectMember(value, member, alternatives)).Distinct()];
             alternatives.Add(key, values);
         }
 
         return values;
     }
 
-    private static IEnumerable<IOperation> ReadCreatedRecordMember(IObjectCreationOperation creation, IPropertySymbol member)
+    private IEnumerable<IOperation?> ReadNestedObjectMember(IPropertyReferenceOperation property, IPropertySymbol member,
+        Dictionary<(IOperation Receiver, IPropertySymbol Member), IOperation?[]>? alternatives)
     {
+        return ReadObjectMember(property.Instance!, property.Property, alternatives)
+            .SelectMany(value => value is null || IsTupleFactoryRestValue(property.Property, member, value)
+                ? [value] : ReadObjectMember(value, member, alternatives));
+    }
+
+    private bool IsTupleFactoryRestValue(IPropertySymbol receiver, IPropertySymbol member, IOperation value)
+    {
+        return receiver.Name == TupleRest && member.Name == ReferenceTupleMemberNames[0]
+            && types.IsReferenceTuple(receiver.ContainingType) && !SymbolEqualityComparer.Default.Equals(receiver.Type, value.Type);
+    }
+
+    private IEnumerable<IOperation?> ReadCreatedObjectMember(IObjectCreationOperation creation, IPropertySymbol member)
+    {
+        if (!member.ContainingType.IsRecord)
+        {
+            return [FindArgumentValue(creation.Arguments, ReadTupleOrPairMemberOrdinal(member))];
+        }
+
         if (creation.Initializer is { } initializer && ReadAssignedProperty(initializer.Initializers, member) is { } assigned)
         {
             return [assigned];
@@ -139,12 +160,26 @@ internal sealed partial class DomainCollectionProtection
 
         var constants = ReadArgumentConstants(creation.Arguments);
         return creation.Arguments.Where(argument => GetPositionalProperties(argument, constants).Any(property => SameProperty(property, member)))
-            .Select(argument => argument.Value);
+            .Select(argument => argument.Value).DefaultIfEmpty();
+    }
+
+    private IOperation? ReadFactoryObjectMember(IInvocationOperation invocation, IPropertySymbol member) =>
+        types.IsReferenceTupleFactory(invocation.TargetMethod)
+            ? FindArgumentValue(invocation.Arguments, ReadTupleOrPairMemberOrdinal(member)) : null;
+
+    private int ReadTupleOrPairMemberOrdinal(IPropertySymbol member)
+    {
+        if (types.IsKeyValuePair(member.ContainingType))
+        {
+            return member.Name == "Key" ? 0 : 1;
+        }
+
+        return ReferenceTupleMemberNames.IndexOf(member.Name);
     }
 
     private static bool HasMemberDeclaringType(ITypeSymbol? receiverType, INamedTypeSymbol declaringType)
     {
-        for (var type = receiverType; type is not null; type = type.BaseType)
+        for (var type = receiverType is null ? null : UnwrapNullableType(receiverType); type is not null; type = type.BaseType)
         {
             if (SymbolEqualityComparer.Default.Equals(type, declaringType))
             {
@@ -166,12 +201,6 @@ internal sealed partial class DomainCollectionProtection
         return SymbolEqualityComparer.Default.Equals(left.OriginalDefinition, right.OriginalDefinition);
     }
 
-    private IOperation? ReadKeyValuePairMember(IPropertyReferenceOperation property)
-    {
-        var ordinal = property.Property.Name == "Key" ? 0 : 1;
-        return FindArgumentValue(ReadKeyValuePairArguments(property.Instance!), ordinal);
-    }
-
     private bool? ExposesIndexedPairMember(IPropertyReferenceOperation property, ITypeSymbol? filterType)
     {
         if (property.Instance is null || !types.IsKeyValuePair(property.Property.ContainingType))
@@ -184,64 +213,11 @@ internal sealed partial class DomainCollectionProtection
 
         bool ExposesMember(DomainCollectionProtection analysis, IOperation value)
         {
-            var ordinal = property.Property.Name == "Key" ? 0 : 1;
-            var member = FindArgumentValue(analysis.ReadKeyValuePairArguments(value), ordinal);
-            return member is null ? HasUnprotectedType(property.Type)
+            return analysis.ReadObjectMember(value, property.Property).Any(member => member is null
+                ? HasUnprotectedType(property.Type)
                 && (filterType is null || ReadTypeFilterMatch(property, filterType) != false)
-                : analysis.ExposesIndexedValue(member, filterType);
+                : analysis.ExposesIndexedValue(member, filterType));
         }
-    }
-
-    private ImmutableArray<IArgumentOperation> ReadKeyValuePairArguments(IOperation receiver)
-    {
-        return ResolveMemberReceiver(receiver) switch
-        {
-            IObjectCreationOperation creation when types.IsKeyValuePair(creation.Type!) =>
-                creation.Arguments,
-            IInvocationOperation invocation when types.IsKeyValuePairFactory(invocation.TargetMethod) =>
-                invocation.Arguments,
-            IConversionOperation { OperatorMethod: null } conversion => ReadKeyValuePairArguments(conversion.Operand),
-            IPropertyReferenceOperation { Property.Name: "Value", Property.ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable =>
-                ReadKeyValuePairArguments(nullable.Instance!),
-            IPropertyReferenceOperation property when types.IsKeyValuePair(property.Property.ContainingType)
-                && ReadKeyValuePairMember(property) is { } member => ReadKeyValuePairArguments(member),
-            _ => []
-        };
-    }
-
-    private IOperation? ReadReferenceTupleMember(IPropertyReferenceOperation property)
-    {
-        if (property.Instance is not { } receiver || !types.IsReferenceTuple(property.Property.ContainingType))
-        {
-            return null;
-        }
-
-        var ordinal = ReferenceTupleMemberNames.IndexOf(property.Property.Name);
-        return ReadReferenceTupleArgument(receiver, ordinal);
-    }
-
-    private IOperation? ReadReferenceTupleArgument(IOperation receiver, int ordinal)
-    {
-        receiver = ResolveMemberReceiver(receiver);
-        if (ordinal == 0 && receiver is IPropertyReferenceOperation { Property.Name: "Rest", Instance: { } outer } rest
-            && types.IsReferenceTuple(rest.Property.ContainingType)
-            && ResolveMemberReceiver(outer) is IInvocationOperation { Arguments.Length: 8 } factory
-            && types.IsReferenceTupleFactory(factory.TargetMethod))
-        {
-            return GetArgument(factory, 7);
-        }
-
-        return receiver switch
-        {
-            IObjectCreationOperation { Type: { } type } creation when types.IsReferenceTuple(type) =>
-                FindArgumentValue(creation.Arguments, ordinal),
-            IInvocationOperation invocation when types.IsReferenceTupleFactory(invocation.TargetMethod) =>
-                FindArgumentValue(invocation.Arguments, ordinal),
-            IConversionOperation { OperatorMethod: null } conversion => ReadReferenceTupleArgument(conversion.Operand, ordinal),
-            IPropertyReferenceOperation property when ReadReferenceTupleMember(property) is { } value =>
-                ReadReferenceTupleArgument(value, ordinal),
-            _ => null
-        };
     }
 
     private IOperation ResolveMemberReceiver(IOperation receiver) => ResolveStableMethodLocal(ResolveProjectionSource(receiver));

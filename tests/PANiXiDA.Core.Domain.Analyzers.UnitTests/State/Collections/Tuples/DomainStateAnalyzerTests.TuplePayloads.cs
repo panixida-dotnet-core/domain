@@ -8,11 +8,36 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("var tuple = Tuple.Create<object>(_items); var alias = tuple; return alias.Item1;", true)]
     [InlineData("var tuple = new Tuple<Tuple<object>>(new(_items)); return tuple.Item1.Item1;", true)]
     [InlineData("var tuple = Tuple.Create<int, int, int, int, int, int, int, object>(1, 2, 3, 4, 5, 6, 7, _items); return tuple.Rest.Item1;", true)]
+    [InlineData("var tuple = new Tuple<int, int, int, int, int, int, int, Tuple<object, object>>(0, 0, 0, 0, 0, 0, 0, new(1, _items)); return tuple.Rest.Item2;", true)]
     [InlineData("var tuple = new Tuple<object>(_items); tuple = new Tuple<object>(1); return tuple.Item1;", false)]
     public Task Analyze_Should_FollowReferenceTupleLocals(string body, bool reports)
     {
         return CheckReturnedCollectionAsync($$"""
             public object Get() { {{body}} }
+            """, reports);
+    }
+
+    [Fact(DisplayName = "A record member named Rest is read through its actual tuple value")]
+    public Task Analyze_Should_FollowTupleInRecordMemberNamedRest()
+    {
+        return CheckReturnedCollectionAsync("""
+            private sealed record Payload(Tuple<object> Rest);
+            public object Get() => new Payload(new Tuple<object>(_items)).Rest.Item1;
+            """, reports: true);
+    }
+
+    [Theory(DisplayName = "Reference tuple member reads preserve the selected receiver alternatives")]
+    [InlineData("var tuple = choose ? new Tuple<object>(_items) : new Tuple<object>(1); return tuple.Item1;", true)]
+    [InlineData("var tuple = choose ? Tuple.Create<object>(_items.AsReadOnly()) : Tuple.Create<object>(1); return tuple.Item1;", false)]
+    [InlineData("var tuple = candidate ?? new Tuple<object>(_items); return tuple.Item1;", true)]
+    [InlineData("var tuple = choose switch { true => Tuple.Create<object>(1), false => Tuple.Create<object>(_items) }; return tuple.Item1;", true)]
+    [InlineData("var tuple = choose ? Tuple.Create(0, 0, 0, 0, 0, 0, 0, (object)_items) : new Tuple<int, int, int, int, int, int, int, Tuple<object>>(0, 0, 0, 0, 0, 0, 0, new(1)); return tuple.Rest.Item1;", true)]
+    [InlineData("var tuple = choose ? Tuple.Create(0, 0, 0, 0, 0, 0, 0, (object)1) : new Tuple<int, int, int, int, int, int, int, Tuple<object>>(0, 0, 0, 0, 0, 0, 0, new(_items)); return tuple.Rest.Item1;", true)]
+    [InlineData("var tuple = choose ? Tuple.Create(0, 0, 0, 0, 0, 0, 0, (object)1) : new Tuple<int, int, int, int, int, int, int, Tuple<object>>(0, 0, 0, 0, 0, 0, 0, new(_items.AsReadOnly())); return tuple.Rest.Item1;", false)]
+    public Task Analyze_Should_FollowReferenceTupleMembersAcrossReceiverAlternatives(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, Tuple<object>? candidate) { {{body}} }
             """, reports);
     }
 

@@ -130,7 +130,7 @@ internal sealed partial class DomainCollectionProtection
             _ => []
         };
         var matches = resolved.Where(value => value is null || SymbolEqualityComparer.Default.Equals(element.Type, value.Type)).ToArray();
-        return matches.Length == 0 ? null : matches.Any(value => value is null
+        return matches.All(value => value is null) ? null : matches.Any(value => value is null
             ? HasUnprotectedType(element.Type) && ReadTypeFilterMatch(element, resultType) != false
             : ExposesTypeFilteredElement(value, resultType));
     }

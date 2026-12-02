@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -218,6 +220,24 @@ internal sealed partial class DomainCollectionProtection
         }
 
         return keysKnown || entries.Count != 0 ? entries : null;
+    }
+
+    private ImmutableArray<IArgumentOperation> ReadKeyValuePairArguments(IOperation receiver)
+    {
+        return ResolveMemberReceiver(receiver) switch
+        {
+            IObjectCreationOperation creation when types.IsKeyValuePair(creation.Type!) =>
+                creation.Arguments,
+            IInvocationOperation invocation when types.IsKeyValuePairFactory(invocation.TargetMethod) =>
+                invocation.Arguments,
+            IConversionOperation { OperatorMethod: null } conversion => ReadKeyValuePairArguments(conversion.Operand),
+            IPropertyReferenceOperation { Property.Name: "Value", Property.ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable =>
+                ReadKeyValuePairArguments(nullable.Instance!),
+            IPropertyReferenceOperation property when types.IsKeyValuePair(property.Property.ContainingType)
+                && FindArgumentValue(ReadKeyValuePairArguments(property.Instance!), ReadTupleOrPairMemberOrdinal(property.Property)) is { } member =>
+                ReadKeyValuePairArguments(member),
+            _ => []
+        };
     }
 
     private List<DictionaryEntry>? ReadCaseInsensitiveDictionaryEntries(
