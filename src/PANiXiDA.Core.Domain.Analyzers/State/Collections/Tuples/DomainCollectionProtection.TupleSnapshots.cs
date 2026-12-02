@@ -146,7 +146,7 @@ internal sealed partial class DomainCollectionProtection
 
     private IEnumerable<TuplePayload>? ReadSelectorTuplePayloads(IOperation read, TupleSnapshots? snapshots = null)
     {
-        var (root, path) = ReadTupleMemberPath(read);
+        var (root, path) = ReadTupleStoragePath(read);
         if (ReadReferenceSymbol(root) is not { } symbol)
         {
             return null;
@@ -339,14 +339,29 @@ internal sealed partial class DomainCollectionProtection
     private static List<TupleWrite>? ReadTupleWrites(ISymbol symbol, IOperation scope, IOperation owner)
     {
         var writes = new List<TupleWrite>();
-        foreach (var reference in scope.Descendants()
-            .Where(reference => SymbolEqualityComparer.Default.Equals(ReadReferenceSymbol(reference), symbol) && IsSelectorValueMutation(reference)))
+        foreach (var reference in scope.Descendants().Where(reference =>
+            (SymbolEqualityComparer.Default.Equals(ReadReferenceSymbol(reference), symbol)
+                || reference is ILocalReferenceOperation { Local.RefKind: not RefKind.None }) && IsSelectorValueMutation(reference)))
         {
+            var (storage, prefix) = ReadTupleStoragePath(reference, scope);
+            if (!SymbolEqualityComparer.Default.Equals(ReadReferenceSymbol(storage), symbol))
+            {
+                continue;
+            }
+
             var target = ReadSelectorValueTarget(reference);
             var (root, path) = ReadTupleMemberPath(target);
             if (root != reference || ReadTupleOwner(target) != owner)
             {
                 return null;
+            }
+
+            path = prefix.AddRange(path);
+            if (target.Parent is ISimpleAssignmentOperation { IsRef: true }
+                || target.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } alias }
+                && IsStableTupleAlias(alias.Symbol, scope))
+            {
+                continue;
             }
 
             if (target.Parent is ISimpleAssignmentOperation or ICoalesceAssignmentOperation)
