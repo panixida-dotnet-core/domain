@@ -16,7 +16,7 @@ internal sealed partial class DomainCollectionProtection
         var values = ReadKnownPropertyValues(property).ToArray();
         if (values.Length != 0)
         {
-            return values.Any(ExposesUnprotectedCollection);
+            return values.Any(value => value is null ? HasUnprotectedType(property.Type) : ExposesUnprotectedCollection(value));
         }
 
         if ((ExposesIndexedProperty(property) ?? ExposesIndexedPairMember(property, filterType: null)) is { } indexed)
@@ -55,7 +55,7 @@ internal sealed partial class DomainCollectionProtection
         return ExposesProjectedDictionary(receiver, keys: false, selectedKey: index);
     }
 
-    private IEnumerable<IOperation> ReadKnownPropertyValues(IPropertyReferenceOperation property)
+    private IEnumerable<IOperation?> ReadKnownPropertyValues(IPropertyReferenceOperation property)
     {
         if (property.Instance is { } receiver && IsPositionalRecordProperty(property.Property))
         {
@@ -107,28 +107,46 @@ internal sealed partial class DomainCollectionProtection
             && property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax);
     }
 
-    private IEnumerable<IOperation> ReadRecordMember(IOperation receiver, IPropertySymbol member)
+    private IEnumerable<IOperation?> ReadRecordMember(IOperation receiver, IPropertySymbol member,
+        Dictionary<(IOperation Receiver, IPropertySymbol Member), IOperation?[]>? alternatives = null)
     {
         receiver = ResolveMemberReceiver(receiver);
         if (receiver is IConversionOperation { OperatorMethod: null } conversion)
         {
-            return ReadRecordMember(conversion.Operand, member);
+            return ReadRecordMember(conversion.Operand, member, alternatives);
         }
 
         if (!HasRecordDeclaringType(receiver.Type, member.ContainingType))
         {
-            return [];
+            return [null];
         }
 
         return receiver switch
         {
-            IObjectCreationOperation creation => ReadCreatedRecordMember(creation, member),
+            IObjectCreationOperation creation => ReadCreatedRecordMember(creation, member).DefaultIfEmpty(),
             IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member) is { } assigned
-                ? [assigned] : ReadRecordMember(copy.Operand, member),
+                ? [assigned] : ReadRecordMember(copy.Operand, member, alternatives),
+            IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation =>
+                ReadRecordMemberAlternatives(receiver, member, alternatives ?? []),
             IPropertyReferenceOperation { Instance: { } instance } property when IsPositionalRecordProperty(property.Property) =>
-                ReadRecordMember(instance, property.Property).SelectMany(value => ReadRecordMember(value, member)),
-            _ => []
+                ReadRecordMember(instance, property.Property, alternatives).SelectMany(value => value is null
+                    ? [null] : ReadRecordMember(value, member, alternatives)),
+            _ => [null]
         };
+    }
+
+    private IOperation?[] ReadRecordMemberAlternatives(IOperation receiver, IPropertySymbol member,
+        Dictionary<(IOperation Receiver, IPropertySymbol Member), IOperation?[]> alternatives)
+    {
+        var key = (receiver, member);
+        if (!alternatives.TryGetValue(key, out var values))
+        {
+            values = ReadValueAlternatives(receiver, ReadProjectionConstant)
+                .SelectMany(value => ReadRecordMember(value, member, alternatives)).Distinct().ToArray();
+            alternatives.Add(key, values);
+        }
+
+        return values;
     }
 
     private static IEnumerable<IOperation> ReadCreatedRecordMember(IObjectCreationOperation creation, IPropertySymbol member)

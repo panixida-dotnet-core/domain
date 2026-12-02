@@ -39,6 +39,56 @@ public sealed partial class DomainStateAnalyzerTests
             """, reports);
     }
 
+    [Theory(DisplayName = "Positional record reads preserve the selected alternatives")]
+    [InlineData("choose ? new RecordBox(_items) : new RecordBox(1)", true)]
+    [InlineData("choose ? new RecordBox(_items.AsReadOnly()) : new RecordBox(1)", false)]
+    [InlineData("false ? new RecordBox(_items) : new RecordBox(1)", false)]
+    [InlineData("candidate ?? new RecordBox(_items)", true)]
+    [InlineData("candidate ?? new RecordBox(_items.AsReadOnly())", false)]
+    [InlineData("choose switch { true => new RecordBox(_items), false => new RecordBox(1) }", true)]
+    [InlineData("choose switch { true => new RecordBox(_items.AsReadOnly()), false => new RecordBox(1) }", false)]
+    public Task Analyze_Should_FollowPositionalPropertiesAcrossRecordAlternatives(string value, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, RecordBox? candidate)
+            {
+                var payload = {{value}};
+                return payload.Value;
+            }
+            """, reports);
+    }
+
+    [Theory(DisplayName = "An opaque alternative retains the declared collection risk of a record member")]
+    [InlineData("return payload.Value;", true)]
+    [InlineData("return new object[] { payload.Value }.OfType<object>().ToImmutableArray();", true)]
+    [InlineData("return new object[] { payload.Value }.OfType<string>().ToImmutableArray();", false)]
+    public Task Analyze_Should_RetainUnknownPositionalRecordMemberAlternatives(string statement, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(RecordBox<IReadOnlyCollection<Id>>? candidate)
+            {
+                var payload = candidate ?? new RecordBox<IReadOnlyCollection<Id>>(_items.AsReadOnly());
+                {{statement}}
+            }
+            """, reports);
+    }
+
+    [Fact(DisplayName = "Positional record reads reuse shared alternatives")]
+    public Task Analyze_Should_ReusePositionalRecordMemberAlternatives()
+    {
+        const int localCount = 30;
+        string locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
+            $"var payload{index} = choose ? payload{index - 1} with {{ Other = 1 }} : payload{index - 1} with {{ Other = 2 }};"));
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose)
+            {
+                var payload0 = new RecordBox(_items);
+                {{locals}}
+                return payload{{localCount}}.Value;
+            }
+            """, reports: true);
+    }
+
     [Fact(DisplayName = "Record copies reuse analysis of shared local initializers")]
     public Task Analyze_Should_ReuseRecordCopyInitializers()
     {

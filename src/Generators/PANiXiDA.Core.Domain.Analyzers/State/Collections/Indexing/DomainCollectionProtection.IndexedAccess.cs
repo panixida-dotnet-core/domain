@@ -34,7 +34,14 @@ internal sealed partial class DomainCollectionProtection
             return written;
         }
 
-        var source = ResolveProjectionValue(instance);
+        var (resolved, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(instance));
+        if (unknownContents)
+        {
+            return filterType is null || (types.HasErasedType(filterType) || HasUnprotectedType(filterType))
+                && ReadTypeFilterMatch(access, filterType) != false;
+        }
+
+        var source = ResolveProjectionValue(resolved);
         if (source is IArrayCreationOperation creation)
         {
             return creation.Initializer is { } initializer && ReadArrayInitializerElements(initializer, access.Indices, 0).Any(ExposesValue);

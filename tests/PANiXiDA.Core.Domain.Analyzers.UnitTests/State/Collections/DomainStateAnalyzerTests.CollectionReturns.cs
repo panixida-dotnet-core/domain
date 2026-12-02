@@ -15,6 +15,34 @@ public sealed partial class DomainStateAnalyzerTests
         return CheckReturnedCollectionAsync(member, reports);
     }
 
+    [Theory(DisplayName = "Array element returns follow stable local arrays and guard against changed contents")]
+    [InlineData("var values = new object[] { _items }; return values[0];", true)]
+    [InlineData("var values = new object[] { _items.AsReadOnly() }; return values[0];", false)]
+    [InlineData("var values = new object[] { _items, 1 }; _ = values[0]; return values[1];", false)]
+    [InlineData("var values = new object[,] { { 1, _items } }; return values[0, 1];", true)]
+    [InlineData("object[] values = [_items, 1]; return values[0];", true)]
+    [InlineData("var values = new object[] { 1 }; values[0] = _items; return values[0];", true)]
+    [InlineData("var values = new object[] { 1 }; var alias = values; alias[0] = _items; return values[0];", true)]
+    [InlineData("var values = new object[] { 1 }; ref var cell = ref values[0]; cell = _items; return values[0];", true)]
+    public Task Analyze_Should_FollowOrdinaryArrayElements(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get() { {{body}} }
+            """, reports);
+    }
+
+    [Theory(DisplayName = "Type filters narrow the potential contents of changed ordinary arrays")]
+    [InlineData("var values = new object[] { 1 }; values[0] = _items; return new object[] { values[0] }.OfType<object>().ToImmutableArray();", true)]
+    [InlineData("var values = new object[] { 1 }; values[0] = _items; return new object[] { values[0] }.OfType<List<Id>>().ToImmutableArray();", true)]
+    [InlineData("var values = new object[] { 1 }; values[0] = _items; return new object[] { values[0] }.OfType<int>().ToImmutableArray();", false)]
+    [InlineData("var values = new KeyValuePair<int, object>[] { new(0, 1) }; values[0] = new(0, _items); return new object[] { values[0] }.OfType<IComparable>().ToImmutableArray();", false)]
+    public Task Analyze_Should_FilterUncertainOrdinaryArrayElements(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get() { {{body}} }
+            """, reports);
+    }
+
     [Theory(DisplayName = "Read-only wrappers preserve the exposure of local source elements")]
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { _items }; IReadOnlyCollection<object> result = values.AsReadOnly(); return result; }", true)]
     [InlineData("public IReadOnlyCollection<object> Get() { var values = new List<object> { 1 }; IReadOnlyCollection<object> result = values.AsReadOnly(); return result; }", false)]
