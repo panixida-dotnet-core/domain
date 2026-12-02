@@ -51,14 +51,14 @@ internal sealed partial class DomainCollectionProtection
             storage[(ReadReferenceSymbol(root), pathKey)] = (root, currentPath);
         }
 
-        return storage.Values.DefaultIfEmpty((alias, path)).ToArray();
+        return [.. storage.Values.DefaultIfEmpty((alias, path))];
     }
 
     private static IOperation[] ReadTupleAliasBindings(ILocalReferenceOperation alias, TupleSnapshots snapshots)
     {
         if (!snapshots.AliasBindings.TryGetValue(alias, out var bindings))
         {
-            bindings = ReadReachingAliasValues(alias, snapshots).SelectMany(value => ReadValueAlternatives(value, readConstant: null)).ToArray();
+            bindings = [.. ReadReachingAliasValues(alias, snapshots).SelectMany(value => ReadValueAlternatives(value, readConstant: null))];
             snapshots.AliasBindings.Add(alias, bindings);
         }
 
