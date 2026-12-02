@@ -389,12 +389,17 @@ Quality Gate succeeds.
 
 ## Repository Layout
 
+`src/Generators/Shared` holds declaration checks and diagnostic definitions
+compiled into both `Analyzers` and `SourceGenerators`.
+
 ```text
 .
 |-- src/
-|   |-- PANiXiDA.Core.Domain.Analyzers/
-|   |-- PANiXiDA.Core.Domain.CodeFixes/
-|   |-- PANiXiDA.Core.Domain.SourceGenerators/
+|   |-- Generators/
+|   |   |-- PANiXiDA.Core.Domain.Analyzers/
+|   |   |-- PANiXiDA.Core.Domain.CodeFixes/
+|   |   |-- PANiXiDA.Core.Domain.SourceGenerators/
+|   |   `-- Shared/
 |   `-- PANiXiDA.Core.Domain/
 |-- tests/
 |   |-- PANiXiDA.Core.Domain.Analyzers.UnitTests/

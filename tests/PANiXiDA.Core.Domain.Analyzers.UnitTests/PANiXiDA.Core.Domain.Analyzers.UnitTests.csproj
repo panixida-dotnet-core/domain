@@ -2,6 +2,6 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <ProjectReference Include="../../src/PANiXiDA.Core.Domain/PANiXiDA.Core.Domain.csproj" />
-        <ProjectReference Include="../../src/PANiXiDA.Core.Domain.Analyzers/PANiXiDA.Core.Domain.Analyzers.csproj" />
+        <ProjectReference Include="../../src/Generators/PANiXiDA.Core.Domain.Analyzers/PANiXiDA.Core.Domain.Analyzers.csproj" />
     </ItemGroup>
 </Project>

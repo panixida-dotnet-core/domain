@@ -1,6 +1,8 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.Shared.Declarations;
 using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
 
 namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
@@ -11,16 +13,9 @@ namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
 [Generator(LanguageNames.CSharp)]
 public sealed partial class ValueObjectGenerator : IIncrementalGenerator
 {
-    internal const string GeneratorName = "PANiXiDA.Core.Domain.Generators.ValueObjectGenerator";
     private const string ValueObjectName = "ValueObject";
-    private const string ValueObjectMetadataName = "PANiXiDA.Core.Domain.ValueObjects.ValueObject";
 
-    internal static readonly DiagnosticDescriptor PartialRequired = new(
-        "PDOMAIN201", "Value object generation requires partial types",
-        "Type '{0}' must be partial to generate value object methods",
-        DomainDiagnostics.Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
-
-    internal static readonly DiagnosticDescriptor FileLocalUnsupported = new(
+    private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
         "PDOMAIN202", "File-local types cannot contain generated value objects",
         "Type '{0}' must not be file-local to generate value object methods",
         DomainDiagnostics.Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -45,7 +40,7 @@ public sealed partial class ValueObjectGenerator : IIncrementalGenerator
             {
                 "PDOMAIN202" => FileLocalUnsupported,
                 "PDOMAIN203" => ComponentsRequired,
-                _ => PartialRequired
+                _ => DomainDiagnostics.ValueObjectPartialRequired
             };
             generation.Emit(productionContext, descriptor);
         });
@@ -56,16 +51,16 @@ public sealed partial class ValueObjectGenerator : IIncrementalGenerator
         CancellationToken cancellationToken)
     {
         var declaration = (ClassDeclarationSyntax)context.Node;
-        if (FindTarget(declaration, context.SemanticModel, cancellationToken) is not { } target)
+        if (ValueObjectTarget.Find(declaration, context.SemanticModel, cancellationToken) is not { } target)
         {
             return null;
         }
 
         var (type, valueObjectType, generateEquality, generateToString) = target;
-        var declarationError = TypeDeclarationValidator.Validate(type, PartialRequired, FileLocalUnsupported, cancellationToken);
-        if (declarationError.HasValue)
+        if (TypeDeclarationValidator.Validate(type, cancellationToken) is { } error)
         {
-            return declarationError;
+            var descriptor = error.IsFileLocal ? FileLocalUnsupported : DomainDiagnostics.ValueObjectPartialRequired;
+            return GenerationResult.Error(error.TypeName, descriptor.Id, error.Location);
         }
 
         var properties = generateEquality

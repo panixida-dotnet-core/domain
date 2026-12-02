@@ -2,6 +2,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.Shared.Declarations;
 using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
 
 namespace PANiXiDA.Core.Domain.SourceGenerators.Identifiers;
@@ -13,17 +15,8 @@ namespace PANiXiDA.Core.Domain.SourceGenerators.Identifiers;
 public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
 {
     private const string IdentifierName = "StronglyTypedId";
-    private const string IdentifierMetadataName = "PANiXiDA.Core.Domain.Identifiers.IStronglyTypedId";
 
-    internal static readonly DiagnosticDescriptor PartialRequired = new(
-        "PDOMAIN301",
-        "Identifier generation requires partial types",
-        "Type '{0}' must be partial to generate the identifier string representation",
-        DomainDiagnostics.Category,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-
-    internal static readonly DiagnosticDescriptor FileLocalUnsupported = new(
+    private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
         "PDOMAIN302",
         "File-local types cannot contain generated identifiers",
         "Type '{0}' must not be file-local to generate the identifier string representation",
@@ -43,7 +36,7 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(identifiers, static (productionContext, generation) =>
         {
-            var descriptor = generation.DiagnosticId == FileLocalUnsupported.Id ? FileLocalUnsupported : PartialRequired;
+            var descriptor = generation.DiagnosticId == FileLocalUnsupported.Id ? FileLocalUnsupported : DomainDiagnostics.StronglyTypedIdPartialRequired;
             generation.Emit(productionContext, descriptor);
         });
     }
@@ -52,20 +45,16 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
         GeneratorSyntaxContext context,
         CancellationToken cancellationToken)
     {
-        if (FindTarget((TypeDeclarationSyntax)context.Node, context.SemanticModel, cancellationToken) is not { } target)
+        if (StronglyTypedIdTarget.Find((TypeDeclarationSyntax)context.Node, context.SemanticModel, cancellationToken) is not { } target)
         {
             return null;
         }
 
         var (type, identifierType) = target;
-        var declarationError = TypeDeclarationValidator.Validate(
-            type,
-            PartialRequired,
-            FileLocalUnsupported,
-            cancellationToken);
-        if (declarationError.HasValue)
+        if (TypeDeclarationValidator.Validate(type, cancellationToken) is { } error)
         {
-            return declarationError;
+            var descriptor = error.IsFileLocal ? FileLocalUnsupported : DomainDiagnostics.StronglyTypedIdPartialRequired;
+            return GenerationResult.Error(error.TypeName, descriptor.Id, error.Location);
         }
 
         var valueProperty = identifierType.GetMembers("Value").OfType<IPropertySymbol>().Single();
@@ -74,27 +63,5 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
             && implementation.ExplicitInterfaceImplementations.IsEmpty;
         string source = StronglyTypedIdSourceBuilder.Build(type, identifierType, hasPublicValue);
         return GenerationResult.Success(TypeSourceBuilder.GetHintName(type, IdentifierName), source);
-    }
-
-    internal static (INamedTypeSymbol Type, INamedTypeSymbol Interface)? FindTarget(TypeDeclarationSyntax declaration, SemanticModel model,
-        CancellationToken cancellationToken)
-    {
-        var type = model.GetDeclaredSymbol(declaration, cancellationToken)!;
-        var identifierType = model.Compilation.GetTypeByMetadataName(IdentifierMetadataName);
-        if (type.TypeKind != TypeKind.Struct || identifierType is null
-            || !type.AllInterfaces.Any(item => SymbolEqualityComparer.Default.Equals(item, identifierType))
-            || HasDeclaredToString(type))
-        {
-            return null;
-        }
-
-        return TypeDeclarationValidator.IsFirstDeclarationWithBaseList(type, declaration, cancellationToken) ? (type, identifierType) : null;
-    }
-
-    private static bool HasDeclaredToString(INamedTypeSymbol type)
-    {
-        return type.GetMembers("ToString").OfType<IMethodSymbol>().Any(method =>
-            !method.IsImplicitlyDeclared && method.MethodKind == MethodKind.Ordinary
-            && method.Arity == 0 && method.Parameters.IsEmpty);
     }
 }

@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 using PANiXiDA.Core.Domain.Analyzers.State.Types;
-using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+using PANiXiDA.Core.Domain.Shared;
 
 namespace PANiXiDA.Core.Domain.Analyzers.State;
 

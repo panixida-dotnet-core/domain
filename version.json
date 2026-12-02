@@ -12,6 +12,7 @@
   },
   "pathFilters": [
     ":/src/PANiXiDA.Core.Domain/",
+    ":/src/Generators/",
     ":/src/PANiXiDA.Core.Domain.Analyzers/",
     ":/src/PANiXiDA.Core.Domain.CodeFixes/",
     ":/src/PANiXiDA.Core.Domain.Generators/",

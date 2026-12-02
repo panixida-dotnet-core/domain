@@ -5,10 +5,8 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-using PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
-using PANiXiDA.Core.Domain.SourceGenerators.Identifiers;
-using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
-using PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
+using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.Shared.Declarations;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Declarations;
 
@@ -20,7 +18,7 @@ public sealed class PartialDeclarationAnalyzer : DiagnosticAnalyzer
 {
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        [EnumerationGenerator.PartialRequired, ValueObjectGenerator.PartialRequired, StronglyTypedIdGenerator.PartialRequired];
+        [DomainDiagnostics.EnumerationPartialRequired, DomainDiagnostics.ValueObjectPartialRequired, DomainDiagnostics.StronglyTypedIdPartialRequired];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -39,10 +37,10 @@ public sealed class PartialDeclarationAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        Report(context, EnumerationGenerator.FindTarget(declaration, context.SemanticModel, context.CancellationToken),
-            EnumerationGenerator.PartialRequired, EnumerationGenerator.FileLocalUnsupported);
-        Report(context, ValueObjectGenerator.FindTarget(declaration, context.SemanticModel, context.CancellationToken)?.Type,
-            ValueObjectGenerator.PartialRequired, ValueObjectGenerator.FileLocalUnsupported);
+        Report(context, EnumerationTarget.Find(declaration, context.SemanticModel, context.CancellationToken),
+            DomainDiagnostics.EnumerationPartialRequired);
+        Report(context, ValueObjectTarget.Find(declaration, context.SemanticModel, context.CancellationToken)?.Type,
+            DomainDiagnostics.ValueObjectPartialRequired);
     }
 
     private static void AnalyzeIdentifier(SyntaxNodeAnalysisContext context)
@@ -50,18 +48,17 @@ public sealed class PartialDeclarationAnalyzer : DiagnosticAnalyzer
         var declaration = (TypeDeclarationSyntax)context.Node;
         if (declaration.BaseList is not null && declaration.Modifiers.Any(SyntaxKind.PartialKeyword))
         {
-            Report(context, StronglyTypedIdGenerator.FindTarget(declaration, context.SemanticModel, context.CancellationToken)?.Type,
-                StronglyTypedIdGenerator.PartialRequired, StronglyTypedIdGenerator.FileLocalUnsupported);
+            Report(context, StronglyTypedIdTarget.Find(declaration, context.SemanticModel, context.CancellationToken)?.Type,
+                DomainDiagnostics.StronglyTypedIdPartialRequired);
         }
     }
 
-    private static void Report(SyntaxNodeAnalysisContext context, INamedTypeSymbol? type, DiagnosticDescriptor partialRequired,
-        DiagnosticDescriptor fileLocalUnsupported)
+    private static void Report(SyntaxNodeAnalysisContext context, INamedTypeSymbol? type, DiagnosticDescriptor partialRequired)
     {
-        if (type is not null && TypeDeclarationValidator.Validate(type, partialRequired, fileLocalUnsupported, context.CancellationToken)
-            is { } error && error.DiagnosticId == partialRequired.Id)
+        if (type is not null && TypeDeclarationValidator.Validate(type, context.CancellationToken)
+            is { IsFileLocal: false } error)
         {
-            context.ReportDiagnostic(Diagnostic.Create(partialRequired, error.Location, error.ErrorType));
+            context.ReportDiagnostic(Diagnostic.Create(partialRequired, error.Location, error.TypeName));
         }
     }
 }

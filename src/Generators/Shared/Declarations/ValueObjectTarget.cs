@@ -4,13 +4,14 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+namespace PANiXiDA.Core.Domain.Shared.Declarations;
 
-namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
-
-public sealed partial class ValueObjectGenerator
+internal static class ValueObjectTarget
 {
-    internal static (INamedTypeSymbol Type, INamedTypeSymbol Base, bool GenerateEquality, bool GenerateToString)? FindTarget(
+    internal const string GeneratorName = "PANiXiDA.Core.Domain.Generators.ValueObjectGenerator";
+    private const string ValueObjectMetadataName = "PANiXiDA.Core.Domain.ValueObjects.ValueObject";
+
+    internal static (INamedTypeSymbol Type, INamedTypeSymbol Base, bool GenerateEquality, bool GenerateToString)? Find(
         ClassDeclarationSyntax declaration, SemanticModel model, CancellationToken cancellationToken)
     {
         var type = model.GetDeclaredSymbol(declaration, cancellationToken)!;

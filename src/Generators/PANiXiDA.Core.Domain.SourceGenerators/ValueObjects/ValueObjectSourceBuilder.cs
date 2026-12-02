@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
+using PANiXiDA.Core.Domain.Shared.Declarations;
 using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
 
 namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
@@ -19,7 +20,7 @@ internal static class ValueObjectSourceBuilder
         {
             builder.Append(indent).AppendLine("/// <inheritdoc />");
             builder.Append(indent).Append("[global::System.CodeDom.Compiler.GeneratedCode(")
-                .Append(SymbolDisplay.FormatLiteral(ValueObjectGenerator.GeneratorName, quote: true)).AppendLine(", \"1.0\")]");
+                .Append(SymbolDisplay.FormatLiteral(ValueObjectTarget.GeneratorName, quote: true)).AppendLine(", \"1.0\")]");
             builder.Append(indent).AppendLine("protected override global::System.Collections.Generic.IEnumerable<object?> GetEqualityComponents()");
             builder.Append(indent).AppendLine("{");
             foreach (var property in properties)
@@ -39,7 +40,7 @@ internal static class ValueObjectSourceBuilder
 
             builder.Append(indent).AppendLine("/// <inheritdoc />");
             builder.Append(indent).Append("[global::System.CodeDom.Compiler.GeneratedCode(")
-                .Append(SymbolDisplay.FormatLiteral(ValueObjectGenerator.GeneratorName, quote: true)).AppendLine(", \"1.0\")]");
+                .Append(SymbolDisplay.FormatLiteral(ValueObjectTarget.GeneratorName, quote: true)).AppendLine(", \"1.0\")]");
             string componentNames = string.Join(", ", properties.Select(property => SymbolDisplay.FormatLiteral(property.Name, quote: true)));
             string source = $$"""
                 public override string ToString()
