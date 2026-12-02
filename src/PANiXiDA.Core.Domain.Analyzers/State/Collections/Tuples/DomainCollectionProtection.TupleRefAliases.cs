@@ -7,49 +7,62 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
-    private sealed class TupleAliasResolution
-    {
-        public HashSet<IOperation> ActiveReferences { get; } = [];
-
-        public int CyclesEncountered { get; set; }
-    }
-
     private static (IOperation Root, ImmutableArray<string> Path)[] ReadTupleStoragePaths(
-        IOperation value, ImmutableArray<string> componentPath, TupleSnapshots snapshots, TupleAliasResolution? resolution = null)
+        IOperation value, ImmutableArray<string> componentPath, TupleSnapshots snapshots)
     {
         var (root, path) = ReadTupleMemberPath(value);
         path = path.AddRange(componentPath);
-        if (root is not ILocalReferenceOperation { Local.RefKind: not RefKind.None } alias)
+        return root is ILocalReferenceOperation { Local.RefKind: not RefKind.None } alias
+            ? CollectTupleAliasStorage(alias, path, snapshots) : [(root, path)];
+    }
+
+    private static (IOperation Root, ImmutableArray<string> Path)[] CollectTupleAliasStorage(
+        ILocalReferenceOperation alias, ImmutableArray<string> path, TupleSnapshots snapshots)
+    {
+        var pending = new Stack<(IOperation Value, ImmutableArray<string> Path)>();
+        var visited = new HashSet<(ILocalReferenceOperation Reference, string Path)>();
+        var storage = new Dictionary<(ISymbol? Symbol, string Path), (IOperation Root, ImmutableArray<string> Path)>();
+        pending.Push((alias, path));
+        while (pending.Count > 0)
         {
-            return [(root, path)];
+            var (value, suffix) = pending.Pop();
+            var (root, prefix) = ReadTupleMemberPath(value);
+            var currentPath = prefix.AddRange(suffix);
+            var pathKey = string.Join(".", currentPath);
+            if (root is ILocalReferenceOperation { Local.RefKind: not RefKind.None } reference)
+            {
+                if (!visited.Add((reference, pathKey)))
+                {
+                    continue;
+                }
+
+                var bindings = ReadTupleAliasBindings(reference, snapshots);
+                if (bindings.Length > 0)
+                {
+                    foreach (var binding in bindings)
+                    {
+                        pending.Push((binding, currentPath));
+                    }
+
+                    continue;
+                }
+            }
+
+            storage[(ReadReferenceSymbol(root), pathKey)] = (root, currentPath);
         }
 
-        var key = (alias, string.Join(".", path));
-        if (snapshots.AliasStorage.TryGetValue(key, out var cached))
+        return storage.Values.DefaultIfEmpty((alias, path)).ToArray();
+    }
+
+    private static IOperation[] ReadTupleAliasBindings(ILocalReferenceOperation alias, TupleSnapshots snapshots)
+    {
+        if (!snapshots.AliasBindings.TryGetValue(alias, out var bindings))
         {
-            return cached;
+            bindings = ReadReachingAliasValues(alias, snapshots).SelectMany(value => ReadValueAlternatives(value, readConstant: null)).ToArray();
+            snapshots.AliasBindings.Add(alias, bindings);
         }
 
-        resolution ??= new TupleAliasResolution();
-        if (!resolution.ActiveReferences.Add(alias))
-        {
-            resolution.CyclesEncountered++;
-            return [(root, path)];
-        }
-
-        var previousCycles = resolution.CyclesEncountered;
-        var resolved = ReadReachingAliasValues(alias, snapshots).SelectMany(value => ReadValueAlternatives(value, readConstant: null))
-            .SelectMany(value => ReadTupleStoragePaths(value, path, snapshots, resolution))
-            .GroupBy(storage => (ReadReferenceSymbol(storage.Root), string.Join(".", storage.Path))).Select(group => group.First()).ToArray();
-        resolution.ActiveReferences.Remove(alias);
-
-        var storage = resolved.Length == 0 ? [(root, path)] : resolved;
-        if (resolution.CyclesEncountered == previousCycles)
-        {
-            snapshots.AliasStorage.Add(key, storage);
-        }
-
-        return storage;
+        return bindings;
     }
 
     private static IEnumerable<IOperation> ReadReachingAliasValues(ILocalReferenceOperation alias, TupleSnapshots snapshots)

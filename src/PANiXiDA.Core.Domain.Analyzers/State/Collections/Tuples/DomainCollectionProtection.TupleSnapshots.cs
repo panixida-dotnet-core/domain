@@ -14,7 +14,7 @@ internal sealed partial class DomainCollectionProtection
     {
         public Dictionary<IOperation, TupleSelectorFlow> Flows { get; } = [];
 
-        public Dictionary<(ILocalReferenceOperation Reference, string Path), (IOperation Root, ImmutableArray<string> Path)[]> AliasStorage { get; } = [];
+        public Dictionary<ILocalReferenceOperation, IOperation[]> AliasBindings { get; } = [];
 
         public Dictionary<(IOperation Read, ISymbol Storage, string Path, ImmutableDictionary<ISymbol, ProjectionInput> Bindings), TuplePayload[]> Payloads { get; } = [];
     }
@@ -379,6 +379,12 @@ internal sealed partial class DomainCollectionProtection
             (SymbolEqualityComparer.Default.Equals(ReadReferenceSymbol(reference), symbol)
                 || reference is ILocalReferenceOperation { Local.RefKind: not RefKind.None }) && IsSelectorValueMutation(reference)))
         {
+            var target = ReadSelectorValueTarget(reference);
+            if (IsTupleAliasBinding(target))
+            {
+                continue;
+            }
+
             var targets = ReadTupleStoragePaths(reference, [], snapshots);
             var prefixes = targets.Where(storage => SymbolEqualityComparer.Default.Equals(ReadReferenceSymbol(storage.Root), symbol))
                 .Select(storage => storage.Path).ToArray();
@@ -387,16 +393,10 @@ internal sealed partial class DomainCollectionProtection
                 continue;
             }
 
-            var target = ReadSelectorValueTarget(reference);
             var (root, path) = ReadTupleMemberPath(target);
             if (root != reference || ReadTupleOwner(target) != owner)
             {
                 return null;
-            }
-
-            if (IsTupleAliasBinding(target))
-            {
-                continue;
             }
 
             var exact = targets.Length == 1;
