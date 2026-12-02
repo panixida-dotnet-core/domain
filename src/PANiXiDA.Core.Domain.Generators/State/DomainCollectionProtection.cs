@@ -166,7 +166,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     }
 
     private readonly struct TupleWrite(ImmutableArray<string> path, IAssignmentOperation assignment,
-        IOperation target, ImmutableArray<string> sourcePath = default, ITypeSymbol? sourceType = null)
+        IOperation target, ImmutableArray<string> sourcePath = default, ITypeSymbol? sourceType = null, IMethodSymbol? outputConversion = null)
     {
         public ImmutableArray<string> Path { get; } = path;
 
@@ -177,6 +177,8 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         public ImmutableArray<string> SourcePath { get; } = sourcePath;
 
         public ITypeSymbol? SourceType { get; } = sourceType;
+
+        public IMethodSymbol? OutputConversion { get; } = outputConversion;
     }
 
     private sealed class TupleSelectorFlow(ControlFlowGraph graph)
@@ -498,9 +500,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         payloads.Where(leaf => leaf.Path.AsSpan().StartsWith(path.AsSpan()))
             .Select(leaf => leaf.WithPath(leaf.Path.RemoveRange(0, path.Length)));
 
-    private IEnumerable<TuplePayload> ReadWrittenTuplePayloads(TupleWrite write, TupleSnapshots snapshots) =>
-        write.SourceType is not null ? ReadDeconstructedTuplePayloads(write, snapshots)
-            : ReadTuplePayloads(write.Assignment.Value, write.Path, snapshots);
+    private IEnumerable<TuplePayload> ReadWrittenTuplePayloads(TupleWrite write, TupleSnapshots snapshots)
+    {
+        if (write.SourceType is not { } sourceType)
+        {
+            return ReadTuplePayloads(write.Assignment.Value, write.Path, snapshots);
+        }
+
+        if (!write.SourcePath.IsDefault)
+        {
+            return ReadDeconstructedTuplePayloads(write, snapshots);
+        }
+
+        var exposes = ExposesUnprotectedProjection(sourceType, write.Target.Type!, write.OutputConversion);
+        return [new TuplePayload(write.Path, write.Assignment.Value, this, exposes)];
+    }
 
     private IEnumerable<TuplePayload> ReadDeconstructedTuplePayloads(TupleWrite write, TupleSnapshots snapshots)
     {
@@ -602,7 +616,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         {
             if (sourceType is not INamedTypeSymbol { IsTupleType: true } type || index >= type.TupleElements.Length)
             {
-                return null;
+                return ReadUserDeconstructionWrite(assignment, target, path, positions);
             }
 
             var field = type.TupleElements[index];
@@ -611,6 +625,35 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return new TupleWrite(path, assignment, target, sourcePath.MoveToImmutable(), sourceType);
+    }
+
+    private static TupleWrite? ReadUserDeconstructionWrite(IDeconstructionAssignmentOperation assignment, IOperation target,
+        ImmutableArray<string> path, Stack<int> positions)
+    {
+        var info = assignment.SemanticModel!.GetDeconstructionInfo((AssignmentExpressionSyntax)assignment.Syntax);
+        var source = assignment.Value.Type;
+        foreach (var index in positions)
+        {
+            if (index >= info.Nested.AsSpan().Length)
+            {
+                return null;
+            }
+
+            source = ReadDeconstructionOutputType(source, info.Method, index);
+            info = info.Nested[index];
+        }
+
+        return new TupleWrite(path, assignment, target, sourceType: source, outputConversion: info.Conversion.GetValueOrDefault().MethodSymbol);
+    }
+
+    private static ITypeSymbol? ReadDeconstructionOutputType(ITypeSymbol? type, IMethodSymbol? method, int index)
+    {
+        if (method is not null)
+        {
+            return method.Parameters[index].Type;
+        }
+
+        return ((INamedTypeSymbol)type!).TupleElements[index].Type;
     }
 
     private static ISymbol? ReadReferenceSymbol(IOperation operation) => operation switch
@@ -4970,6 +5013,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     internal bool ExposesUnprotectedProjection(ITypeSymbol source, ITypeSymbol target, IMethodSymbol? operatorMethod)
     {
+        if (IsScalar(UnwrapNullableType(target)))
+        {
+            return false;
+        }
+
         if (IsStandardReadOnlyConversion(target, operatorMethod))
         {
             return types.ContainsUnprotectedCollection(target);
@@ -4987,6 +5035,11 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private bool ExposesConvertedValue(IOperation operand, ITypeSymbol target, IMethodSymbol? operatorMethod)
     {
+        if (IsScalar(UnwrapNullableType(target)))
+        {
+            return false;
+        }
+
         if (IsStandardReadOnlyConversion(target, operatorMethod))
         {
             return types.ContainsMutableCollection(target) || ExposesCopiedElements(operand);
