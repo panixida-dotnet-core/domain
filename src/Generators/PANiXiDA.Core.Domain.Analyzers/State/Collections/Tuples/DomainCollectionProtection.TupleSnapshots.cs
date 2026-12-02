@@ -220,6 +220,11 @@ internal sealed partial class DomainCollectionProtection
             return SelectTuplePath(ReadSelectedTuplePayloads(invocation, invocation.Type!, [], snapshots), path);
         }
 
+        if (ReadTaskTuplePayloads(root, [], snapshots) is { } taskResult)
+        {
+            return SelectTuplePath(taskResult, path);
+        }
+
         if (ReadReferenceSymbol(root) is not { } symbol)
         {
             return null;

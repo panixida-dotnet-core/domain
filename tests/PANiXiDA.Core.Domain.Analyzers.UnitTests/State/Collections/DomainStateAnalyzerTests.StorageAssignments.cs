@@ -10,6 +10,12 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("internal void Get(ref object items) => items = _items;", true)]
     [InlineData("public void Get(ref IReadOnlyCollection<Id>? items) => items ??= _items;", true)]
     [InlineData("public void Get(out IReadOnlyCollection<Id> items) { var pair = (_items, 0); (items, _) = pair; }", true)]
+    [InlineData("public void Get(out object item) { (item, _) = Task.FromResult(((object)_items, 0)).Result; }", true)]
+    [InlineData("public void Get(out object item) { (item, _) = Task.FromResult(((object)_items.AsReadOnly(), 0)).Result; }", false)]
+    [InlineData("public void Get(out object item) { (_, item) = Task.FromResult(((object)_items, (object)0)).Result; }", false)]
+    [InlineData("public void Get(out object item) { var task = Task.FromResult((0, (object)_items)); (_, item) = task.GetAwaiter().GetResult(); }", true)]
+    [InlineData("public void Get(out object item) { var pair = Task.FromResult(((object)_items, 0)).Result; pair.Item2 = 1; (item, _) = pair; }", true)]
+    [InlineData("public void Get(out object item) { var pair = Task.FromResult(((object)_items, 0)).Result; pair.Item1 = 1; (item, _) = pair; }", false)]
     [InlineData("public void Get(out object items) { var values = ((object)_items, 0); values.Item2 = 1; (items, _) = values; }", true)]
     [InlineData("public void Get(out object items) { var original = ((object)_items, 0); var copy = original; copy.Item2 = 1; (items, _) = copy; }", true)]
     [InlineData("public void Get(out object items) { var original = ((object)1, 0); var copy = original; original.Item1 = _items; copy.Item2 = 1; (items, _) = copy; }", false)]
@@ -49,6 +55,20 @@ public sealed partial class DomainStateAnalyzerTests
         var diagnostics = await AnalyzeAsync(compilation);
 
         Assert.Equal(reports ? ["PDOMAIN005"] : [], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory(DisplayName = "Awaited tuple deconstruction tracks the assigned public property")]
+    [InlineData("_items", true)]
+    [InlineData("_items.AsReadOnly()", false)]
+    public Task Analyze_Should_TrackAwaitedDeconstructionFields(string value, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public IReadOnlyCollection<Id> Items { get; private set; } = Array.AsReadOnly(Array.Empty<Id>());
+            public async Task Update()
+            {
+                (Items, _) = await Task.FromResult(((IReadOnlyCollection<Id>){{value}}, 0));
+            }
+            """, reports);
     }
 
     [Theory(DisplayName = "Collection exposure is validated when stored values are assigned in a constructor")]

@@ -98,8 +98,15 @@ internal sealed partial class DomainCollectionProtection
             return ReadSelectedTuplePayloads(invocation, type, path, snapshots);
         }
 
-        return (HasUnprotectedType(type) || types.HasErasedType(type)) && IsOpaqueTupleSource(value)
-            ? ReadOpaqueTupleFields(value, type, path) : [new TuplePayload(path, value, this)];
+        return ReadTaskTuplePayloads(value, path, snapshots)
+            ?? ((HasUnprotectedType(type) || types.HasErasedType(type)) && IsOpaqueTupleSource(value)
+                ? ReadOpaqueTupleFields(value, type, path) : [new TuplePayload(path, value, this)]);
+    }
+
+    private IEnumerable<TuplePayload>? ReadTaskTuplePayloads(IOperation value, ImmutableArray<string> path, TupleSnapshots snapshots)
+    {
+        return value is IInvocationOperation or IPropertyReferenceOperation or IAwaitOperation && GetKnownTaskResult(value) is { } result
+            ? ReadTuplePayloads(result, path, snapshots) : null;
     }
 
     private IEnumerable<TuplePayload> ReadSelectedTuplePayloads(IInvocationOperation invocation, ITypeSymbol type,
@@ -167,8 +174,8 @@ internal sealed partial class DomainCollectionProtection
 
     private bool IsOpaqueTupleSource(IOperation value) => value switch
     {
-        IInvocationOperation invocation => GetKnownTaskResult(invocation) is null && ExposesKnownInvocation(invocation) is null,
-        IPropertyReferenceOperation property => GetKnownTaskResult(property) is null && ExposesKnownProperty(property) is null,
+        IInvocationOperation invocation => ExposesKnownInvocation(invocation) is null,
+        IPropertyReferenceOperation property => ExposesKnownProperty(property) is null,
         IParameterReferenceOperation parameter => !projectedInputs.ContainsKey(parameter.Parameter),
         ILocalReferenceOperation or IFieldReferenceOperation { Field.CorrespondingTupleField: null } => true,
         _ => false

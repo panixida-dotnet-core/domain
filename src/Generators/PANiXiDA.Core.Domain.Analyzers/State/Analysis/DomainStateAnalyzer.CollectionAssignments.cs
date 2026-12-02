@@ -163,7 +163,8 @@ public sealed partial class DomainStateAnalyzer
                 return;
             }
 
-            if (value is ILocalReferenceOperation or IDefaultValueOperation or IInvocationOperation && value.Type!.IsTupleType)
+            if (value is ILocalReferenceOperation or IDefaultValueOperation or IInvocationOperation or IPropertyReferenceOperation or IAwaitOperation
+                && value.Type!.IsTupleType)
             {
                 tupleSource = (value, []);
             }

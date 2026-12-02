@@ -9,6 +9,9 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("public object Get() { var pair = new { Pair = (0, (object)_items) }.Pair; pair.Item1 = 1; return pair; }", true)]
     [InlineData("public object Get() { var pair = Task.FromResult((0, (object)_items)).Result; pair.Item1 = 1; return pair; }", true)]
     [InlineData("public object Get() { var pair = ((List<Id>?)null, 0); (pair.Item1, pair.Item2) = Task.FromResult((_items, 0)).Result; return pair; }", true)]
+    [InlineData("public object Get() { var pair = ((List<Id>?)null, 0); (pair.Item1, pair.Item2) = new { Pair = (_items, 0) }.Pair; return pair; }", true)]
+    [InlineData("public object Get() { var pair = (0, (object)1); (_, pair.Item2) = new { Pair = (0, (object)_items) }.Pair; return pair.Item2; }", true)]
+    [InlineData("public object Get() { var pair = (0, (object)1); (_, pair.Item2) = new { Pair = (0, (object)2) }.Pair; return pair.Item2; }", false)]
     public Task Analyze_Should_Track_OpaqueTupleProperties(string member, bool reports)
     {
         return CheckReturnedCollectionAsync(member, reports);

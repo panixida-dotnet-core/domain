@@ -10,7 +10,8 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
-    private bool ExposesCopy(IWithOperation copy, ImmutableHashSet<ISymbol> replaced)
+    private bool ExposesCopy(IWithOperation copy, ImmutableHashSet<ISymbol> replaced,
+        Dictionary<(IOperation Operation, ImmutableHashSet<ISymbol> Replaced), bool>? exposures = null)
     {
         var type = copy.Type!;
         if (ExposesInitializer(copy.Initializer, replaced)
@@ -19,26 +20,35 @@ internal sealed partial class DomainCollectionProtection
             return true;
         }
 
-        return ExposesCopiedInitializer(copy.Operand, WithAssignedMembers(replaced, copy.Initializer));
+        return ExposesCopiedInitializer(copy.Operand, WithAssignedMembers(replaced, copy.Initializer), exposures ?? []);
     }
 
-    private bool ExposesCopiedInitializer(IOperation operation, ImmutableHashSet<ISymbol> replaced)
+    private bool ExposesCopiedInitializer(IOperation operation, ImmutableHashSet<ISymbol> replaced,
+        Dictionary<(IOperation Operation, ImmutableHashSet<ISymbol> Replaced), bool> exposures)
     {
-        operation = ResolveProjectionSource(operation);
-        return operation switch
+        operation = ResolveStableMethodLocal(ResolveProjectionSource(operation));
+        var key = (operation, replaced);
+        if (exposures.TryGetValue(key, out var cached))
         {
-            IWithOperation copy => ExposesCopy(copy, replaced),
+            return cached;
+        }
+
+        var exposes = operation switch
+        {
+            IWithOperation copy => ExposesCopy(copy, replaced, exposures),
             IAnonymousObjectCreationOperation anonymous => ExposesAnonymousInitializer(anonymous, replaced),
             IObjectCreationOperation creation => ExposesCreation(creation, replaced),
-            IConversionOperation { OperatorMethod: null } conversion => ExposesCopiedInitializer(conversion.Operand, replaced),
-            IConditionalOperation conditional => ExposesCopiedInitializer(conditional.WhenTrue, replaced)
-                || ExposesCopiedInitializer(conditional.WhenFalse!, replaced),
-            ICoalesceOperation coalesce => ExposesCopiedInitializer(coalesce.Value, replaced)
-                || ExposesCopiedInitializer(coalesce.WhenNull, replaced),
-            ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedInitializer(arm.Value, replaced)),
+            IConversionOperation { OperatorMethod: null } conversion => ExposesCopiedInitializer(conversion.Operand, replaced, exposures),
+            IConditionalOperation conditional => ExposesCopiedInitializer(conditional.WhenTrue, replaced, exposures)
+                || ExposesCopiedInitializer(conditional.WhenFalse!, replaced, exposures),
+            ICoalesceOperation coalesce => ExposesCopiedInitializer(coalesce.Value, replaced, exposures)
+                || ExposesCopiedInitializer(coalesce.WhenNull, replaced, exposures),
+            ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedInitializer(arm.Value, replaced, exposures)),
             _ => operation.Type is { IsRecord: true } type
                 && HasUnprotectedType(type) && HasUnknownRecordMembers(type, [], replaced)
         };
+        exposures[key] = exposes;
+        return exposes;
     }
 
     private bool ExposesCreation(IObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)

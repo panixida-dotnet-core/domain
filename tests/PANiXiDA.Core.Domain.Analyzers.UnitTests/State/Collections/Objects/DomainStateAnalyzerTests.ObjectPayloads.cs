@@ -2,6 +2,22 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Fact(DisplayName = "Record copies reuse analysis of shared local initializers")]
+    public Task Analyze_Should_ReuseRecordCopyInitializers()
+    {
+        const int localCount = 30;
+        string locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
+            $"var payload{index} = choose ? payload{index - 1} : payload{index - 1};"));
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose)
+            {
+                var payload0 = new RecordBox(_items);
+                {{locals}}
+                return payload{{localCount}} with { Value = 1 };
+            }
+            """, reports: false);
+    }
+
     [Theory(DisplayName = "Collection exposure follows values stored in object members")]
     [InlineData("public object Items => new Box<object> { Value = _items };", true)]
     [InlineData("public Box Items => new() { Value = _items };", true)]
@@ -11,6 +27,11 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("public RecordBox Items => new RecordBox(_items) { Value = 1 };", false)]
     [InlineData("public RecordBox Items => new RecordBox(_items) with { Value = 1 };", false)]
     [InlineData("public RecordBox Items => new RecordBox(_items) with { Other = 1 };", true)]
+    [InlineData("public object Get() { var payload = new RecordBox(_items); return payload with { }; }", true)]
+    [InlineData("public object Get() { var payload = new RecordBox(_items); var alias = payload; return alias with { Other = 1 }; }", true)]
+    [InlineData("public object Get() { var payload = new RecordBox(_items); return payload with { Value = 1 }; }", false)]
+    [InlineData("public object Get() { var payload = new RecordBox(_items.AsReadOnly()); return payload with { }; }", false)]
+    [InlineData("public object Get() { var payload = new RecordBox(_items); payload = new RecordBox(1); return payload with { }; }", false)]
     [InlineData("public RecordBox<object> Items => new RecordBox<object>(_items) { Value = 1 };", false)]
     [InlineData("public RecordBox<object> Items => new RecordBox<object>(0, _items);", true)]
     [InlineData("public RecordBox<IReadOnlyCollection<Id>> Items => new(_items.AsReadOnly());", false)]
