@@ -312,11 +312,12 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             IOperation? value,
             ITypeSymbol? valueType,
             DeconstructionInfo info,
-            Location location)
+            Location location,
+            (ILocalReferenceOperation Local, ImmutableArray<int> Path)? tupleLocal = null)
         {
             if (target is ITupleOperation tuple)
             {
-                AnalyzeDeconstruction(context, tuple, value, valueType, info, location);
+                AnalyzeDeconstruction(context, tuple, value, valueType, info, location, tupleLocal);
                 return;
             }
 
@@ -330,7 +331,9 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 else
                 {
                     var projection = (valueType!, target.Type!, info.Conversion.GetValueOrDefault().MethodSymbol);
-                    AnalyzeCollectionValue(context, member, value, projection, location);
+                    var knownExposure = tupleLocal is { } source
+                        ? protection.ExposesTupleLocalComponent(source.Local, source.Path, valueType!, target.Type!) : null;
+                    AnalyzeCollectionValue(context, member, value, projection, location, knownExposure: knownExposure);
                 }
             }
         }
@@ -341,7 +344,8 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             IOperation? value,
             ITypeSymbol? valueType,
             DeconstructionInfo info,
-            Location location)
+            Location location,
+            (ILocalReferenceOperation Local, ImmutableArray<int> Path)? tupleLocal)
         {
             switch (value)
             {
@@ -350,22 +354,22 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                     AnalyzeDeconstructedElements(context, target, initializer, valueType, info, location);
                     break;
                 case IConversionOperation { OperatorMethod: null } conversion:
-                    AnalyzeDeconstruction(context, target, conversion.Operand, conversion.Operand.Type, info, location);
+                    AnalyzeDeconstruction(context, target, conversion.Operand, conversion.Operand.Type, info, location, tupleLocal);
                     break;
                 case IConditionalOperation conditional:
                     var whenFalse = conditional.WhenFalse!;
-                    AnalyzeDeconstruction(context, target, conditional.WhenTrue, conditional.WhenTrue.Type, info, location);
-                    AnalyzeDeconstruction(context, target, whenFalse, whenFalse.Type, info, location);
+                    AnalyzeDeconstruction(context, target, conditional.WhenTrue, conditional.WhenTrue.Type, info, location, tupleLocal);
+                    AnalyzeDeconstruction(context, target, whenFalse, whenFalse.Type, info, location, tupleLocal);
                     break;
                 case ISwitchExpressionOperation switchExpression:
                     foreach (var armValue in switchExpression.Arms.Select(arm => arm.Value))
                     {
-                        AnalyzeDeconstruction(context, target, armValue, armValue.Type, info, location);
+                        AnalyzeDeconstruction(context, target, armValue, armValue.Type, info, location, tupleLocal);
                     }
 
                     break;
                 default:
-                    AnalyzeDeconstructedElements(context, target, value, valueType, info, location);
+                    AnalyzeDeconstructedElements(context, target, value, valueType, info, location, tupleLocal);
                     break;
             }
         }
@@ -376,7 +380,8 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             IOperation? value,
             ITypeSymbol? valueType,
             DeconstructionInfo info,
-            Location location)
+            Location location,
+            (ILocalReferenceOperation Local, ImmutableArray<int> Path)? tupleLocal = null)
         {
             if (info.Nested.IsDefaultOrEmpty)
             {
@@ -394,13 +399,20 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
+            if (value is ILocalReferenceOperation { Local.Type.IsTupleType: true } local)
+            {
+                tupleLocal = (local, []);
+            }
+
             var elementTypes = info.Method is { } method
                 ? method.Parameters.Select(parameter => parameter.Type)
                 : ((INamedTypeSymbol)valueType!).TupleElements.Select(element => element.Type);
             var position = 0;
             foreach (var elementType in elementTypes)
             {
-                AnalyzeAssignment(context, target.Elements[position], null, elementType, info.Nested[position], location);
+                (ILocalReferenceOperation Local, ImmutableArray<int> Path)? field = tupleLocal is { } source && info.Method is null
+                    ? (source.Local, source.Path.Add(position)) : null;
+                AnalyzeAssignment(context, target.Elements[position], null, elementType, info.Nested[position], location, field);
                 position++;
             }
         }
@@ -416,7 +428,8 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
             IOperation? value,
             (ITypeSymbol Source, ITypeSymbol Target, IMethodSymbol? Operator) projection,
             Location location,
-            bool isReturn = false)
+            bool isReturn = false,
+            bool? knownExposure = null)
         {
             var owner = member.ContainingType;
             if (owner.TypeKind != TypeKind.Class)
@@ -430,7 +443,7 @@ public sealed class DomainStateAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            if (!ExposesCollectionValue(value, projection))
+            if (!(knownExposure ?? ExposesCollectionValue(value, projection)))
             {
                 return;
             }

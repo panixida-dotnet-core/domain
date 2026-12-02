@@ -386,12 +386,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
     private IEnumerable<TuplePayload>? ReadSelectorTuplePayloads(IOperation read, TupleSnapshots? snapshots = null)
     {
         var (root, path) = ReadTupleMemberPath(read);
-        if (ReadReferenceSymbol(root) is not { } symbol || FindEnclosingSelector(root) is not { } selector)
+        if (ReadReferenceSymbol(root) is not { } symbol)
         {
             return null;
         }
 
         snapshots ??= new TupleSnapshots();
+        if (FindEnclosingSelector(root) is not { } selector)
+        {
+            return !activeIndexedAssignments.IsEmpty && root is ILocalReferenceOperation { Local.Type.IsTupleType: true } local
+                ? ReadLocalTupleSnapshot(read, local, path, snapshots) : null;
+        }
+
         if (ReadSelectorTupleInitializer(root, selector, snapshots) is not { } initializer
             || ReadSelectorTupleWrites(symbol, selector) is not { } writes)
         {
@@ -566,16 +572,18 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return flow;
     }
 
-    private static List<TupleWrite>? ReadSelectorTupleWrites(
-        ISymbol symbol, IAnonymousFunctionOperation selector)
+    private static List<TupleWrite>? ReadSelectorTupleWrites(ISymbol symbol, IAnonymousFunctionOperation selector) =>
+        ReadTupleWrites(symbol, selector.Body, selector);
+
+    private static List<TupleWrite>? ReadTupleWrites(ISymbol symbol, IOperation scope, IOperation owner)
     {
         var writes = new List<TupleWrite>();
-        foreach (var reference in selector.Body.Descendants()
+        foreach (var reference in scope.Descendants()
             .Where(reference => SymbolEqualityComparer.Default.Equals(ReadReferenceSymbol(reference), symbol) && IsSelectorValueMutation(reference)))
         {
             var target = ReadSelectorValueTarget(reference);
             var (root, path) = ReadTupleMemberPath(target);
-            if (root != reference || FindEnclosingSelector(target) != selector)
+            if (root != reference || ReadTupleOwner(target) != owner)
             {
                 return null;
             }
@@ -4064,6 +4072,66 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         return resolved as ITupleOperation;
+    }
+
+    internal bool? ExposesTupleLocalComponent(ILocalReferenceOperation local, ImmutableArray<int> positions,
+        ITypeSymbol source, ITypeSymbol target)
+    {
+        var path = ReadTupleComponentPath((INamedTypeSymbol)local.Local.Type, positions);
+        if (ReadLocalTupleSnapshot(local, local, path, new TupleSnapshots()) is not { } payloads)
+        {
+            return null;
+        }
+
+        var compilation = (CSharpCompilation)local.SemanticModel!.Compilation;
+        return !IsScalar(UnwrapNullableType(target))
+            && payloads.Any(leaf => ConvertTuplePayload(leaf, compilation, source, target, 0).ExposesCollection());
+    }
+
+    private IEnumerable<TuplePayload>? ReadLocalTupleSnapshot(IOperation read, ILocalReferenceOperation local,
+        ImmutableArray<string> path, TupleSnapshots snapshots)
+    {
+        var owner = ReadTupleOwner(local);
+        if (local.Local.RefKind != RefKind.None || ReadLocalInitializer(local, owner) is not { } initializer
+            || ReadTupleWrites(local.Local, owner, owner) is not { } writes)
+        {
+            return null;
+        }
+
+        var initial = ReadTuplePayloads(initializer.Value, [], snapshots);
+        var flow = owner is IAnonymousFunctionOperation selector ? ReadTupleSelectorFlow(selector, snapshots) : ReadTupleLocalFlow(owner);
+        return flow is null ? ReadTupleSnapshotWithoutFlow(read, path, initial, writes, snapshots)
+            : ReadTupleSnapshot(read, path, initial, writes, flow, snapshots);
+    }
+
+    private static ImmutableArray<string> ReadTupleComponentPath(INamedTypeSymbol type, ImmutableArray<int> positions)
+    {
+        var path = ImmutableArray.CreateBuilder<string>();
+        ITypeSymbol current = type;
+        foreach (var index in positions)
+        {
+            var field = ((INamedTypeSymbol)current).TupleElements[index];
+            path.AddRange(GetTupleFieldPath(field));
+            current = field.Type;
+        }
+
+        return path.ToImmutable();
+    }
+
+    private static TupleSelectorFlow? ReadTupleLocalFlow(IOperation owner)
+    {
+        return owner is ILocalFunctionOperation || owner.Syntax.DescendantNodes().OfType<TryStatementSyntax>().Any()
+            ? null : new TupleSelectorFlow(ControlFlowGraph.Create(owner.Syntax, owner.SemanticModel!)!);
+    }
+
+    private static IOperation ReadTupleOwner(IOperation operation)
+    {
+        while (operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation) && operation.Parent is { } parent)
+        {
+            operation = parent;
+        }
+
+        return operation;
     }
 
     private static IVariableInitializerOperation? ReadLocalInitializer(ILocalReferenceOperation local, IOperation scope)
