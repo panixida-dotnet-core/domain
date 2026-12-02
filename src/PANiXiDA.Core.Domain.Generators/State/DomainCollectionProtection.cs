@@ -162,7 +162,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
 
     private sealed class TupleSnapshots
     {
-        public Dictionary<IAnonymousFunctionOperation, TupleSelectorFlow> Flows { get; } = [];
+        public Dictionary<IOperation, TupleSelectorFlow> Flows { get; } = [];
 
         public Dictionary<(IOperation Read, ImmutableDictionary<ISymbol, ProjectionInput> Bindings), TuplePayload[]> Payloads { get; } = [];
     }
@@ -391,13 +391,13 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
             return null;
         }
 
-        snapshots ??= new TupleSnapshots();
         if (FindEnclosingSelector(root) is not { } selector)
         {
-            return !activeIndexedAssignments.IsEmpty && root is ILocalReferenceOperation { Local.Type.IsTupleType: true } local
-                ? ReadLocalTupleSnapshot(read, local, path, snapshots) : null;
+            return root is ILocalReferenceOperation { Local.Type.IsTupleType: true } local
+                ? ReadLocalTupleSnapshot(read, local, path, snapshots ?? new TupleSnapshots()) : null;
         }
 
+        snapshots ??= new TupleSnapshots();
         if (ReadSelectorTupleInitializer(root, selector, snapshots) is not { } initializer
             || ReadSelectorTupleWrites(symbol, selector) is not { } writes)
         {
@@ -4099,7 +4099,7 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         }
 
         var initial = ReadTuplePayloads(initializer.Value, [], snapshots);
-        var flow = owner is IAnonymousFunctionOperation selector ? ReadTupleSelectorFlow(selector, snapshots) : ReadTupleLocalFlow(owner);
+        var flow = owner is IAnonymousFunctionOperation selector ? ReadTupleSelectorFlow(selector, snapshots) : ReadTupleLocalFlow(owner, snapshots);
         return flow is null ? ReadTupleSnapshotWithoutFlow(read, path, initial, writes, snapshots)
             : ReadTupleSnapshot(read, path, initial, writes, flow, snapshots);
     }
@@ -4118,10 +4118,21 @@ internal sealed class DomainCollectionProtection(DomainStateTypes types)
         return path.ToImmutable();
     }
 
-    private static TupleSelectorFlow? ReadTupleLocalFlow(IOperation owner)
+    private static TupleSelectorFlow? ReadTupleLocalFlow(IOperation owner, TupleSnapshots snapshots)
     {
-        return owner is ILocalFunctionOperation || owner.Syntax.DescendantNodes().OfType<TryStatementSyntax>().Any()
-            ? null : new TupleSelectorFlow(ControlFlowGraph.Create(owner.Syntax, owner.SemanticModel!)!);
+        if (snapshots.Flows.TryGetValue(owner, out var cached))
+        {
+            return cached;
+        }
+
+        if (owner is ILocalFunctionOperation || owner.Syntax.DescendantNodes().OfType<TryStatementSyntax>().Any())
+        {
+            return null;
+        }
+
+        var flow = new TupleSelectorFlow(ControlFlowGraph.Create(owner.Syntax, owner.SemanticModel!)!);
+        snapshots.Flows.Add(owner, flow);
+        return flow;
     }
 
     private static IOperation ReadTupleOwner(IOperation operation)
