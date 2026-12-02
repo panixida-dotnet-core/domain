@@ -7,31 +7,79 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
-    private static (IOperation Root, ImmutableArray<string> Path) ReadTupleStoragePath(IOperation value, IOperation? scope = null)
+    private static IEnumerable<(IOperation Root, ImmutableArray<string> Path)> ReadTupleStoragePaths(
+        IOperation value, ImmutableArray<string> componentPath, TupleSnapshots snapshots, HashSet<IOperation>? resolving = null)
     {
         var (root, path) = ReadTupleMemberPath(value);
-        while (root is ILocalReferenceOperation { Local.RefKind: not RefKind.None } alias)
+        path = path.AddRange(componentPath);
+        if (root is not ILocalReferenceOperation { Local.RefKind: not RefKind.None } alias)
         {
-            scope ??= ReadTupleOwner(alias);
-            if (ReadLocalInitializer(alias, scope) is not { } initializer || !IsStableTupleAlias(alias.Local, scope))
-            {
-                break;
-            }
-
-            var (source, prefix) = ReadTupleMemberPath(initializer.Value);
-            root = source;
-            path = prefix.AddRange(path);
+            return [(root, path)];
         }
 
-        return (root, path);
+        resolving ??= [];
+        if (!resolving.Add(alias))
+        {
+            return [(root, path)];
+        }
+
+        var resolved = ReadReachingAliasValues(alias, snapshots).SelectMany(value => ReadValueAlternatives(value, readConstant: null))
+            .SelectMany(value => ReadTupleStoragePaths(value, path, snapshots, resolving))
+            .GroupBy(storage => (ReadReferenceSymbol(storage.Root), string.Join(".", storage.Path))).Select(group => group.First()).ToArray();
+        resolving.Remove(alias);
+        return resolved.Length == 0 ? [(root, path)] : resolved;
     }
 
-    private static bool IsTupleAliasBinding(IOperation target, IOperation scope) =>
-        target.Parent is ISimpleAssignmentOperation { IsRef: true }
-        || target.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } alias }
-            && IsStableTupleAlias(alias.Symbol, scope);
+    private static IEnumerable<IOperation> ReadReachingAliasValues(ILocalReferenceOperation alias, TupleSnapshots snapshots)
+    {
+        var owner = ReadTupleOwner(alias);
+        if (ReadLocalInitializer(alias, owner) is not { } initializer)
+        {
+            return [];
+        }
 
-    private static bool IsStableTupleAlias(ILocalSymbol alias, IOperation scope) =>
-        !scope.Descendants().OfType<ISimpleAssignmentOperation>().Any(assignment => assignment.IsRef
-            && SymbolEqualityComparer.Default.Equals(ReadReferenceSymbol(assignment.Target), alias));
+        var assignments = owner.Descendants().OfType<ISimpleAssignmentOperation>()
+            .Where(assignment => assignment.IsRef && SymbolEqualityComparer.Default.Equals(ReadReferenceSymbol(assignment.Target), alias.Local))
+            .ToArray();
+        if (assignments.Length == 0)
+        {
+            return [initializer.Value];
+        }
+
+        var flow = owner is IAnonymousFunctionOperation selector ? ReadTupleSelectorFlow(selector, snapshots) : ReadTupleLocalFlow(owner, snapshots);
+        var bindings = assignments.Select(assignment => (Position: (IOperation)assignment, Value: assignment.Value))
+            .Prepend((initializer.Parent!, initializer.Value));
+
+        return ReadReachingAliasBindings(alias, bindings, flow).Select(binding => binding.Value);
+    }
+
+    private static IEnumerable<(IOperation Position, IOperation Value)> ReadReachingAliasBindings(ILocalReferenceOperation alias,
+        IEnumerable<(IOperation Position, IOperation Value)> bindings, TupleSelectorFlow? flow)
+    {
+        if (flow is null)
+        {
+            return bindings.Where(binding => MayReachAliasUse(binding.Position, alias));
+        }
+
+        var reads = flow.FindPositions(alias).ToArray();
+        var positions = bindings.Select(binding => (Binding: binding, Positions: flow.FindAssignmentPositions(binding.Position).ToArray())).ToArray();
+        var overwrites = positions.SelectMany(binding => binding.Positions).ToLookup(position => position.Block, position => position.Index);
+        return positions.Where(candidate => candidate.Positions.SelectMany(start => reads.Select(read =>
+                start.Block.IsReachable && read.Block.IsReachable && CanReachPosition(start, read, overwrites)))
+            .DefaultIfEmpty(MayReachAliasUse(candidate.Binding.Position, alias)).Any(reaches => reaches)).Select(candidate => candidate.Binding);
+    }
+
+    private static bool MayReachAliasUse(IOperation binding, ILocalReferenceOperation alias) =>
+        binding is not IAssignmentOperation assignment || MayReachTupleRead(assignment, alias);
+
+    private static bool IsTupleAliasBinding(IOperation target)
+    {
+        while (target.Parent is IConditionalOperation conditional)
+        {
+            target = conditional;
+        }
+
+        return target.Parent is ISimpleAssignmentOperation { IsRef: true }
+            or IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } };
+    }
 }

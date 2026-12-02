@@ -195,7 +195,7 @@ internal sealed partial class DomainCollectionProtection
 
     private static bool IsMutatedTupleParameter(IOperation operation, IAnonymousFunctionOperation selector) =>
         operation is IParameterReferenceOperation parameter && parameter.Parameter.Type.IsTupleType
-        && ReadSelectorTupleWrites(parameter.Parameter, selector) is not { Count: 0 };
+        && ReadSelectorTupleWrites(parameter.Parameter, selector, new TupleSnapshots()) is not { Count: 0 };
 
     private IOperation? ReadPossibleProjectionSource(IParameterReferenceOperation parameter)
     {
