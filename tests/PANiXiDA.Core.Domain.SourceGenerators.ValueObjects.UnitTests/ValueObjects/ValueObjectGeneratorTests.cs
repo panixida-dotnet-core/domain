@@ -2,7 +2,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-using PANiXiDA.Core.Domain.Generators.ValueObjects;
 using PANiXiDA.Core.Domain.ValueObjects;
 
 namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects.UnitTests.ValueObjects;

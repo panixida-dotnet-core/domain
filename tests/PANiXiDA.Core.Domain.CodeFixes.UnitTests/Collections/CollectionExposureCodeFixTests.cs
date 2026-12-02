@@ -8,8 +8,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
+using PANiXiDA.Core.Domain.Analyzers.State;
+using PANiXiDA.Core.Domain.CodeFixes.Collections;
 using PANiXiDA.Core.Domain.Entities;
-using PANiXiDA.Core.Domain.Generators.State;
 
 namespace PANiXiDA.Core.Domain.CodeFixes.UnitTests.Collections;
 

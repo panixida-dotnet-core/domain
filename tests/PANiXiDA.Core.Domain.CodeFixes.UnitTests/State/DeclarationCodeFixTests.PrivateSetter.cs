@@ -1,5 +1,7 @@
 using Microsoft.CodeAnalysis;
 
+using PANiXiDA.Core.Domain.CodeFixes.State;
+
 namespace PANiXiDA.Core.Domain.CodeFixes.UnitTests.Declarations;
 
 public sealed partial class DeclarationCodeFixTests

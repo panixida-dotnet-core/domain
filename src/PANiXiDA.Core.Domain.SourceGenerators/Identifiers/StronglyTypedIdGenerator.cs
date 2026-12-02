@@ -2,7 +2,9 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace PANiXiDA.Core.Domain.Generators.Identifiers;
+using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+
+namespace PANiXiDA.Core.Domain.SourceGenerators.Identifiers;
 
 /// <summary>
 /// Generates string representations for partial strongly typed identifier structs.

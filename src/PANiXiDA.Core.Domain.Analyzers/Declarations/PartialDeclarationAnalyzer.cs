@@ -5,11 +5,12 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-using PANiXiDA.Core.Domain.Generators.Enumerations;
-using PANiXiDA.Core.Domain.Generators.Identifiers;
-using PANiXiDA.Core.Domain.Generators.ValueObjects;
+using PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
+using PANiXiDA.Core.Domain.SourceGenerators.Identifiers;
+using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+using PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
 
-namespace PANiXiDA.Core.Domain.Generators;
+namespace PANiXiDA.Core.Domain.Analyzers.Declarations;
 
 /// <summary>
 /// Reports the missing partial declarations required by domain source generation.

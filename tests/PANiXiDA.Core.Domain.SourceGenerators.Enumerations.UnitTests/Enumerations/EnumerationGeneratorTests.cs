@@ -2,7 +2,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
 using PANiXiDA.Core.Domain.Enumerations;
-using PANiXiDA.Core.Domain.Generators.Enumerations;
 
 namespace PANiXiDA.Core.Domain.SourceGenerators.Enumerations.UnitTests.Enumerations;
 

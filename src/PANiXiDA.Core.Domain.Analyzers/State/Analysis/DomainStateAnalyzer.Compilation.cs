@@ -4,7 +4,10 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-namespace PANiXiDA.Core.Domain.Generators.State;
+using PANiXiDA.Core.Domain.Analyzers.State.Collections;
+using PANiXiDA.Core.Domain.Analyzers.State.Types;
+
+namespace PANiXiDA.Core.Domain.Analyzers.State;
 
 public sealed partial class DomainStateAnalyzer
 {

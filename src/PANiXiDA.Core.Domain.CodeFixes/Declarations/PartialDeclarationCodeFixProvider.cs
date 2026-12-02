@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
-namespace PANiXiDA.Core.Domain.CodeFixes;
+namespace PANiXiDA.Core.Domain.CodeFixes.Declarations;
 
 /// <summary>
 /// Adds the partial modifiers required by domain source generators.

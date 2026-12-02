@@ -1,7 +1,9 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace PANiXiDA.Core.Domain.Generators.ValueObjects;
+using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+
+namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
 
 /// <summary>
 /// Generates equality components and string representations for partial value objects.

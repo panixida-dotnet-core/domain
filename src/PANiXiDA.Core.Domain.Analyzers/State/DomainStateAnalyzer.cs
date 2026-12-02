@@ -3,7 +3,10 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-namespace PANiXiDA.Core.Domain.Generators.State;
+using PANiXiDA.Core.Domain.Analyzers.State.Types;
+using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+
+namespace PANiXiDA.Core.Domain.Analyzers.State;
 
 /// <summary>
 /// Checks state declarations and collection exposure in domain entities and aggregate roots.

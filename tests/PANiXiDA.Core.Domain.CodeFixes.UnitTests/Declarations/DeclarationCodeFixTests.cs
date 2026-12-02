@@ -7,12 +7,13 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Domain.Analyzers.Declarations;
+using PANiXiDA.Core.Domain.Analyzers.State;
+using PANiXiDA.Core.Domain.CodeFixes.Declarations;
 using PANiXiDA.Core.Domain.Entities;
-using PANiXiDA.Core.Domain.Generators;
-using PANiXiDA.Core.Domain.Generators.Enumerations;
-using PANiXiDA.Core.Domain.Generators.Identifiers;
-using PANiXiDA.Core.Domain.Generators.State;
-using PANiXiDA.Core.Domain.Generators.ValueObjects;
+using PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
+using PANiXiDA.Core.Domain.SourceGenerators.Identifiers;
+using PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
 
 namespace PANiXiDA.Core.Domain.CodeFixes.UnitTests.Declarations;
 

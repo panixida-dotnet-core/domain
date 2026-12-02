@@ -2,7 +2,9 @@ using System.Text;
 
 using Microsoft.CodeAnalysis;
 
-namespace PANiXiDA.Core.Domain.Generators.Identifiers;
+using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+
+namespace PANiXiDA.Core.Domain.SourceGenerators.Identifiers;
 
 internal static class StronglyTypedIdSourceBuilder
 {

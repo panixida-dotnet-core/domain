@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace PANiXiDA.Core.Domain.CodeFixes;
+namespace PANiXiDA.Core.Domain.CodeFixes.State;
 
 /// <summary>
 /// Changes a private init accessor on an auto-property to a private setter.

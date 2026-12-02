@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace PANiXiDA.Core.Domain.CodeFixes;
+namespace PANiXiDA.Core.Domain.CodeFixes.Collections;
 
 /// <summary>
 /// Wraps a directly returned list in a read-only view when the return contract supports it.

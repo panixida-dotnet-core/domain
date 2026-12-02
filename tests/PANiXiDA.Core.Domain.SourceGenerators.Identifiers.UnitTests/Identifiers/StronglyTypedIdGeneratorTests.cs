@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
-using PANiXiDA.Core.Domain.Generators.Identifiers;
 using PANiXiDA.Core.Domain.Identifiers;
 
 namespace PANiXiDA.Core.Domain.SourceGenerators.Identifiers.UnitTests.Identifiers;

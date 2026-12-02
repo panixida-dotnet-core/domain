@@ -2,7 +2,9 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace PANiXiDA.Core.Domain.Generators.Enumerations;
+using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+
+namespace PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
 
 /// <summary>
 /// Generates immutable value lists and lookup methods for partial enumeration types.

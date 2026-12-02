@@ -1,7 +1,9 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
-namespace PANiXiDA.Core.Domain.Generators.ValueObjects;
+using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+
+namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
 
 internal static class ValueObjectSourceBuilder
 {

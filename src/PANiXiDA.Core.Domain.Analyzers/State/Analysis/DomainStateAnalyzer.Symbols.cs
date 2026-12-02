@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-namespace PANiXiDA.Core.Domain.Generators.State;
+namespace PANiXiDA.Core.Domain.Analyzers.State;
 
 public sealed partial class DomainStateAnalyzer
 {

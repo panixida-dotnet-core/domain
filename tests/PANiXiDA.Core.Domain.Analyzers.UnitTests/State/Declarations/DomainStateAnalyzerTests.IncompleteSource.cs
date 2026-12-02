@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
-using PANiXiDA.Core.Domain.Generators.State;
+using PANiXiDA.Core.Domain.Analyzers.State;
 
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 

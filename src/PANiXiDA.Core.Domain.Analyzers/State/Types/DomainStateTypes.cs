@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis;
 
-namespace PANiXiDA.Core.Domain.Generators.State;
+namespace PANiXiDA.Core.Domain.Analyzers.State.Types;
 
 internal sealed partial class DomainStateTypes(Compilation compilation)
 {

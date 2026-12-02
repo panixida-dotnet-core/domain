@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace PANiXiDA.Core.Domain.Generators.ValueObjects;
+namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
 
 public sealed partial class ValueObjectGenerator
 {

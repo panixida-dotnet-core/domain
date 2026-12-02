@@ -2,7 +2,9 @@ using System.Text;
 
 using Microsoft.CodeAnalysis;
 
-namespace PANiXiDA.Core.Domain.Generators.Enumerations;
+using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
+
+namespace PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
 
 internal static class EnumerationSourceBuilder
 {

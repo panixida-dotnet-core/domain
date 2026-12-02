@@ -6,7 +6,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace PANiXiDA.Core.Domain.Generators.State;
+using PANiXiDA.Core.Domain.Analyzers.State.Collections;
+
+namespace PANiXiDA.Core.Domain.Analyzers.State;
 
 public sealed partial class DomainStateAnalyzer
 {
