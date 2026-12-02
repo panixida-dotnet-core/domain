@@ -6,21 +6,11 @@
 /// <typeparam name="TEnumeration">The concrete enumeration type.</typeparam>
 /// <param name="id">The stable enumeration value identifier.</param>
 /// <param name="name">The enumeration value name.</param>
-public abstract class Enumeration<TEnumeration>(int id, string name) : IEquatable<TEnumeration>, IComparable<TEnumeration>
+/// <param name="rank">The sort rank, or <see langword="null"/> when unspecified.</param>
+public abstract class Enumeration<TEnumeration>(int id, string name, int? rank = null)
+    : IEquatable<TEnumeration>, IComparable<TEnumeration>
     where TEnumeration : Enumeration<TEnumeration>
 {
-    /// <summary>
-    /// Initializes an enumeration value with an optional sort rank.
-    /// </summary>
-    /// <param name="id">The stable enumeration value identifier.</param>
-    /// <param name="name">The enumeration value name.</param>
-    /// <param name="rank">The sort rank, or <see langword="null"/> when unspecified.</param>
-    protected Enumeration(int id, string name, int? rank)
-        : this(id, name)
-    {
-        Rank = rank;
-    }
-
     /// <summary>
     /// Gets the stable enumeration value identifier.
     /// </summary>
@@ -34,7 +24,7 @@ public abstract class Enumeration<TEnumeration>(int id, string name) : IEquatabl
     /// <summary>
     /// Gets the explicit sort rank, or <see langword="null"/> when unspecified.
     /// </summary>
-    public int? Rank { get; }
+    public int? Rank { get; } = rank;
 
     /// <summary>
     /// Determines whether two enumeration values are equal.

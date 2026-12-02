@@ -271,6 +271,8 @@ Enumeration behavior:
 - `Rank` is optional sort metadata for consumers. It defaults to `null`, and multiple values can share the same rank.
 - Equality and ordering are based on identifiers within the concrete enumeration type.
 
+When upgrading to version 4.2, rebuild assemblies that inherit from `Enumeration<TEnumeration>` against the new constructor signature. Existing `base(id, name)` calls use the default rank.
+
 ## Configuration
 
 The package does not require runtime configuration, environment variables, external services, or dependency injection registration.
