@@ -2,6 +2,41 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Dictionary replacement accounts for the equality of erased stable locals")]
+    [InlineData("object value = new EqualList();", true)]
+    [InlineData("object value = new List<Id>();", false)]
+    [InlineData("object initial = new EqualList(); object value = initial;", true)]
+    [InlineData("object value = choose ? new EqualList() : 1;", true)]
+    [InlineData("object value = choose ? new List<Id>() : 1;", false)]
+    [InlineData("object value = false ? new EqualList() : new List<Id>();", false)]
+    public Task Analyze_Should_CheckDictionaryValueEqualityThroughStableLocals(string initializer, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose)
+            {
+                {{initializer}}
+                return ImmutableDictionary<int, object>.Empty.Add(0, value).SetItem(0, 1)[0];
+            }
+            """ + EqualListDeclaration, reports);
+    }
+
+    [Fact(DisplayName = "Dictionary replacement reuses equality analysis of shared local choices")]
+    public Task Analyze_Should_ReuseDictionaryValueEqualityInitializers()
+    {
+        const int localCount = 30;
+        string locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
+            $"object value{index} = choose ? value{index - 1} : value{index - 1};"));
+
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose)
+            {
+                object value0 = new List<Id>();
+                {{locals}}
+                return ImmutableDictionary<int, object>.Empty.Add(0, value{{localCount}}).SetItem(0, 1)[0];
+            }
+            """, reports: false);
+    }
+
     [Theory(DisplayName = "Key-value pair reads follow stable local initializers")]
     [InlineData("var pair = new KeyValuePair<int, object>(0, _items); return pair.Value;", true)]
     [InlineData("var pair = KeyValuePair.Create((object)_items, 0); var alias = pair; return alias.Key;", true)]
@@ -172,6 +207,7 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("public object Get(IEqualityComparer<int> comparer) => ImmutableDictionary<int, object>.Empty.WithComparers(comparer).Add(0, 1).Remove(0).WithComparers(EqualityComparer<int>.Default).Add(0, _items)[0];", true)]
     [InlineData("public object Get(IEqualityComparer<int> comparer) => ImmutableDictionary<int, object>.Empty.WithComparers(comparer).Add(0, 1).RemoveRange(Array.Empty<int>()).WithComparers(EqualityComparer<int>.Default).Add(0, _items)[0];", false)]
     [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, _custom).SetItem(0, 1)[0]; private readonly EqualList _custom = [];" + EqualListDeclaration, true)]
+    [InlineData("public object Get(int replacement) => ImmutableDictionary<int, object>.Empty.Add(0, new EqualList()).SetItem(0, (long)replacement)[0];" + EqualListDeclaration, true)]
     [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, new DerivedList()).SetItems(new[] { KeyValuePair.Create(0, (object)1) })[0]; private class EqualList : List<Id> { public override bool Equals(object? other) => true; public override int GetHashCode() => 0; } private sealed class DerivedList : EqualList;", true)]
     [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.SetItems(new[] { KeyValuePair.Create(0, (object)new EqualList()), KeyValuePair.Create(0, (object)1) })[0];" + EqualListDeclaration, true)]
     [InlineData("public object Get() => ImmutableDictionary<int, object>.Empty.Add(0, _items).Add(1, new EqualList()).SetItem(0, 1)[0];" + EqualListDeclaration, false)]

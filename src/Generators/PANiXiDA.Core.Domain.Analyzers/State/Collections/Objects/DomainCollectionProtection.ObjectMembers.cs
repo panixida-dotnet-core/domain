@@ -57,9 +57,9 @@ internal sealed partial class DomainCollectionProtection
 
     private IEnumerable<IOperation?> ReadKnownPropertyValues(IPropertyReferenceOperation property)
     {
-        if (property.Instance is { } receiver && IsPositionalRecordProperty(property.Property))
+        if (property.Instance is { } receiver && IsObjectPayloadProperty(property.Property))
         {
-            return ReadRecordMember(receiver, property.Property);
+            return ReadObjectMember(receiver, property.Property);
         }
 
         IOperation? value;
@@ -69,30 +69,10 @@ internal sealed partial class DomainCollectionProtection
         }
         else
         {
-            value = ReadAnonymousProperty(property) ?? ReadReferenceTupleMember(property);
+            value = ReadReferenceTupleMember(property);
         }
 
         return value is null ? [] : [value];
-    }
-
-    private IOperation? ReadAnonymousProperty(IPropertyReferenceOperation property)
-    {
-        return property.Instance is { } receiver && property.Property.ContainingType.IsAnonymousType
-            ? ReadAnonymousMember(receiver, property.Property)
-            : null;
-    }
-
-    private IOperation? ReadAnonymousMember(IOperation receiver, IPropertySymbol member)
-    {
-        return ResolveMemberReceiver(receiver) switch
-        {
-            IAnonymousObjectCreationOperation creation => ReadAssignedProperty(creation.Initializers, member),
-            IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member)
-                ?? ReadAnonymousMember(copy.Operand, member),
-            IPropertyReferenceOperation property when ReadAnonymousProperty(property) is { } value =>
-                ReadAnonymousMember(value, member),
-            _ => null
-        };
     }
 
     private bool ExposesAnonymousInitializer(IAnonymousObjectCreationOperation creation, ImmutableHashSet<ISymbol> replaced)
@@ -101,48 +81,49 @@ internal sealed partial class DomainCollectionProtection
             IsRetainedInitializerMember(assignment.Target, replaced) && ExposesUnprotectedCollection(assignment.Value));
     }
 
-    private static bool IsPositionalRecordProperty(IPropertySymbol property)
+    private static bool IsObjectPayloadProperty(IPropertySymbol property)
     {
-        return property.ContainingType.IsRecord
-            && property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax);
+        return property.ContainingType.IsAnonymousType || (property.ContainingType.IsRecord
+            && property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterSyntax));
     }
 
-    private IEnumerable<IOperation?> ReadRecordMember(IOperation receiver, IPropertySymbol member,
+    private IEnumerable<IOperation?> ReadObjectMember(IOperation receiver, IPropertySymbol member,
         Dictionary<(IOperation Receiver, IPropertySymbol Member), IOperation?[]>? alternatives = null)
     {
         receiver = ResolveMemberReceiver(receiver);
         if (receiver is IConversionOperation { OperatorMethod: null } conversion)
         {
-            return ReadRecordMember(conversion.Operand, member, alternatives);
+            return ReadObjectMember(conversion.Operand, member, alternatives);
         }
 
-        if (!HasRecordDeclaringType(receiver.Type, member.ContainingType))
+        if (!HasMemberDeclaringType(receiver.Type, member.ContainingType))
         {
             return [null];
         }
 
         return receiver switch
         {
+            IAnonymousObjectCreationOperation anonymous => [ReadAssignedProperty(anonymous.Initializers, member)],
             IObjectCreationOperation creation => ReadCreatedRecordMember(creation, member).DefaultIfEmpty(),
             IWithOperation copy => ReadAssignedProperty(copy.Initializer.Initializers, member) is { } assigned
-                ? [assigned] : ReadRecordMember(copy.Operand, member, alternatives),
+                ? [assigned] : ReadObjectMember(copy.Operand, member, alternatives),
             IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation =>
-                ReadRecordMemberAlternatives(receiver, member, alternatives ?? []),
-            IPropertyReferenceOperation { Instance: { } instance } property when IsPositionalRecordProperty(property.Property) =>
-                ReadRecordMember(instance, property.Property, alternatives).SelectMany(value => value is null
-                    ? [null] : ReadRecordMember(value, member, alternatives)),
+                ReadObjectMemberAlternatives(receiver, member, alternatives ?? []),
+            IPropertyReferenceOperation { Instance: { } instance } property when IsObjectPayloadProperty(property.Property) =>
+                ReadObjectMember(instance, property.Property, alternatives).SelectMany(value => value is null
+                    ? [null] : ReadObjectMember(value, member, alternatives)),
             _ => [null]
         };
     }
 
-    private IOperation?[] ReadRecordMemberAlternatives(IOperation receiver, IPropertySymbol member,
+    private IOperation?[] ReadObjectMemberAlternatives(IOperation receiver, IPropertySymbol member,
         Dictionary<(IOperation Receiver, IPropertySymbol Member), IOperation?[]> alternatives)
     {
         var key = (receiver, member);
         if (!alternatives.TryGetValue(key, out var values))
         {
             values = ReadValueAlternatives(receiver, ReadProjectionConstant)
-                .SelectMany(value => ReadRecordMember(value, member, alternatives)).Distinct().ToArray();
+                .SelectMany(value => ReadObjectMember(value, member, alternatives)).Distinct().ToArray();
             alternatives.Add(key, values);
         }
 
@@ -161,7 +142,7 @@ internal sealed partial class DomainCollectionProtection
             .Select(argument => argument.Value);
     }
 
-    private static bool HasRecordDeclaringType(ITypeSymbol? receiverType, INamedTypeSymbol declaringType)
+    private static bool HasMemberDeclaringType(ITypeSymbol? receiverType, INamedTypeSymbol declaringType)
     {
         for (var type = receiverType; type is not null; type = type.BaseType)
         {

@@ -93,6 +93,11 @@ internal sealed partial class DomainCollectionProtection
             return true;
         }
 
+        if (type.Locations.Any(location => location.IsInMetadata))
+        {
+            return creation.Arguments.Any(argument => ExposesUnprotectedCollection(argument.Value));
+        }
+
         var hasErasedArguments = DomainStateTypes.GetTypeArguments(type).Any(types.HasErasedType);
         return creation.Arguments.Any(argument => ExposesRecordArgument(argument, constants, overwritten, hasErasedArguments));
     }

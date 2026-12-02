@@ -291,6 +291,7 @@ internal sealed partial class DomainCollectionProtection
     private static bool PreservesValue(IConversionOperation conversion)
     {
         return !conversion.IsTryCast && conversion.OperatorMethod is null && (conversion.Conversion.IsIdentity || conversion.Conversion.IsReference
+            || SymbolEqualityComparer.Default.Equals(conversion.Operand.Type, conversion.Type)
             || conversion.SemanticModel!.ClassifyConversion((ExpressionSyntax)conversion.Operand.Syntax, conversion.Type!).IsBoxing);
     }
 

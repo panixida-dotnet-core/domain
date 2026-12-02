@@ -108,18 +108,9 @@ internal sealed partial class DomainCollectionProtection
             return ExposesPositionalElement(list, resultType);
         }
 
-        IEnumerable<IOperation?> resolved = element switch
+        if (ExposesTypeFilteredMember(element, resultType) is bool exposesKnownMember)
         {
-            IPropertyReferenceOperation property => ReadKnownPropertyValues(property),
-            IFieldReferenceOperation field when ReadTupleElement(field) is { } value => [value],
-            _ => []
-        };
-        var matches = resolved.Where(value => value is null || SymbolEqualityComparer.Default.Equals(element.Type, value.Type)).ToArray();
-        if (matches.Length != 0)
-        {
-            return matches.Any(value => value is null
-                ? HasUnprotectedType(element.Type) && ReadTypeFilterMatch(element, resultType) != false
-                : ExposesTypeFilteredElement(value, resultType));
+            return exposesKnownMember;
         }
 
         if (element is IPropertyReferenceOperation member && ExposesIndexedPairMember(member, resultType) is bool exposesMember)
@@ -128,6 +119,20 @@ internal sealed partial class DomainCollectionProtection
         }
 
         return ExposesUnprotectedCollection(element) && ReadTypeFilterMatch(element, resultType) != false;
+    }
+
+    private bool? ExposesTypeFilteredMember(IOperation element, ITypeSymbol resultType)
+    {
+        IEnumerable<IOperation?> resolved = element switch
+        {
+            IPropertyReferenceOperation property => ReadKnownPropertyValues(property),
+            IFieldReferenceOperation field when ReadTupleElement(field) is { } value => [value],
+            _ => []
+        };
+        var matches = resolved.Where(value => value is null || SymbolEqualityComparer.Default.Equals(element.Type, value.Type)).ToArray();
+        return matches.Length == 0 ? null : matches.Any(value => value is null
+            ? HasUnprotectedType(element.Type) && ReadTypeFilterMatch(element, resultType) != false
+            : ExposesTypeFilteredElement(value, resultType));
     }
 
     private bool ExposesCoalescingAssignment(ICoalesceAssignmentOperation assignment, ITypeSymbol? filterType)

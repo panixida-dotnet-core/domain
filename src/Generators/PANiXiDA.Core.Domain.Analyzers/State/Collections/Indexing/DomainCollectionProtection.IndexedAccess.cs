@@ -35,13 +35,14 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var (resolved, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(instance));
-        if (unknownContents)
-        {
-            return filterType is null || (types.HasErasedType(filterType) || HasUnprotectedType(filterType))
-                && ReadTypeFilterMatch(access, filterType) != false;
-        }
+        return unknownContents
+            ? filterType is null || (types.HasErasedType(filterType) || HasUnprotectedType(filterType))
+                && ReadTypeFilterMatch(access, filterType) != false
+            : ExposesArraySourceElement(ResolveProjectionValue(resolved), access, filterType);
+    }
 
-        var source = ResolveProjectionValue(resolved);
+    private bool ExposesArraySourceElement(IOperation source, IArrayElementReferenceOperation access, ITypeSymbol? filterType)
+    {
         if (source is IArrayCreationOperation creation)
         {
             return creation.Initializer is { } initializer && ReadArrayInitializerElements(initializer, access.Indices, 0).Any(ExposesValue);
@@ -63,8 +64,7 @@ internal sealed partial class DomainCollectionProtection
 
         return ExposesAccessType();
 
-        bool ExposesValue(IOperation value) => filterType is null
-            ? ExposesUnprotectedCollection(value) : ExposesTypeFilteredElement(value, filterType);
+        bool ExposesValue(IOperation value) => ExposesIndexedValue(value, filterType);
 
         bool ExposesAccessType() => HasUnprotectedType(access.Type)
             && (filterType is null || ReadTypeFilterMatch(access, filterType) != false);

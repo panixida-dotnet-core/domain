@@ -102,8 +102,17 @@ internal sealed partial class DomainCollectionProtection
 
     private bool HasOverriddenValueEquality(IOperation value)
     {
-        return ReadValueAlternatives(value, ReadProjectionConstant).Any(candidate =>
-            HasOverriddenValueEquality(ResolveProjectionValue(candidate).Type as INamedTypeSymbol));
+        var visitedInitializers = new HashSet<IOperation>();
+        return ReadValueAlternatives(value, ReadProjectionConstant).Any(HasRuntimeEqualityOverride);
+
+        bool HasRuntimeEqualityOverride(IOperation candidate)
+        {
+            var resolved = ResolveProjectionValue(candidate);
+            var initializer = ResolveStableMethodLocal(resolved);
+            return initializer == resolved
+                ? HasOverriddenValueEquality(resolved.Type as INamedTypeSymbol)
+                : visitedInitializers.Add(initializer) && ReadValueAlternatives(initializer, ReadProjectionConstant).Any(HasRuntimeEqualityOverride);
+        }
     }
 
     private static bool HasOverriddenValueEquality(INamedTypeSymbol? type)

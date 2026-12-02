@@ -7,7 +7,7 @@
 /// <param name="id">The stable enumeration value identifier.</param>
 /// <param name="name">The enumeration value name.</param>
 /// <param name="rank">The sort rank, or <see langword="null"/> when unspecified.</param>
-public abstract class Enumeration<TEnumeration>(int id, string name, int? rank = null)
+public abstract class Enumeration<TEnumeration>(int id, string name, int? rank)
     : IEquatable<TEnumeration>, IComparable<TEnumeration>
     where TEnumeration : Enumeration<TEnumeration>
 {

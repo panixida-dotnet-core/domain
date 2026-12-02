@@ -1,7 +1,58 @@
+using Microsoft.CodeAnalysis;
+
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Anonymous member reads inspect the selected receiver alternatives")]
+    [InlineData("var payload = choose ? new { Value = (object)_items } : new { Value = (object)1 }; return payload.Value;", true)]
+    [InlineData("var payload = choose ? new { Value = (object)_items.AsReadOnly() } : new { Value = (object)1 }; return payload.Value;", false)]
+    [InlineData("var payload = false ? new { Value = (object)_items } : new { Value = (object)1 }; return payload.Value;", false)]
+    [InlineData("var first = choose ? new { Value = (object)_items } : null; var payload = first ?? new { Value = (object)1 }; return payload.Value;", true)]
+    [InlineData("var first = choose ? new { Value = (object)1 } : null; var payload = first ?? new { Value = (object)_items.AsReadOnly() }; return payload.Value;", false)]
+    [InlineData("var payload = choose switch { true => new { Value = (object)_items }, false => new { Value = (object)1 } }; return payload.Value;", true)]
+    [InlineData("var payload = choose ? new { Outer = new { Value = (object)_items } } : new { Outer = new { Value = (object)1 } }; return payload.Outer.Value;", true)]
+    public Task Analyze_Should_FollowAnonymousPropertiesAcrossReceiverAlternatives(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose) { {{body}} }
+            """, reports);
+    }
+
+    [Theory(DisplayName = "Constructor arguments can expose collections through records from referenced assemblies")]
+    [InlineData("new ReferencedPayload(_items)", true)]
+    [InlineData("new ReferencedPayload(_items.AsReadOnly())", false)]
+    [InlineData("new ReferencedPayload(1)", false)]
+    [InlineData("new ReferencedScalar(1)", false)]
+    [InlineData("new ReferencedTypedPayload(new List<object> { _items })", true)]
+    public async Task Analyze_Should_CheckConstructorPayloadsOfRecordsFromMetadata(string expression, bool reports)
+    {
+        var external = CreateCompilation("""
+            public sealed record ReferencedPayload(object Value);
+            public sealed record ReferencedScalar(int Value);
+            public sealed record ReferencedTypedPayload
+            {
+                public ReferencedTypedPayload(List<object> source) => Value = source;
+                public object Value { get; }
+            }
+            """, assemblyName: "RecordPayloads");
+        using var stream = new MemoryStream();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.True(external.Emit(stream, cancellationToken: cancellationToken).Success);
+
+        var compilation = CreateCompilation($$"""
+            public sealed class Model : IEntity
+            {
+                private readonly List<Id> _items = [];
+                public object Get() => {{expression}};
+            }
+            """).AddReferences(MetadataReference.CreateFromImage(stream.ToArray()));
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == "PDOMAIN005"));
+    }
+
     [Fact(DisplayName = "Record copies reuse equivalent member replacements across alternatives")]
     public Task Analyze_Should_ReuseEquivalentRecordReplacements()
     {
