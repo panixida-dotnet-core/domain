@@ -101,7 +101,7 @@ internal sealed partial class DomainCollectionProtection
             ISwitchExpressionOperation switchExpression => switchExpression.Arms.Any(arm => ExposesCollectionElements(arm.Value)),
             ICollectionExpressionOperation collection => collection.Elements.Any(ExposesElement),
             IArrayCreationOperation { Initializer: { } initializer } =>
-                initializer.ElementValues.Any(ExposesUnprotectedCollection),
+                ReadArrayElements(initializer).Any(ExposesUnprotectedCollection),
             IInvocationOperation invocation => ExposesInvocationElements(invocation),
             IPropertyReferenceOperation property => ExposesPropertyElements(property) ?? false,
             IObjectCreationOperation creation => ExposesInitializer(creation.Initializer)

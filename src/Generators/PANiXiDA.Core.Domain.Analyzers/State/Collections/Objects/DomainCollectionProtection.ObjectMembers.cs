@@ -109,7 +109,7 @@ internal sealed partial class DomainCollectionProtection
 
     private IEnumerable<IOperation> ReadRecordMember(IOperation receiver, IPropertySymbol member)
     {
-        receiver = ResolveProjectionSource(receiver);
+        receiver = ResolveStableMethodLocal(ResolveProjectionSource(receiver));
         if (receiver is IConversionOperation { OperatorMethod: null } conversion)
         {
             return ReadRecordMember(conversion.Operand, member);

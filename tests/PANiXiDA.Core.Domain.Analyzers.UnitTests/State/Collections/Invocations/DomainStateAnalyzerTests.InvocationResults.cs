@@ -2,6 +2,19 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Erased collection arguments retain elements of multidimensional initializers")]
+    [InlineData("new object[,] { { _items } }", true)]
+    [InlineData("new object[,] { { 1, 2 }, { 3, _items } }", true)]
+    [InlineData("new object[,,] { { { 1, _items } } }", true)]
+    [InlineData("new object[,] { { 1, _items.AsReadOnly() } }", false)]
+    public Task Analyze_Should_FlattenOpaqueArrayArguments(string source, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public ImmutableArray<object> Get() => Copy({{source}});
+            private static ImmutableArray<object> Copy(System.Collections.IEnumerable source) => source.Cast<object>().ToImmutableArray();
+            """, reports);
+    }
+
     [Theory(DisplayName = "Opaque calls preserve collection elements passed through locals")]
     [InlineData("var values = new List<object> { _items }; return Copy(values);", true)]
     [InlineData("var values = new List<object> { _items.AsReadOnly() }; return Copy(values);", false)]

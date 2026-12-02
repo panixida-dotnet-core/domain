@@ -2,6 +2,19 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Positional record reads follow stable local initializers")]
+    [InlineData("var payload = new RecordBox(_items); return payload.Value;", true)]
+    [InlineData("var payload = new RecordBox(_items.AsReadOnly()); return payload.Value;", false)]
+    [InlineData("var payload = new RecordBox(_items); var alias = payload; return alias.Value;", true)]
+    [InlineData("var payload = new RecordBox<RecordBox>(new RecordBox(_items)); return payload.Value.Value;", true)]
+    [InlineData("var payload = new RecordBox(_items); payload = new RecordBox(1); return payload.Value;", false)]
+    public Task Analyze_Should_FollowPositionalPropertiesOfLocalRecords(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get() { {{body}} }
+            """, reports);
+    }
+
     [Fact(DisplayName = "Record copies reuse analysis of shared local initializers")]
     public Task Analyze_Should_ReuseRecordCopyInitializers()
     {
