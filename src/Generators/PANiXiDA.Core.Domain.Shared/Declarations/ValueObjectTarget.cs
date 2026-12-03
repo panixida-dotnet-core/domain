@@ -31,7 +31,7 @@ internal static class ValueObjectTarget
         bool generateToString = !HasMethod(
             type,
             valueObjectType,
-            "ToString",
+            nameof(object.ToString),
             generatedCodeAttributes);
         if ((!generateEquality && !generateToString)
             || (!generateEquality && !declaration.Modifiers.Any(SyntaxKind.PartialKeyword)))

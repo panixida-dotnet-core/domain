@@ -25,7 +25,7 @@ internal static class StronglyTypedIdTarget
 
     private static bool HasDeclaredToString(INamedTypeSymbol type)
     {
-        return type.GetMembers("ToString").OfType<IMethodSymbol>().Any(method =>
+        return type.GetMembers(nameof(object.ToString)).OfType<IMethodSymbol>().Any(method =>
             !method.IsImplicitlyDeclared && method.MethodKind == MethodKind.Ordinary
             && method.Arity == 0 && method.Parameters.IsEmpty);
     }

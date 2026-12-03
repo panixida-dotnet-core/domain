@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 
 namespace PANiXiDA.Core.Domain.Analyzers.State.Types;
@@ -62,7 +64,7 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsTaskResultFactory(IMethodSymbol method)
     {
-        return method.Name == "FromResult" && taskFactoryTypes.Contains(method.ContainingType);
+        return method.Name == nameof(Task.FromResult) && taskFactoryTypes.Contains(method.ContainingType);
     }
 
     internal bool IsValueTaskResultConstructor(IMethodSymbol constructor)
@@ -86,7 +88,7 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsDefaultComparer(IPropertySymbol property)
     {
-        return property is { Name: "Default", IsStatic: true } && comparerTypes.Contains(property.ContainingType.OriginalDefinition);
+        return property is { Name: nameof(Comparer<>.Default), IsStatic: true } && comparerTypes.Contains(property.ContainingType.OriginalDefinition);
     }
 
     internal bool IsOrdinalIgnoreCaseComparer(IPropertySymbol property)
@@ -102,13 +104,13 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsReferenceTupleFactory(IMethodSymbol method)
     {
-        return method.Name == "Create" && SymbolEqualityComparer.Default.Equals(method.ContainingType, tupleFactory)
+        return method.Name == nameof(Tuple.Create) && SymbolEqualityComparer.Default.Equals(method.ContainingType, tupleFactory)
             && IsReferenceTuple(method.ReturnType);
     }
 
     internal bool IsImmutableElementFactory(IMethodSymbol method)
     {
-        return method.Name is "Create" or "CreateRange"
+        return method.Name is nameof(ImmutableArray.Create) or nameof(ImmutableArray.CreateRange)
             && immutableFactories.Contains(method.ContainingType)
             && method.ReturnType is INamedTypeSymbol result
             && method.Arity == result.Arity
@@ -125,7 +127,7 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsDictionaryProjection(IMethodSymbol method)
     {
-        return method.Name is "ToImmutableDictionary" or "ToImmutableSortedDictionary" or "ToFrozenDictionary"
+        return method.Name is nameof(ImmutableDictionary.ToImmutableDictionary) or nameof(ImmutableSortedDictionary.ToImmutableSortedDictionary) or "ToFrozenDictionary"
             && protectedCopyFactories.Contains(method.ContainingType)
             && method.Parameters.Any(parameter => parameter.Type.TypeKind == TypeKind.Delegate);
     }
@@ -148,7 +150,7 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsEnumerableCopy(IMethodSymbol method)
     {
-        return method.Name is "ToArray" or "ToList"
+        return method.Name is nameof(Enumerable.ToArray) or nameof(Enumerable.ToList)
             && (Matches(method.ContainingType, enumerableMethods) || Matches(method.ContainingType, immutableArrayMethods));
     }
 
@@ -171,7 +173,7 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsEmptySequenceFactory(IMethodSymbol method)
     {
-        return method.Name == "Empty" && (method.ContainingType.SpecialType == SpecialType.System_Array
+        return method.Name == nameof(Enumerable.Empty) && (method.ContainingType.SpecialType == SpecialType.System_Array
             || Matches(method.ContainingType, enumerableMethods));
     }
 
@@ -183,7 +185,7 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsEnumerableWhere(IMethodSymbol method)
     {
-        return method.Name == "Where" && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
+        return method.Name == nameof(Enumerable.Where) && SymbolEqualityComparer.Default.Equals(method.ContainingType, enumerableMethods);
     }
 
     internal bool IsEnumerableScalarQuery(IMethodSymbol method)
@@ -205,7 +207,7 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsMemoryProjection(IMethodSymbol method)
     {
-        return method.Name is "AsMemory" or "AsSpan" && Matches(method.ContainingType, memoryExtensions);
+        return method.Name is nameof(MemoryExtensions.AsMemory) or nameof(MemoryExtensions.AsSpan) && Matches(method.ContainingType, memoryExtensions);
     }
 
     internal bool IsListType(INamedTypeSymbol type)

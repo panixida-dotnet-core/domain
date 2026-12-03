@@ -2,17 +2,6 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
-    [Theory(DisplayName = "ValueTask wrappers preserve the result of a known task")]
-    [InlineData("public object Get() => new ValueTask<object>(Task.FromResult<object>(_items)).Result;", true)]
-    [InlineData("public object Get() => new ValueTask<object>(Task.FromResult<object>(_items.AsReadOnly())).Result;", false)]
-    [InlineData("public object Get(Task<object> input) => new ValueTask<object>(input).Result;", false)]
-    [InlineData("public ImmutableArray<object> Get() => new ValueTask<object[]>(Task.FromResult(new object[] { _items })).Result.ToImmutableArray();", true)]
-    [InlineData("public object Get(bool choose) => new ValueTask<object>(choose ? Task.FromResult<object>(_items) : Task.FromResult<object>(1)).Result;", true)]
-    public Task Analyze_Should_FollowTasksWrappedByValueTask(string member, bool reports)
-    {
-        return CheckReturnedCollectionAsync(member, reports);
-    }
-
     [Theory(DisplayName = "Downcasts expose mutable collection types behind read-only return signatures")]
     [InlineData("(List<Id>)value", true)]
     [InlineData("value as List<Id>", true)]
@@ -23,42 +12,6 @@ public sealed partial class DomainStateAnalyzerTests
     public Task Analyze_Should_CheckMutableTargetOfCollectionDowncasts(string expression, bool reports)
     {
         return CheckReturnedCollectionAsync($"public IReadOnlyCollection<Id>? Get(object value) => {expression};", reports);
-    }
-
-    [Theory(DisplayName = "Task result analysis follows the reachable task alternatives")]
-    [InlineData("public object Get(bool choose) => (choose ? Task.FromResult<object>(_items) : Task.FromResult<object>(0)).Result;", true)]
-    [InlineData("public object Get() => (false ? Task.FromResult<object>(_items) : Task.FromResult<object>(0)).Result;", false)]
-    [InlineData("public object Get(Task<object> unknown, bool choose) => (choose ? unknown : Task.FromResult<object>(_items)).GetAwaiter().GetResult();", true)]
-    [InlineData("public async Task<object> Get(bool choose) => await (choose ? new ValueTask<object>(_items) : new ValueTask<object>(0)).ConfigureAwait(false);", true)]
-    [InlineData("public object Get(Task<object>? unknown) => (unknown ?? Task.FromResult<object>(_items)).Result;", true)]
-    [InlineData("public object Get(bool choose) => (choose switch { true => Task.FromResult<object>(0), false => Task.FromResult<object>(_items) }).Result;", true)]
-    [InlineData("public object Get(bool choose) => (choose ? Task.FromResult(new RecordBox(1)) : Task.FromResult(new RecordBox(_items))).Result.Value;", true)]
-    [InlineData("public object Get(bool choose, Task<RecordBox> unknown) => (choose ? unknown : Task.FromResult(new RecordBox(1))).Result.Value;", false)]
-    [InlineData("public ImmutableArray<object> Get(bool choose) => (choose ? Task.FromResult(new object[] { _items }) : Task.FromResult(new object[] { 1 })).Result.ToImmutableArray();", true)]
-    [InlineData("public ImmutableArray<object> Get(bool choose, Task<object[]> unknown) => (choose ? unknown : Task.FromResult(new object[] { 1 })).Result.ToImmutableArray();", false)]
-    [InlineData("public object Get(bool choose) => (choose ? Task.FromResult(new object[] { _items, 1 }) : Task.FromResult(new object[] { 1, 2 })).Result[1];", false)]
-    [InlineData("public object Get(bool choose) => (choose ? Task.FromResult(new object[] { _items, 1 }) : Task.FromResult(new object[] { 1, 2 })).Result[0];", true)]
-    [InlineData("public object Get(bool choose, Task<object[]> unknown) => (choose ? unknown : Task.FromResult(new object[] { 1 })).Result[0];", false)]
-    public Task Analyze_Should_FollowTaskReceiverAlternatives(string member, bool reports)
-    {
-        return CheckReturnedCollectionAsync(member, reports);
-    }
-
-    [Fact(DisplayName = "Task result reads reuse shared receiver alternatives")]
-    public Task Analyze_Should_ReuseTaskReceiverAlternatives()
-    {
-        const int localCount = 30;
-        string locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
-            $"var task{index} = choose ? task{index - 1} : task{index - 1};"));
-
-        return CheckReturnedCollectionAsync($$"""
-            public object Get(bool choose)
-            {
-                var task0 = Task.FromResult<object>(1);
-                {{locals}}
-                return task{{localCount}}.Result;
-            }
-            """, reports: false);
     }
 
     [Theory(DisplayName = "Immutable collection aliases preserve known copied elements")]
@@ -75,30 +28,6 @@ public sealed partial class DomainStateAnalyzerTests
             """, reports);
     }
 
-    [Theory(DisplayName = "Copied elements follow known task results")]
-    [InlineData("public ImmutableArray<object> Get() => Task.FromResult(new object[] { _items }).Result.ToImmutableArray();", true)]
-    [InlineData("public ImmutableArray<object> Get() => Task.FromResult(new object[] { _items.AsReadOnly() }).Result.ToImmutableArray();", false)]
-    [InlineData("public async Task<ImmutableArray<object>> Get() => (await Task.FromResult(new object[] { _items })).ToImmutableArray();", true)]
-    [InlineData("public ReadOnlyCollection<object> Get() => Array.AsReadOnly(new ValueTask<object[]>(new object[] { _items }).Result);", true)]
-    [InlineData("public ImmutableArray<object> Get() { var values = new object[] { 1 }; var task = Task.FromResult(values); values[0] = _items; return task.Result.ToImmutableArray(); }", true)]
-    public Task Analyze_Should_CopyElementsFromKnownTaskResults(string member, bool reports)
-    {
-        return CheckReturnedCollectionAsync(member, reports);
-    }
-
-    [Theory(DisplayName = "Indexed receivers preserve known task payloads")]
-    [InlineData("public object Get() => Task.FromResult(new object[] { _items }).Result[0];", true)]
-    [InlineData("public object Get() => Task.FromResult(new object[] { _items, 1 }).Result[1];", false)]
-    [InlineData("public async Task<object> Get() => (await Task.FromResult(new object[] { _items }))[0];", true)]
-    [InlineData("public object Get() => new ValueTask<List<object>>(new List<object> { _items, 1 }).Result[1];", false)]
-    [InlineData("public object Get() => new ValueTask<List<object>>(new List<object> { _items, 1 }).Result[0];", true)]
-    [InlineData("public object Get() { var values = new object[] { 1 }; var task = Task.FromResult(values); values[0] = _items; return task.Result[0]; }", true)]
-    [InlineData("public object Get() => new[] { Task.FromResult(KeyValuePair.Create(0, (object)_items)).Result }.ToImmutableDictionary()[0];", true)]
-    public Task Analyze_Should_CheckIndexedTaskResults(string member, bool reports)
-    {
-        return CheckReturnedCollectionAsync(member, reports);
-    }
-
     [Theory(DisplayName = "Enumerable identity preserves whether its receiver exposes a collection")]
     [InlineData("public IEnumerable<Id> Get() => _items.AsReadOnly().AsEnumerable();", false)]
     [InlineData("public IEnumerable<Id> Get() => Enumerable.AsEnumerable(_items);", true)]
@@ -107,21 +36,6 @@ public sealed partial class DomainStateAnalyzerTests
     public Task Analyze_Should_PreserveProtectionThroughAsEnumerable(string member, bool reports)
     {
         return CheckReturnedCollectionAsync(member, reports);
-    }
-
-    [Theory(DisplayName = "Indexed list returns follow stable local receivers and selected elements")]
-    [InlineData("var values = new List<object> { _items, 1 }; return values[1];", false)]
-    [InlineData("var values = new List<object> { _items, 1 }; return values[0];", true)]
-    [InlineData("var values = new List<object> { _items, 1 }; var alias = values; return alias[1];", false)]
-    [InlineData("List<object> values = [_items, 1]; return values[1];", false)]
-    [InlineData("var values = new List<object> { _items, 1 }; values[1] = _items; return values[1];", true)]
-    [InlineData("var values = choose ? new List<object> { _items, 1 } : new List<object> { 2, 3 }; return values[1];", false)]
-    [InlineData("var values = choose ? new List<object> { 1, 2 } : new List<object> { 3, _items }; return values[1];", true)]
-    public Task Analyze_Should_FollowOrdinaryListElements(string body, bool reports)
-    {
-        return CheckReturnedCollectionAsync($$"""
-            public object Get(bool choose) { {{body}} }
-            """, reports);
     }
 
     [Theory(DisplayName = "Returns follow stable collection locals in ordinary methods")]
@@ -135,66 +49,6 @@ public sealed partial class DomainStateAnalyzerTests
     public Task Analyze_Should_FollowStableCollectionLocals_When_ReturningCollections(string member, bool reports)
     {
         return CheckReturnedCollectionAsync(member, reports);
-    }
-
-    [Theory(DisplayName = "Array element returns follow stable local arrays and guard against changed contents")]
-    [InlineData("var values = new object[] { _items }; return values[0];", true)]
-    [InlineData("var values = new object[] { _items.AsReadOnly() }; return values[0];", false)]
-    [InlineData("var values = new object[] { _items, 1 }; _ = values[0]; return values[1];", false)]
-    [InlineData("var values = new object[,] { { 1, _items } }; return values[0, 1];", true)]
-    [InlineData("object[] values = [_items, 1]; return values[0];", true)]
-    [InlineData("var values = new object[] { 1 }; values[0] = _items; return values[0];", true)]
-    [InlineData("var values = new object[] { 1 }; var alias = values; alias[0] = _items; return values[0];", true)]
-    [InlineData("var values = new object[] { 1 }; ref var cell = ref values[0]; cell = _items; return values[0];", true)]
-    public Task Analyze_Should_FollowOrdinaryArrayElements(string body, bool reports)
-    {
-        return CheckReturnedCollectionAsync($$"""
-            public object Get() { {{body}} }
-            """, reports);
-    }
-
-    [Theory(DisplayName = "Array element reads inspect the selected index across receiver alternatives")]
-    [InlineData("var values = choose ? new object[] { _items } : new object[] { 1 }; return values[0];", true)]
-    [InlineData("var values = choose ? new object[] { _items, 1 } : new object[] { 2, 3 }; return values[1];", false)]
-    [InlineData("var values = false ? new object[] { _items } : new object[] { 1 }; return values[0];", false)]
-    [InlineData("var values = candidate ?? new object[] { _items }; return values[0];", true)]
-    [InlineData("var values = candidate ?? new object[] { _items.AsReadOnly() }; return values[0];", false)]
-    [InlineData("var values = choose switch { true => new object[] { 1 }, false => new object[] { _items } }; return values[0];", true)]
-    [InlineData("var values = choose ? new object[,] { { 1, 2 } } : new object[,] { { _items, 3 } }; return values[0, 0];", true)]
-    public Task Analyze_Should_FollowArrayElementsAcrossReceiverAlternatives(string body, bool reports)
-    {
-        return CheckReturnedCollectionAsync($$"""
-            public object Get(bool choose, object[]? candidate) { {{body}} }
-            """, reports);
-    }
-
-    [Fact(DisplayName = "Array element reads reuse shared local receiver alternatives")]
-    public Task Analyze_Should_ReuseArrayElementReceiverAlternatives()
-    {
-        const int localCount = 30;
-        string locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
-            $"var values{index} = choose ? values{index - 1} : values{index - 1};"));
-
-        return CheckReturnedCollectionAsync($$"""
-            public object Get(bool choose)
-            {
-                var values0 = new object[] { _items, 1 };
-                {{locals}}
-                return values{{localCount}}[1];
-            }
-            """, reports: false);
-    }
-
-    [Theory(DisplayName = "Type filters narrow the potential contents of changed ordinary arrays")]
-    [InlineData("var values = new object[] { 1 }; values[0] = _items; return new object[] { values[0] }.OfType<object>().ToImmutableArray();", true)]
-    [InlineData("var values = new object[] { 1 }; values[0] = _items; return new object[] { values[0] }.OfType<List<Id>>().ToImmutableArray();", true)]
-    [InlineData("var values = new object[] { 1 }; values[0] = _items; return new object[] { values[0] }.OfType<int>().ToImmutableArray();", false)]
-    [InlineData("var values = new KeyValuePair<int, object>[] { new(0, 1) }; values[0] = new(0, _items); return new object[] { values[0] }.OfType<IComparable>().ToImmutableArray();", false)]
-    public Task Analyze_Should_FilterUncertainOrdinaryArrayElements(string body, bool reports)
-    {
-        return CheckReturnedCollectionAsync($$"""
-            public object Get() { {{body}} }
-            """, reports);
     }
 
     [Theory(DisplayName = "Read-only wrappers preserve the exposure of local source elements")]

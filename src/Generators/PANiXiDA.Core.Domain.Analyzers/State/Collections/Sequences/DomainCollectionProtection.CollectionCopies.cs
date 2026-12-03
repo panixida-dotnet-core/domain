@@ -80,7 +80,8 @@ internal sealed partial class DomainCollectionProtection
     }
 
     private bool IsReadOnlyDictionaryQuery(IMethodSymbol method) =>
-        method.Name is "ContainsKey" or "ContainsValue" or "TryGetValue" && IsDictionaryType(method.ContainingType);
+        method.Name is nameof(Dictionary<,>.ContainsKey) or nameof(Dictionary<,>.ContainsValue) or nameof(Dictionary<,>.TryGetValue)
+            && IsDictionaryType(method.ContainingType);
 
     private bool CheckCopiedElements(IOperation source)
     {
@@ -255,7 +256,7 @@ internal sealed partial class DomainCollectionProtection
     private bool IsCollectionCopy(IMethodSymbol method)
     {
         return types.IsEnumerableCopy(method)
-            || method.Name == "ToArray" && types.RetainsConstructorElements(method.ContainingType);
+            || method.Name == nameof(List<>.ToArray) && types.RetainsConstructorElements(method.ContainingType);
     }
 
     private static IOperation GetCollectionCopySource(IInvocationOperation invocation)
@@ -300,7 +301,7 @@ internal sealed partial class DomainCollectionProtection
 
     private bool IsMemorySpan(IPropertyReferenceOperation property)
     {
-        return property.Property.Name == "Span" && types.IsMemoryView(property.Property.ContainingType);
+        return property.Property.Name == nameof(ReadOnlyMemory<>.Span) && types.IsMemoryView(property.Property.ContainingType);
     }
 
     private bool ExposesElement(IOperation element)

@@ -106,7 +106,7 @@ internal sealed partial class DomainCollectionProtection
         if (receiver is IPropertyReferenceOperation
             {
                 Instance: { } nullable,
-                Property: { Name: "Value", ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
+                Property: { Name: nameof(Nullable<>.Value), ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
             })
         {
             return ReadObjectMember(nullable, member, alternatives);
@@ -205,7 +205,7 @@ internal sealed partial class DomainCollectionProtection
     {
         if (types.IsKeyValuePair(member.ContainingType))
         {
-            return member.Name == "Key" ? 0 : 1;
+            return member.Name == nameof(KeyValuePair<,>.Key) ? 0 : 1;
         }
 
         return ReferenceTupleMemberNames.IndexOf(member.Name);

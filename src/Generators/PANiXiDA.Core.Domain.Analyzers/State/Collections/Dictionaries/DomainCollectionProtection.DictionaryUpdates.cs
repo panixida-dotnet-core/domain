@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -8,20 +10,20 @@ internal sealed partial class DomainCollectionProtection
     private (List<DictionaryEntry> Entries, bool DefaultComparer)? ReadDictionaryUpdate(
         IInvocationOperation invocation, IOperation instance)
     {
-        if (invocation.TargetMethod.Name == "Clear")
+        if (invocation.TargetMethod.Name == nameof(ImmutableDictionary<,>.Clear))
         {
             var defaultComparer = ReadDictionaryEntries(instance)?.DefaultComparer == true
                 || ReadDictionaryProjection(instance)?.MatchesKeys == true;
             return ([], defaultComparer);
         }
 
-        if (invocation.TargetMethod.Name is "Add" or SetItem && invocation.Arguments.Length == 2
+        if (invocation.TargetMethod.Name is nameof(ImmutableDictionary<,>.Add) or SetItem && invocation.Arguments.Length == 2
             && ReadDictionaryEntries(instance) is { } known)
         {
             var singleUpdate = ReadDictionaryReplacementCandidates(invocation,
                 [new DictionaryEntry(GetArgument(invocation, 0), GetArgument(invocation, 1))], known.DefaultComparer, known.Entries);
             ApplyDictionaryUpdates(known.Entries, singleUpdate,
-                add: invocation.TargetMethod.Name == "Add", known.DefaultComparer);
+                add: invocation.TargetMethod.Name == nameof(ImmutableDictionary<,>.Add), known.DefaultComparer);
             return known;
         }
 
@@ -35,7 +37,7 @@ internal sealed partial class DomainCollectionProtection
             return (originalEntries.Entries, originalEntries.DefaultComparer && updateKeysKnown);
         }
 
-        if (invocation.TargetMethod.Name == "WithComparers")
+        if (invocation.TargetMethod.Name == nameof(ImmutableDictionary<,>.WithComparers))
         {
             return ReadDictionaryComparerUpdate(invocation, instance);
         }
@@ -52,7 +54,7 @@ internal sealed partial class DomainCollectionProtection
     private (List<DictionaryEntry> Entries, bool DefaultComparer)? ReadDictionaryComparerUpdate(IInvocationOperation invocation,
         IOperation instance)
     {
-        var defaultComparer = invocation.TargetMethod.ContainingType.Name == "ImmutableDictionary" && UsesDefaultKeyEquality(invocation);
+        var defaultComparer = invocation.TargetMethod.ContainingType.Name == nameof(ImmutableDictionary<,>) && UsesDefaultKeyEquality(invocation);
         if (defaultComparer && ReadDictionaryEntries(instance) is { DefaultComparer: true } known)
         {
             return known;

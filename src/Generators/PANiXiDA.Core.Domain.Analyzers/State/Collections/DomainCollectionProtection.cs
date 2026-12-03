@@ -11,22 +11,6 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
 {
-    private sealed class ImmutableSetComparer<T> : IEqualityComparer<ImmutableHashSet<T>> where T : notnull
-    {
-        public bool Equals(ImmutableHashSet<T>? first, ImmutableHashSet<T>? second) => first!.SetEquals(second!);
-
-        public int GetHashCode(ImmutableHashSet<T> values)
-        {
-            var hash = values.Count;
-            foreach (var value in values)
-            {
-                hash ^= values.KeyComparer.GetHashCode(value);
-            }
-
-            return hash;
-        }
-    }
-
     private const string Reverse = nameof(Enumerable.Reverse);
     private const string AddRange = nameof(ImmutableDictionary<,>.AddRange);
     private const string SetItem = nameof(ImmutableList<>.SetItem);
@@ -36,7 +20,7 @@ internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
     private const string RemoveRange = nameof(ImmutableList<>.RemoveRange);
     private const string GetRange = nameof(ImmutableList<>.GetRange);
     private const string Slice = nameof(ReadOnlySpan<>.Slice);
-    private const string TupleRest = "Rest";
+    private const string TupleRest = nameof(ValueTuple<,,,,,,,>.Rest);
     private const int TupleRestOrdinal = 7;
 
     private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
@@ -44,22 +28,28 @@ internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
         ImmutableDictionary.Create<ISymbol, ProjectionInput>(SymbolEqualityComparer.Default);
     private static readonly HashSet<BoundConstant> NoExcludedDictionaryKeys = [];
     private static readonly ImmutableArray<string> ReferenceTupleMemberNames =
-        ["Item1", "Item2", "Item3", "Item4", "Item5", "Item6", "Item7", "Rest"];
+    [
+        nameof(Tuple<>.Item1), nameof(Tuple<,>.Item2), nameof(Tuple<,,>.Item3), nameof(Tuple<,,,>.Item4),
+        nameof(Tuple<,,,,>.Item5), nameof(Tuple<,,,,,>.Item6), nameof(Tuple<,,,,,,>.Item7), TupleRest
+    ];
 
     private static readonly HashSet<string> ImmutableMethodsRetainingElements = new(StringComparer.Ordinal)
     {
-        "Add", AddRange, "Insert", "InsertRange", "Enqueue", "Push", "Union", "Sort", Reverse,
-        "WithComparer", "WithComparers"
+        nameof(ImmutableList<>.Add), AddRange, nameof(ImmutableList<>.Insert), nameof(ImmutableList<>.InsertRange),
+        nameof(ImmutableQueue<>.Enqueue), nameof(ImmutableStack<>.Push), nameof(ImmutableHashSet<>.Union), nameof(ImmutableList<>.Sort), Reverse,
+        nameof(ImmutableHashSet<>.WithComparer), nameof(ImmutableDictionary<,>.WithComparers)
     };
 
     private static readonly HashSet<string> ImmutableRemovingMethods = new(StringComparer.Ordinal)
     {
-        Remove, "RemoveAll", "RemoveAt", RemoveRange, "RemoveWhere", "Except", "Intersect", "Dequeue", "Pop"
+        Remove, nameof(ImmutableList<>.RemoveAll), nameof(ImmutableList<>.RemoveAt), RemoveRange, "RemoveWhere",
+        nameof(ImmutableHashSet<>.Except), nameof(ImmutableHashSet<>.Intersect), nameof(ImmutableQueue<>.Dequeue), nameof(ImmutableStack<>.Pop)
     };
 
     private static readonly HashSet<string> IndexedImmutableUpdates = new(StringComparer.Ordinal)
     {
-        "Add", "Push", "Enqueue", "Pop", "Dequeue", SetItem, Replace, GetRange, Slice
+        nameof(ImmutableList<>.Add), nameof(ImmutableStack<>.Push), nameof(ImmutableQueue<>.Enqueue),
+        nameof(ImmutableStack<>.Pop), nameof(ImmutableQueue<>.Dequeue), SetItem, Replace, GetRange, Slice
     };
 
     private readonly ImmutableDictionary<ISymbol, ProjectionInput> projectedInputs = NoProjectionInputs;

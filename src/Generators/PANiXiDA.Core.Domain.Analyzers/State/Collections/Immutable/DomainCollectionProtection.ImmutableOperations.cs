@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -13,12 +15,12 @@ internal sealed partial class DomainCollectionProtection
             return null;
         }
 
-        if (method.Name == "Clear")
+        if (method.Name == nameof(ImmutableList<>.Clear))
         {
             return types.ContainsMutableCollection(method.ReturnType);
         }
 
-        if (method.Name is "Peek" or "PeekRef")
+        if (method.Name is nameof(ImmutableStack<>.Peek) or nameof(ImmutableStack<>.PeekRef))
         {
             return ExposesImmutablePeek(invocation);
         }
@@ -26,7 +28,7 @@ internal sealed partial class DomainCollectionProtection
         if (ImmutableMethodsRetainingElements.Contains(method.Name))
         {
             return types.ContainsMutableCollection(method.ReturnType)
-                || (method.Name is not ("Sort" or Reverse) && invocation.Arguments.Any(ExposesCollectionArgument))
+                || (method.Name is not (nameof(ImmutableList<>.Sort) or Reverse) && invocation.Arguments.Any(ExposesCollectionArgument))
                 || ExposesUnprotectedCollection(invocation.Instance!);
         }
 
@@ -59,8 +61,8 @@ internal sealed partial class DomainCollectionProtection
     {
         unknownContents = false;
         var method = invocation.TargetMethod;
-        if (method.Name is not ("ToImmutable" or "MoveToImmutable" or "DrainToImmutable")
-            || method.ContainingType is not { Name: "Builder", ContainingType: { } collection }
+        if (method.Name is not (nameof(ImmutableArray<>.Builder.ToImmutable) or nameof(ImmutableArray<>.Builder.MoveToImmutable) or nameof(ImmutableArray<>.Builder.DrainToImmutable))
+            || method.ContainingType is not { Name: nameof(ImmutableArray<>.Builder), ContainingType: { } collection }
             || !types.IsImmutableCollectionType(collection)
             || !SymbolEqualityComparer.Default.Equals(method.ReturnType, collection)
             || invocation.Instance is not { } receiver)
@@ -72,7 +74,7 @@ internal sealed partial class DomainCollectionProtection
         unknownContents = mayHaveChanged;
         return resolved is IInvocationOperation
         {
-            TargetMethod.Name: "ToBuilder",
+            TargetMethod.Name: nameof(ImmutableArray<>.ToBuilder),
             Instance: { } original,
             Arguments.IsEmpty: true
         } toBuilder
@@ -87,7 +89,7 @@ internal sealed partial class DomainCollectionProtection
         var method = invocation.TargetMethod;
         if (ReadIndexedElements(invocation.Instance, method.ContainingType) is { } elements)
         {
-            var position = method.ContainingType.Name == "ImmutableStack" ? elements.Count - 1 : 0;
+            var position = method.ContainingType.Name == nameof(ImmutableStack<>) ? elements.Count - 1 : 0;
             return elements.Count != 0 && ExposesUnprotectedCollection(elements[position]);
         }
 
@@ -96,7 +98,7 @@ internal sealed partial class DomainCollectionProtection
 
     private bool IsReadOnlyWrapperFactory(IMethodSymbol method)
     {
-        return method.Name == "AsReadOnly" && types.IsReadOnlyWrapper(method.ReturnType)
+        return method.Name == nameof(List<>.AsReadOnly) && types.IsReadOnlyWrapper(method.ReturnType)
             && (types.IsListType(method.ContainingType) || method.ContainingType.SpecialType == SpecialType.System_Array);
     }
 
@@ -161,7 +163,7 @@ internal sealed partial class DomainCollectionProtection
             return ReadIndexedFactoryElements(invocation);
         }
 
-        if (method.Name == "Clear" && SymbolEqualityComparer.Default.Equals(method.ContainingType, collectionType))
+        if (method.Name == nameof(ImmutableList<>.Clear) && SymbolEqualityComparer.Default.Equals(method.ContainingType, collectionType))
         {
             return [];
         }
@@ -195,11 +197,11 @@ internal sealed partial class DomainCollectionProtection
         var methodName = invocation.TargetMethod.Name;
         switch (methodName)
         {
-            case "Add" or "Push" or "Enqueue":
+            case nameof(ImmutableList<>.Add) or nameof(ImmutableStack<>.Push) or nameof(ImmutableQueue<>.Enqueue):
                 elements.Add(invocation.Arguments[0].Value);
                 return elements;
-            case "Pop" or "Dequeue" when invocation.Arguments.IsEmpty && elements.Count != 0:
-                elements.RemoveAt(methodName == "Pop" ? elements.Count - 1 : 0);
+            case nameof(ImmutableStack<>.Pop) or nameof(ImmutableQueue<>.Dequeue) when invocation.Arguments.IsEmpty && elements.Count != 0:
+                elements.RemoveAt(methodName == nameof(ImmutableStack<>.Pop) ? elements.Count - 1 : 0);
                 return elements;
             case SetItem when invocation.Arguments.Length == 2
                 && GetArgument(invocation, 0).ConstantValue is { HasValue: true, Value: int index }
@@ -225,7 +227,7 @@ internal sealed partial class DomainCollectionProtection
         if (removal.TargetMethod.Name != Remove || removal.Arguments.Length != 1
             || removal.Instance is not IInvocationOperation
             {
-                TargetMethod.Name: "Add",
+                TargetMethod.Name: nameof(ImmutableList<>.Add),
                 Arguments.Length: 1
             } addition
             || !types.IsImmutableCollectionType(addition.TargetMethod.ContainingType)
@@ -241,8 +243,8 @@ internal sealed partial class DomainCollectionProtection
     {
         var declaringType = operation switch
         {
-            IFieldReferenceOperation { Field: { Name: "Empty", IsStatic: true, IsReadOnly: true } field } => field.ContainingType,
-            IPropertyReferenceOperation { Property: { Name: "Empty", IsStatic: true, IsReadOnly: true } property } => property.ContainingType,
+            IFieldReferenceOperation { Field: { Name: nameof(ImmutableList<>.Empty), IsStatic: true, IsReadOnly: true } field } => field.ContainingType,
+            IPropertyReferenceOperation { Property: { Name: nameof(ImmutableList<>.Empty), IsStatic: true, IsReadOnly: true } property } => property.ContainingType,
             _ => null
         };
         return SymbolEqualityComparer.Default.Equals(declaringType, collectionType);

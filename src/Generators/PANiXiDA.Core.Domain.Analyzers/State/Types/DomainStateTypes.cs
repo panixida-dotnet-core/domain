@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 
 namespace PANiXiDA.Core.Domain.Analyzers.State.Types;
@@ -6,19 +8,22 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
 {
     private static readonly HashSet<string> ImmutableCopyMethods = new(StringComparer.Ordinal)
     {
-        "ToImmutableArray", "ToImmutableList", "ToImmutableHashSet", "ToImmutableSortedSet",
-        "ToImmutableDictionary", "ToImmutableSortedDictionary", "ToFrozenSet", "ToFrozenDictionary"
+        nameof(ImmutableArray.ToImmutableArray), nameof(ImmutableList.ToImmutableList), nameof(ImmutableHashSet.ToImmutableHashSet),
+        nameof(ImmutableSortedSet.ToImmutableSortedSet), nameof(ImmutableDictionary.ToImmutableDictionary),
+        nameof(ImmutableSortedDictionary.ToImmutableSortedDictionary), "ToFrozenSet", "ToFrozenDictionary"
     };
 
     private static readonly HashSet<string> EnumerableElementMethods = new(StringComparer.Ordinal)
     {
-        "First", "FirstOrDefault", "Last", "LastOrDefault", "Single", "SingleOrDefault", "ElementAt", "ElementAtOrDefault"
+        nameof(Enumerable.First), nameof(Enumerable.FirstOrDefault), nameof(Enumerable.Last), nameof(Enumerable.LastOrDefault),
+        nameof(Enumerable.Single), nameof(Enumerable.SingleOrDefault), nameof(Enumerable.ElementAt), nameof(Enumerable.ElementAtOrDefault)
     };
 
     private static readonly HashSet<string> EnumerableElementPreservingMethods = new(StringComparer.Ordinal)
     {
-        "AsEnumerable", "Cast", nameof(Enumerable.Distinct), "DistinctBy", "Reverse", "Order", "OrderDescending",
-        "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"
+        nameof(Enumerable.AsEnumerable), nameof(Enumerable.Cast), nameof(Enumerable.Distinct), "DistinctBy",
+        nameof(Enumerable.Reverse), "Order", "OrderDescending",
+        nameof(Enumerable.OrderBy), nameof(Enumerable.OrderByDescending), nameof(Enumerable.ThenBy), nameof(Enumerable.ThenByDescending)
     };
 
     private static readonly HashSet<string> EnumerableSelectionMethods = new(StringComparer.Ordinal)
@@ -28,7 +33,7 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
 
     private static readonly HashSet<string> EnumerableElementAdditionMethods = new(StringComparer.Ordinal)
     {
-        "Append", "Prepend", nameof(Enumerable.Concat), nameof(Enumerable.DefaultIfEmpty)
+        nameof(Enumerable.Append), nameof(Enumerable.Prepend), nameof(Enumerable.Concat), nameof(Enumerable.DefaultIfEmpty)
     };
 
     private static readonly string[] ImmutableCollectionNames =
