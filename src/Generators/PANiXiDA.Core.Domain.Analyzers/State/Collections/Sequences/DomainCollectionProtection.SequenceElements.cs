@@ -407,9 +407,13 @@ internal sealed partial class DomainCollectionProtection
             return ExposesCopiedElements(source);
         }
 
-        return predicate == true && elements.Count > 0
-            ? elements[method.Name == nameof(List<>.Find) ? 0 : elements.Count - 1].ExposesCollection()
-            : elements.Any(element => element.ExposesCollection());
+        if (predicate == true && elements.Count > 0)
+        {
+            var position = method.Name == nameof(List<>.Find) ? 0 : elements.Count - 1;
+            return elements[position].ExposesCollection();
+        }
+
+        return elements.Any(element => element.ExposesCollection());
     }
 
     private bool ExposesEnumerableElement(IInvocationOperation invocation)
