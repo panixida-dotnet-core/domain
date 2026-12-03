@@ -2,6 +2,41 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Dictionary views preserve the keys or values of stable local receivers")]
+    [InlineData("var map = new Dictionary<int, object> { [0] = _items }; return map.Values.ToImmutableArray();", true)]
+    [InlineData("var map = new Dictionary<int, object> { [0] = _items.AsReadOnly() }; return map.Values.ToImmutableArray();", false)]
+    [InlineData("var map = new Dictionary<object, int> { [_items] = 0 }; return map.Keys.ToImmutableArray();", true)]
+    [InlineData("var map = new Dictionary<int, object> { [0] = 1 }; map[0] = _items; return map.Values.ToImmutableArray();", true)]
+    [InlineData("var map = new Dictionary<int, object> { [0] = Guid.Empty }; map[1] = _items; return map.Values.OfType<Guid>().ToImmutableArray();", false)]
+    [InlineData("var map = new Dictionary<int, object> { [0] = 1 }; map[1] = _items; return map.Values.OfType<object>().ToImmutableArray();", true)]
+    [InlineData("var map = new Dictionary<object, int> { [0] = 1 }; map[_items] = 2; return map.Values.ToImmutableArray();", false)]
+    [InlineData("var map = new[] { 0 }.ToImmutableDictionary(k => k, _ => (object)_items); return map.Values.ToImmutableArray();", true)]
+    [InlineData("var map = new Dictionary<int, object> { [0] = 1 }; _ = map.ContainsKey(0); return map.Values.ToImmutableArray();", false)]
+    [InlineData("var map = new Dictionary<int, object> { [0] = _items.AsReadOnly() }; _ = map.TryGetValue(0, out _); return map.Values.ToImmutableArray();", false)]
+    [InlineData("var map = new Dictionary<int, object> { [0] = _items.AsReadOnly() }; _ = map.ContainsValue(1); return map.Values.ToImmutableArray();", false)]
+    public Task Analyze_Should_CheckViewsOfLocalDictionaryReceivers(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($"public object Get() {{ {body} }}", reports);
+    }
+
+    [Fact(DisplayName = "A Values property on a custom collection retains its declared element fallback")]
+    public Task Analyze_Should_KeepFallbackForNonDictionaryViews()
+    {
+        return CheckReturnedCollectionAsync("""
+            public object Get()
+            {
+                var items = new CustomCollection { 1 };
+                items.Add(_items);
+                return items.Values.ToImmutableArray();
+            }
+
+            private sealed class CustomCollection : List<object>
+            {
+                public IEnumerable<object> Values => this;
+            }
+            """, reports: false);
+    }
+
     [Theory(DisplayName = "Dictionary lookups preserve values from stable local receivers")]
     [InlineData("public object Get() { var values = new Dictionary<int, object> { { 0, _items } }; return values[0]; }", true)]
     [InlineData("public object Get() { var values = new Dictionary<int, object> { [0] = _items, [1] = 1 }; return values[1]; }", false)]

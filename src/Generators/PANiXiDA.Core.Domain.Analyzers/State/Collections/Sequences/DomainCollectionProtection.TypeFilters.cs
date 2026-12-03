@@ -159,11 +159,13 @@ internal sealed partial class DomainCollectionProtection
         return !HasNonNullIndexedCell(receiver.Parameter, target.Indices, selector, writes);
     }
 
-    private bool ExposesUnknownTypeFilteredSource(IOperation source, ITypeSymbol resultType)
+    private bool ExposesUnknownTypeFilteredSource(IOperation source, ITypeSymbol resultType) =>
+        CanContainFilteredCollection(resultType) && ExposesCopiedElements(source);
+
+    private bool CanContainFilteredCollection(ITypeSymbol resultType)
     {
         resultType = UnwrapNullableType(resultType);
-        return !IsScalar(resultType) && (!resultType.IsUnmanagedType || types.ContainsCollection(resultType))
-            && ExposesCopiedElements(source);
+        return !IsScalar(resultType) && (!resultType.IsUnmanagedType || types.ContainsCollection(resultType));
     }
 
     private static bool IsScalar(ITypeSymbol type)

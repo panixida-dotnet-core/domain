@@ -4,6 +4,22 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Task results follow known object members and their alternatives")]
+    [InlineData("new { Pending = Task.FromResult<object>(_items) }.Pending.Result", true)]
+    [InlineData("new { Pending = Task.FromResult<object>(_items.AsReadOnly()) }.Pending.Result", false)]
+    [InlineData("new Deferred(Task.FromResult<object>(_items)).Pending.GetAwaiter().GetResult()", true)]
+    [InlineData("(choose ? unknown : new Deferred(Task.FromResult<object>(_items))).Pending.Result", true)]
+    [InlineData("(choose ? unknown : new Deferred(Task.FromResult<object>(1))).Pending.Result", false)]
+    [InlineData("new { Pending = Task.FromResult(new object[] { _items }) }.Pending.Result.ToImmutableArray()", true)]
+    public Task Analyze_Should_FollowTaskResultsFromKnownObjectMembers(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, Deferred unknown) => {{expression}};
+
+            public sealed record Deferred(Task<object> Pending);
+            """, reports);
+    }
+
     [Theory(DisplayName = "Object member reads follow records stored in selected tuple fields")]
     [InlineData("public object Get() => (new RecordBox(_items), 0).Item1.Value;", true)]
     [InlineData("public object Get() => (new RecordBox(_items.AsReadOnly()), 0).Item1.Value;", false)]

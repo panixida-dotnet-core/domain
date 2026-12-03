@@ -20,8 +20,21 @@ internal sealed partial class DomainCollectionProtection
     private bool? ExposesProjectedDictionaryView(IPropertyReferenceOperation property, ITypeSymbol? filterType = null)
     {
         var name = property.Property.Name;
-        return name is "Keys" or "Values" && property.Instance is { } receiver
-            ? ExposesProjectedDictionary(receiver, keys: name == "Keys", filterType) : null;
+        if (name is not ("Keys" or "Values") || property.Instance is not { } receiver)
+        {
+            return null;
+        }
+
+        var (source, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(receiver));
+        return unknownContents && IsDictionaryType(property.Property.ContainingType)
+            ? ExposesUnknownDictionaryView(property, filterType)
+            : ExposesProjectedDictionary(source, keys: name == "Keys", filterType);
+    }
+
+    private bool ExposesUnknownDictionaryView(IPropertyReferenceOperation property, ITypeSymbol? filterType)
+    {
+        return (filterType is null || CanContainFilteredCollection(filterType)) && types.GetCollectionElements(property.Type)
+            .Any(element => types.HasErasedType(element) || ExposesOpaqueProjection(property, element, filterType));
     }
 
     private bool? ExposesProjectedDictionary(IOperation receiver, bool keys, ITypeSymbol? filterType = null, IOperation? selectedKey = null)

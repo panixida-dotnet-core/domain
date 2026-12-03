@@ -315,7 +315,8 @@ internal sealed partial class DomainCollectionProtection
             return null;
         }
 
-        return ReadDictionaryEntries(property.Instance!) is { } known
+        var (receiver, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(property.Instance!));
+        return !unknownContents && ReadDictionaryEntries(receiver) is { } known
             ? ReadRetainedDictionaryEntries(known.Entries, known.DefaultComparer).Select(entry => name == "Keys" ? entry.Key : entry.Value)
             : null;
     }

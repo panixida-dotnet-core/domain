@@ -20,7 +20,7 @@ internal sealed partial class DomainCollectionProtection
             return ReadTaskResults(receiver, followChoices: true, choices);
         }
 
-        if (followChoices && operation is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation)
+        if (followChoices && operation is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation or IPropertyReferenceOperation)
         {
             return ReadTaskChoiceResults(operation, choices ?? []);
         }
@@ -39,8 +39,10 @@ internal sealed partial class DomainCollectionProtection
     {
         if (!choices.TryGetValue(operation, out var results))
         {
-            results = [.. ReadValueAlternatives(operation, ReadProjectionConstant)
-                .SelectMany(value => ReadTaskResults(value, followChoices: true, choices).DefaultIfEmpty()).Distinct()];
+            var alternatives = operation is IPropertyReferenceOperation property
+                ? ReadKnownPropertyValues(property) : ReadValueAlternatives(operation, ReadProjectionConstant);
+            results = [.. alternatives.SelectMany(value => value is null ? [null]
+                : ReadTaskResults(value, followChoices: true, choices).DefaultIfEmpty()).Distinct()];
             choices.Add(operation, results);
         }
 

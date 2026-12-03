@@ -69,7 +69,8 @@ internal sealed partial class DomainCollectionProtection
         return value.Parent switch
         {
             IInvocationOperation invocation => IsReadOnlyWrapperFactory(invocation.TargetMethod) || IsCollectionCopy(invocation.TargetMethod)
-                || types.IsListType(invocation.TargetMethod.ContainingType) && ListQueryMethods.Contains(invocation.TargetMethod.Name),
+                || types.IsListType(invocation.TargetMethod.ContainingType) && ListQueryMethods.Contains(invocation.TargetMethod.Name)
+                || IsReadOnlyDictionaryQuery(invocation.TargetMethod),
             IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation invocation } =>
                 types.IsEnumerableScalarQuery(invocation.TargetMethod) || IsReadOnlyWrapperFactory(invocation.TargetMethod)
                 || invocation.Arguments.Length == 1 && (types.IsEnumerableCopy(invocation.TargetMethod)
@@ -77,6 +78,9 @@ internal sealed partial class DomainCollectionProtection
             _ => false
         };
     }
+
+    private bool IsReadOnlyDictionaryQuery(IMethodSymbol method) =>
+        method.Name is "ContainsKey" or "ContainsValue" or "TryGetValue" && IsDictionaryType(method.ContainingType);
 
     private bool CheckCopiedElements(IOperation source)
     {
