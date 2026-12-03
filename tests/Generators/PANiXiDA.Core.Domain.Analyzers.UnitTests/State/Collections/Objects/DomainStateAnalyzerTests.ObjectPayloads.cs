@@ -4,6 +4,19 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Object member reads follow records stored in selected tuple fields")]
+    [InlineData("public object Get() => (new RecordBox(_items), 0).Item1.Value;", true)]
+    [InlineData("public object Get() => (new RecordBox(_items.AsReadOnly()), 0).Item1.Value;", false)]
+    [InlineData("public object Get() { var pair = (new RecordBox(1), new RecordBox(_items)); return pair.Item1.Value; }", false)]
+    [InlineData("public object Get() { var pair = (new RecordBox(1), new RecordBox(_items)); return pair.Item2.Value; }", true)]
+    [InlineData("public object Get(bool choose) => (choose ? (new RecordBox(1), 0) : (new RecordBox(_items), 1)).Item1.Value;", true)]
+    [InlineData("public object Get((RecordBox, int) input) => input.Item1.Value;", false)]
+    [InlineData("public object Get(bool choose, Task<(RecordBox, int)> input) => (choose ? input : Task.FromResult((new RecordBox(_items), 0))).Result.Item1.Value;", true)]
+    public Task Analyze_Should_ReadObjectMembersFromSelectedTupleFields(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Indexed dictionaries follow the values of known object members")]
     [InlineData("new Payload(new Dictionary<int, object> { [0] = _items }).Items[0]", true)]
     [InlineData("new { Items = new Dictionary<int, object> { [0] = _items } }.Items[0]", true)]

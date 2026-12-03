@@ -73,6 +73,12 @@ internal sealed partial class DomainStateTypes
             && SymbolEqualityComparer.Default.Equals(constructor.OriginalDefinition.Parameters[0].Type, valueTaskType.TypeParameters[0]);
     }
 
+    internal bool IsValueTaskWrappingParameter(IParameterSymbol parameter)
+    {
+        return Matches(parameter.ContainingType!, valueTaskType)
+            && taskTypes.Contains(parameter.OriginalDefinition.Type.OriginalDefinition);
+    }
+
     internal bool IsImmutableCollectionType(ITypeSymbol type)
     {
         return immutableCollections.Contains(type.OriginalDefinition);

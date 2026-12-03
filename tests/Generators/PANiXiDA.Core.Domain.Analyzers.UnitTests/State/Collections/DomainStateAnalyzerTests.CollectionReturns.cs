@@ -2,6 +2,17 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "ValueTask wrappers preserve the result of a known task")]
+    [InlineData("public object Get() => new ValueTask<object>(Task.FromResult<object>(_items)).Result;", true)]
+    [InlineData("public object Get() => new ValueTask<object>(Task.FromResult<object>(_items.AsReadOnly())).Result;", false)]
+    [InlineData("public object Get(Task<object> input) => new ValueTask<object>(input).Result;", false)]
+    [InlineData("public ImmutableArray<object> Get() => new ValueTask<object[]>(Task.FromResult(new object[] { _items })).Result.ToImmutableArray();", true)]
+    [InlineData("public object Get(bool choose) => new ValueTask<object>(choose ? Task.FromResult<object>(_items) : Task.FromResult<object>(1)).Result;", true)]
+    public Task Analyze_Should_FollowTasksWrappedByValueTask(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Downcasts expose mutable collection types behind read-only return signatures")]
     [InlineData("(List<Id>)value", true)]
     [InlineData("value as List<Id>", true)]

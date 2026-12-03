@@ -55,6 +55,9 @@ internal sealed partial class DomainCollectionProtection
                 => property.Instance,
             IAwaitOperation awaited => awaited.Operation,
             IInvocationOperation invocation => GetForwardedInvocationTask(invocation),
+            IObjectCreationOperation { Arguments.Length: 1 } creation
+                when creation.Arguments[0].Parameter is { } parameter && types.IsValueTaskWrappingParameter(parameter)
+                => creation.Arguments[0].Value,
             _ => null
         };
     }

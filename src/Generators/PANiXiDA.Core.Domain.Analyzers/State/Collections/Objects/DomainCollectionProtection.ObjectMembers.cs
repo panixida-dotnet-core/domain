@@ -126,10 +126,20 @@ internal sealed partial class DomainCollectionProtection
                 ? [assigned] : ReadObjectMember(copy.Operand, member, alternatives),
             IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation =>
                 ReadObjectMemberAlternatives(receiver, member, alternatives ?? []),
+            IFieldReferenceOperation { Field.CorrespondingTupleField: not null } field => ReadTupleObjectMember(field, member),
             IPropertyReferenceOperation { Instance: not null } property when IsObjectPayloadProperty(property.Property) =>
                 ReadNestedObjectMember(property, member, alternatives),
             _ => [null]
         };
+    }
+
+    private IEnumerable<IOperation?> ReadTupleObjectMember(IFieldReferenceOperation field, IPropertySymbol member)
+    {
+        var (root, path) = ReadTupleMemberPath(field);
+        var snapshots = new TupleSnapshots();
+        var payloads = ReadSelectorTuplePayloads(field, snapshots) ?? SelectTuplePath(ReadTuplePayloads(root, [], snapshots), path);
+        return payloads.SelectMany(payload => payload.KnownExposure is null
+            ? payload.Analysis.ReadObjectMember(payload.Value, member) : [null]).DefaultIfEmpty();
     }
 
     private IOperation?[] ReadObjectMemberAlternatives(IOperation receiver, IPropertySymbol member,
