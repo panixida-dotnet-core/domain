@@ -1,6 +1,6 @@
 using PANiXiDA.Core.Domain.Identifiers;
 
-namespace PANiXiDA.Core.Domain.SourceGenerators.Identifiers.UnitTests.Identifiers;
+namespace PANiXiDA.Core.Domain.SourceGenerators.UnitTests.Identifiers;
 
 public sealed partial class StronglyTypedIdGenerationTests
 {

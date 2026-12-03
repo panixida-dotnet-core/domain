@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+        <ProjectReference Include="../../../src/PANiXiDA.Core.Domain/PANiXiDA.Core.Domain.csproj" />
+        <ProjectReference Include="../../../src/Generators/PANiXiDA.Core.Domain.Shared/PANiXiDA.Core.Domain.Shared.csproj" OutputItemType="Analyzer" />
+        <ProjectReference Include="../../../src/Generators/PANiXiDA.Core.Domain.SourceGenerators/PANiXiDA.Core.Domain.SourceGenerators.csproj" OutputItemType="Analyzer" />
+    </ItemGroup>
+</Project>

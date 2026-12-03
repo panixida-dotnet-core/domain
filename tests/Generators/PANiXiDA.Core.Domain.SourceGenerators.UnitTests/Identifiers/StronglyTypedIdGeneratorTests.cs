@@ -2,8 +2,9 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
 using PANiXiDA.Core.Domain.Identifiers;
+using PANiXiDA.Core.Domain.SourceGenerators.Identifiers;
 
-namespace PANiXiDA.Core.Domain.SourceGenerators.Identifiers.UnitTests.Identifiers;
+namespace PANiXiDA.Core.Domain.SourceGenerators.UnitTests.Identifiers;
 
 public sealed partial class StronglyTypedIdGeneratorTests
 {

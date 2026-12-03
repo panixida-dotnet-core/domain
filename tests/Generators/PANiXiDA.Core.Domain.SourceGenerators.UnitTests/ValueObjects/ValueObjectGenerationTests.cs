@@ -2,7 +2,7 @@ using System.Globalization;
 
 using PANiXiDA.Core.Domain.ValueObjects;
 
-namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects.UnitTests.ValueObjects;
+namespace PANiXiDA.Core.Domain.SourceGenerators.UnitTests.ValueObjects;
 
 public sealed partial class ValueObjectGenerationTests
 {

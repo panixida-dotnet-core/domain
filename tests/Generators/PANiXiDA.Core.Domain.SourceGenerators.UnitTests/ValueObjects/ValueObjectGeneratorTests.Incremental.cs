@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects.UnitTests.ValueObjects;
+namespace PANiXiDA.Core.Domain.SourceGenerators.UnitTests.ValueObjects;
 
 public sealed partial class ValueObjectGeneratorTests
 {

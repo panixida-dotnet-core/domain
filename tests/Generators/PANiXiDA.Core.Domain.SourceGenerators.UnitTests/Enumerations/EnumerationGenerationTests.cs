@@ -1,6 +1,6 @@
 using PANiXiDA.Core.Domain.Enumerations;
 
-namespace PANiXiDA.Core.Domain.SourceGenerators.Enumerations.UnitTests.Enumerations;
+namespace PANiXiDA.Core.Domain.SourceGenerators.UnitTests.Enumerations;
 
 public sealed partial class EnumerationGenerationTests
 {

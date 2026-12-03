@@ -64,15 +64,16 @@ project declaring generated types. Declare the type and any containing types as
 `partial`; file-local types are not supported. Constructors, factories, and
 validation are written manually.
 
-With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` as an
-analyzer with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
-Add the same reference to `PANiXiDA.Core.Domain.Analyzers` for diagnostics.
+With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` and
+`PANiXiDA.Core.Domain.Shared` as analyzers with `OutputItemType="Analyzer"` and
+`ReferenceOutputAssembly="false"`. Add the same reference to
+`PANiXiDA.Core.Domain.Analyzers` for diagnostics.
 
 ## Diagnostics
 
 Reference the package directly in each project you want to analyze. It includes
-the `SourceGenerators`, `Analyzers`, and `CodeFixes` assemblies. The following
-fixes support Fix All in Solution.
+the `SourceGenerators`, `Analyzers`, `CodeFixes`, and `Shared` assemblies. The
+following fixes support Fix All in Solution.
 
 - `PDOMAIN101`, `PDOMAIN201`, `PDOMAIN301` add required `partial` modifiers.
 - `PDOMAIN003` changes an auto-property's `private init` to `private set` when
@@ -363,9 +364,9 @@ dotnet build --configuration Release
 dotnet test --configuration Release
 ```
 
-The Enumeration, strongly typed ID, and value object generators each have a
-test project with a folder matching the generator's source folder. The analyzer,
-code fix, and runtime suites also have their own projects.
+The source generator tests share a project with folders for enumerations,
+strongly typed IDs, and value objects. The analyzer, code fix, and runtime suites
+have their own projects.
 
 ### Test with Coverage
 
@@ -373,7 +374,7 @@ To collect coverage for one suite, run its project directly. CI collects and
 combines reports from all suites.
 
 ```bash
-dotnet test --project tests/PANiXiDA.Core.Domain.Analyzers.UnitTests --configuration Release --coverage --coverage-output-format xml --coverage-output coverage.xml --results-directory TestResults
+dotnet test --project tests/Generators/PANiXiDA.Core.Domain.Analyzers.UnitTests --configuration Release --coverage --coverage-output-format xml --coverage-output coverage.xml --results-directory TestResults
 ```
 
 ### Pack
@@ -390,8 +391,8 @@ Quality Gate succeeds.
 
 ## Repository Layout
 
-`src/Generators/Shared` holds declaration checks and diagnostic definitions
-compiled into both `Analyzers` and `SourceGenerators`.
+`PANiXiDA.Core.Domain.Shared` provides declaration checks and diagnostic
+definitions to `Analyzers` and `SourceGenerators`.
 
 ```text
 .
@@ -399,15 +400,14 @@ compiled into both `Analyzers` and `SourceGenerators`.
 |   |-- Generators/
 |   |   |-- PANiXiDA.Core.Domain.Analyzers/
 |   |   |-- PANiXiDA.Core.Domain.CodeFixes/
-|   |   |-- PANiXiDA.Core.Domain.SourceGenerators/
-|   |   `-- Shared/
+|   |   |-- PANiXiDA.Core.Domain.Shared/
+|   |   `-- PANiXiDA.Core.Domain.SourceGenerators/
 |   `-- PANiXiDA.Core.Domain/
 |-- tests/
-|   |-- PANiXiDA.Core.Domain.Analyzers.UnitTests/
-|   |-- PANiXiDA.Core.Domain.CodeFixes.UnitTests/
-|   |-- PANiXiDA.Core.Domain.SourceGenerators.Enumerations.UnitTests/
-|   |-- PANiXiDA.Core.Domain.SourceGenerators.Identifiers.UnitTests/
-|   |-- PANiXiDA.Core.Domain.SourceGenerators.ValueObjects.UnitTests/
+|   |-- Generators/
+|   |   |-- PANiXiDA.Core.Domain.Analyzers.UnitTests/
+|   |   |-- PANiXiDA.Core.Domain.CodeFixes.UnitTests/
+|   |   `-- PANiXiDA.Core.Domain.SourceGenerators.UnitTests/
 |   `-- PANiXiDA.Core.Domain.UnitTests/
 |-- Directory.Build.props
 |-- Directory.Build.targets
