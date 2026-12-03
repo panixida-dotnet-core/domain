@@ -87,9 +87,8 @@ internal sealed partial class DomainCollectionProtection
         var taskResults = ReadTaskResults(source);
         if (taskResults.Length > 0)
         {
-            return taskResults.Any(result => result is null
-                ? types.GetCollectionElements(source.Type).Any(types.ContainsUnprotectedCollection)
-                : ExposesCopiedElements(result));
+            return taskResults.Any(result => result.Value is { } value ? result.Analysis.ExposesCopiedElements(value)
+                : types.GetCollectionElements(source.Type).Any(types.ContainsUnprotectedCollection));
         }
 
         if (IsKnownEmpty(source))

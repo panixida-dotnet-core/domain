@@ -62,7 +62,7 @@ internal sealed partial class DomainCollectionProtection
         var taskResults = ReadTaskResults(source);
         if (taskResults.Length > 0)
         {
-            return taskResults.Any(value => ExposesAlternative(this, value));
+            return taskResults.Any(result => ExposesAlternative(result.Analysis, result.Value));
         }
 
         if (source is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation)

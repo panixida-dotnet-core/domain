@@ -120,8 +120,8 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var results = ReadTaskResults(value);
-        return results.Length == 0 ? null : results.SelectMany(result => result is null
-            ? ReadOpaqueTupleFields(value, value.Type!, path) : ReadTuplePayloads(result, path, snapshots));
+        return results.Length == 0 ? null : results.SelectMany(result => result.Value is { } taskValue
+            ? result.Analysis.ReadTuplePayloads(taskValue, path, snapshots) : ReadOpaqueTupleFields(value, value.Type!, path));
     }
 
     private IEnumerable<TuplePayload> ReadSelectedTuplePayloads(IInvocationOperation invocation, ITypeSymbol type,

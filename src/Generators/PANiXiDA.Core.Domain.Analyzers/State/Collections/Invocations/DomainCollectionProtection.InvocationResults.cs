@@ -1,6 +1,8 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
+using TaskResult = (PANiXiDA.Core.Domain.Analyzers.State.Collections.DomainCollectionProtection Analysis, Microsoft.CodeAnalysis.IOperation? Value);
+
 namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
@@ -8,19 +10,20 @@ internal sealed partial class DomainCollectionProtection
     private IOperation? GetKnownTaskResult(IOperation operation)
     {
         var results = ReadTaskResults(operation);
-        return results.Length == 1 ? results[0] : null;
+        return results.Length == 1 ? results[0].Value : null;
     }
 
-    private IOperation?[] ReadTaskResults(IOperation operation, bool followChoices = false,
-        Dictionary<IOperation, IOperation?[]>? choices = null)
+    private TaskResult[] ReadTaskResults(IOperation operation, bool followChoices = false,
+        Dictionary<(DomainCollectionProtection Analysis, IOperation Operation), TaskResult[]>? choices = null)
     {
-        operation = ResolveCollectionValue(operation);
+        operation = ResolveCollectionValue(ResolveProjectionSource(operation));
         if (GetForwardedTask(operation) is { } receiver)
         {
             return ReadTaskResults(receiver, followChoices: true, choices);
         }
 
-        if (followChoices && operation is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation or IPropertyReferenceOperation)
+        if (followChoices && operation is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation
+            or IPropertyReferenceOperation or IFieldReferenceOperation { Field.CorrespondingTupleField: not null })
         {
             return ReadTaskChoiceResults(operation, choices ?? []);
         }
@@ -28,25 +31,38 @@ internal sealed partial class DomainCollectionProtection
         return operation switch
         {
             IInvocationOperation { Arguments.Length: 1 } invocation when types.IsTaskResultFactory(invocation.TargetMethod)
-                => [invocation.Arguments[0].Value],
+                => [(this, invocation.Arguments[0].Value)],
             IObjectCreationOperation { Constructor: { } constructor, Arguments.Length: 1 } creation
-                when types.IsValueTaskResultConstructor(constructor) => [creation.Arguments[0].Value],
+                when types.IsValueTaskResultConstructor(constructor) => [(this, creation.Arguments[0].Value)],
             _ => []
         };
     }
 
-    private IOperation?[] ReadTaskChoiceResults(IOperation operation, Dictionary<IOperation, IOperation?[]> choices)
+    private TaskResult[] ReadTaskChoiceResults(IOperation operation,
+        Dictionary<(DomainCollectionProtection Analysis, IOperation Operation), TaskResult[]> choices)
     {
-        if (!choices.TryGetValue(operation, out var results))
+        var key = (this, operation);
+        if (!choices.TryGetValue(key, out var results))
         {
-            var alternatives = operation is IPropertyReferenceOperation property
-                ? ReadKnownPropertyValues(property) : ReadValueAlternatives(operation, ReadProjectionConstant);
-            results = [.. alternatives.SelectMany(value => value is null ? [null]
-                : ReadTaskResults(value, followChoices: true, choices).DefaultIfEmpty()).Distinct()];
-            choices.Add(operation, results);
+            results = [.. ReadTaskReceivers(operation).SelectMany(ReadResults).Distinct()];
+            choices.Add(key, results);
         }
 
         return results;
+
+        IEnumerable<TaskResult> ReadResults(TaskResult receiver) => receiver.Value is { } value
+            ? receiver.Analysis.ReadTaskResults(value, followChoices: true, choices).DefaultIfEmpty((receiver.Analysis, null))
+            : [receiver];
+    }
+
+    private IEnumerable<TaskResult> ReadTaskReceivers(IOperation operation)
+    {
+        return operation switch
+        {
+            IPropertyReferenceOperation property => ReadKnownPropertyValues(property).Select(value => (this, value)),
+            IFieldReferenceOperation field => ReadTupleFieldValues(field),
+            _ => ReadValueAlternatives(operation, ReadProjectionConstant).Select(value => (this, (IOperation?)value))
+        };
     }
 
     private IOperation? GetForwardedTask(IOperation operation)

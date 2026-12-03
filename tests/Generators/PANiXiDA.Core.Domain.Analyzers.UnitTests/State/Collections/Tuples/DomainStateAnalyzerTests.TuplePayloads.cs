@@ -2,6 +2,20 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Task results follow the selected tuple field and its bindings")]
+    [InlineData("(Task.FromResult<object>(_items), 0).Item1.Result", true)]
+    [InlineData("(Task.FromResult<object>(_items.AsReadOnly()), 0).Item1.Result", false)]
+    [InlineData("(choose ? unknown : (Task.FromResult<object>(_items), 0)).Item1.Result", true)]
+    [InlineData("(choose ? unknown : (Task.FromResult<object>(1), 0)).Item1.Result", false)]
+    [InlineData("(Task.FromResult(new object[] { _items, 1 }), 0).Item1.Result[1]", false)]
+    [InlineData("(Task.FromResult(new object[] { _items, 1 }), 0).Item1.Result[0]", true)]
+    [InlineData("new object[] { _items }.Select(value => (Task.FromResult(value), 0).Item1.Result).ToImmutableArray()", true)]
+    [InlineData("new object[] { _items.AsReadOnly() }.Select(value => (Task.FromResult(value), 0).Item1.Result).ToImmutableArray()", false)]
+    public Task Analyze_Should_FollowTasksFromTupleFields(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($"public object Get(bool choose, (Task<object>, int) unknown) => {expression};", reports);
+    }
+
     [Theory(DisplayName = "Indexed collection receivers follow selected tuple fields")]
     [InlineData("(new object[] { _items }, 0).Item1[0]", true)]
     [InlineData("(new object[] { _items, 1 }, 0).Item1[1]", false)]

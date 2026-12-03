@@ -89,7 +89,7 @@ internal sealed partial class DomainCollectionProtection
         var taskResults = ReadTaskResults(receiver);
         if (taskResults.Length > 0)
         {
-            return taskResults.SelectMany(result => result is null ? [null] : ReadObjectMember(result, member, alternatives));
+            return taskResults.SelectMany(result => result.Value is { } value ? result.Analysis.ReadObjectMember(value, member) : [null]);
         }
 
         if (types.IsKeyValuePair(member.ContainingType)
