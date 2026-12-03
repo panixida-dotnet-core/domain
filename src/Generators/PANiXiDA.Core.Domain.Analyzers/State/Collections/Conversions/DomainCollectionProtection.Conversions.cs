@@ -28,7 +28,9 @@ internal sealed partial class DomainCollectionProtection
 
     private bool ExposesThroughConversion(IConversionOperation conversion)
     {
-        return ExposesConvertedValue(conversion.Operand, conversion.Type!, conversion.OperatorMethod);
+        var target = conversion.Type!;
+        return (!conversion.Conversion.IsImplicit && conversion.OperatorMethod is null && types.ContainsMutableCollection(target))
+            || ExposesConvertedValue(conversion.Operand, target, conversion.OperatorMethod);
     }
 
     internal bool ExposesConvertedValue(IOperation operand, ITypeSymbol target, IMethodSymbol? operatorMethod)

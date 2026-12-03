@@ -2,6 +2,18 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Downcasts expose mutable collection types behind read-only return signatures")]
+    [InlineData("(List<Id>)value", true)]
+    [InlineData("value as List<Id>", true)]
+    [InlineData("(Id[])value", true)]
+    [InlineData("(IReadOnlyCollection<Id>)value", false)]
+    [InlineData("(List<Id>?)null", false)]
+    [InlineData("(IReadOnlyCollection<Id>)_items.AsReadOnly()", false)]
+    public Task Analyze_Should_CheckMutableTargetOfCollectionDowncasts(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($"public IReadOnlyCollection<Id>? Get(object value) => {expression};", reports);
+    }
+
     [Theory(DisplayName = "Task result analysis follows the reachable task alternatives")]
     [InlineData("public object Get(bool choose) => (choose ? Task.FromResult<object>(_items) : Task.FromResult<object>(0)).Result;", true)]
     [InlineData("public object Get() => (false ? Task.FromResult<object>(_items) : Task.FromResult<object>(0)).Result;", false)]
