@@ -100,7 +100,7 @@ internal sealed partial class DomainCollectionProtection
             return ReadDictionaryViewOutputs(property, inputs, additions, keySelector);
         }
 
-        var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
+        var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == ElementSelectorParameterName);
         if (argument is null)
         {
             inputs.AddRange(additions);

@@ -3,10 +3,15 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
+using PANiXiDA.Core.Domain.Analyzers.State.Types;
+
 namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
+    private const string KeyComparerParameterName = "keyComparer";
+    private const string ComparerParameterName = "comparer";
+
     private bool? ExposesProjectedDictionary(IOperation receiver, bool keys, ITypeSymbol? filterType = null, IOperation? selectedKey = null)
     {
         if (ReadDictionaryProjection(receiver) is not { } projection)
@@ -71,7 +76,7 @@ internal sealed partial class DomainCollectionProtection
 
         bool ExposesValue()
         {
-            var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
+            var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == ElementSelectorParameterName);
             if (argument is not null)
             {
                 return ExposesMember(ReadProjectionSelector(argument.Value), members[1]);
@@ -91,7 +96,7 @@ internal sealed partial class DomainCollectionProtection
     private List<ProjectionInput>? ReadDictionaryProjectionInputs(IInvocationOperation invocation, IOperation source,
         ProjectionSelector? keySelector)
     {
-        if (invocation.TargetMethod.Name != "ToFrozenDictionary" || keySelector is null || !UsesDefaultKeyEquality(invocation)
+        if (invocation.TargetMethod.Name != CollectionMethodNames.ToFrozenDictionary || keySelector is null || !UsesDefaultKeyEquality(invocation)
             || ReadProjectionSourceInputs(source, requireExact: true) is not { } inputs)
         {
             return ReadProjectionSourceInputs(source);
@@ -132,7 +137,7 @@ internal sealed partial class DomainCollectionProtection
     private bool UsesDefaultKeyEquality(IInvocationOperation invocation)
     {
         return invocation.TargetMethod.Name != nameof(ImmutableSortedDictionary.ToImmutableSortedDictionary)
-            && invocation.Arguments.Where(argument => argument.Parameter!.Name is "keyComparer" or "comparer")
+            && invocation.Arguments.Where(argument => argument.Parameter!.Name is KeyComparerParameterName or ComparerParameterName)
                 .All(argument => UsesDefaultComparer(argument.Value));
     }
 

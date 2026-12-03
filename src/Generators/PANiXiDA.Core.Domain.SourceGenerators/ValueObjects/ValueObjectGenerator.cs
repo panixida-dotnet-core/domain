@@ -15,14 +15,22 @@ public sealed partial class ValueObjectGenerator : IIncrementalGenerator
 {
     private const string ValueObjectName = "ValueObject";
 
+    private const string FileLocalUnsupportedId = "PDOMAIN202";
+    private const string FileLocalUnsupportedTitle = "File-local types cannot contain generated value objects";
+    private const string FileLocalUnsupportedMessage = "Type '{0}' must not be file-local to generate value object methods";
+    private const string ComponentsRequiredId = "PDOMAIN203";
+    private const string ComponentsRequiredTitle = "Automatic equality requires stored properties";
+    private const string ComponentsRequiredMessage = "Type '{0}' has no public read-only or init-only auto-properties; implement GetEqualityComponents explicitly";
+    private const string CompilerGeneratedAttributeMetadataName = "System.Runtime.CompilerServices.CompilerGeneratedAttribute";
+
     private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
-        "PDOMAIN202", "File-local types cannot contain generated value objects",
-        "Type '{0}' must not be file-local to generate value object methods",
+        FileLocalUnsupportedId, FileLocalUnsupportedTitle,
+        FileLocalUnsupportedMessage,
         DomainDiagnostics.Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor ComponentsRequired = new(
-        "PDOMAIN203", "Automatic equality requires stored properties",
-        "Type '{0}' has no public read-only or init-only auto-properties; implement GetEqualityComponents explicitly",
+        ComponentsRequiredId, ComponentsRequiredTitle,
+        ComponentsRequiredMessage,
         DomainDiagnostics.Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     /// <inheritdoc />
@@ -38,8 +46,8 @@ public sealed partial class ValueObjectGenerator : IIncrementalGenerator
         {
             var descriptor = generation.DiagnosticId switch
             {
-                "PDOMAIN202" => FileLocalUnsupported,
-                "PDOMAIN203" => ComponentsRequired,
+                FileLocalUnsupportedId => FileLocalUnsupported,
+                ComponentsRequiredId => ComponentsRequired,
                 _ => DomainDiagnostics.ValueObjectPartialRequired
             };
             generation.Emit(productionContext, descriptor);
@@ -67,7 +75,7 @@ public sealed partial class ValueObjectGenerator : IIncrementalGenerator
             ? GetProperties(
                 type,
                 valueObjectType,
-                context.SemanticModel.Compilation.GetTypesByMetadataName("System.Runtime.CompilerServices.CompilerGeneratedAttribute"),
+                context.SemanticModel.Compilation.GetTypesByMetadataName(CompilerGeneratedAttributeMetadataName),
                 cancellationToken)
             : [];
         if (generateEquality && properties.Count == 0)

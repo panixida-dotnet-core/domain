@@ -7,6 +7,8 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+using PANiXiDA.Core.Domain.Shared;
+
 namespace PANiXiDA.Core.Domain.CodeFixes.Collections;
 
 /// <summary>
@@ -23,7 +25,7 @@ public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
         [FixAllScope.Document, FixAllScope.Project, FixAllScope.Solution]);
 
     /// <inheritdoc />
-    public override ImmutableArray<string> FixableDiagnosticIds => ["PDOMAIN005"];
+    public override ImmutableArray<string> FixableDiagnosticIds => [DomainDiagnosticIds.UnprotectedCollection];
 
     /// <inheritdoc />
     public override FixAllProvider GetFixAllProvider() => FixAll;
@@ -98,10 +100,10 @@ public sealed class CollectionExposureCodeFixProvider : CodeFixProvider
         var method = model.GetSpeculativeSymbolInfo(expression.SpanStart, invocation, SpeculativeBindingOption.BindAsExpression).Symbol;
         if (method is not IMethodSymbol { ReturnType: INamedTypeSymbol view }
             || !SymbolEqualityComparer.Default.Equals(view.OriginalDefinition,
-                model.Compilation.GetTypeByMetadataName("System.Collections.ObjectModel.ReadOnlyCollection`1"))
+                model.Compilation.GetTypeByMetadataName(TypeMetadataNames.ReadOnlyCollection))
             || !model.Compilation.ClassifyConversion(view, target).IsImplicit
             || !SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition,
-                model.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")))
+                model.Compilation.GetTypeByMetadataName(TypeMetadataNames.List)))
         {
             return null;
         }

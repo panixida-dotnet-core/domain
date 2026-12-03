@@ -28,7 +28,7 @@ internal sealed partial class DomainCollectionProtection
             var (value, suffix) = pending.Pop();
             var (root, prefix) = ReadTupleMemberPath(value);
             var currentPath = prefix.AddRange(suffix);
-            var pathKey = string.Join(".", currentPath);
+            var pathKey = string.Join(TuplePathSeparator, currentPath);
             if (root is ILocalReferenceOperation { Local.RefKind: not RefKind.None } reference)
             {
                 if (!visited.Add((reference, pathKey)))

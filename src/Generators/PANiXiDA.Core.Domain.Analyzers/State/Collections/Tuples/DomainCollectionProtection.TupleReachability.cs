@@ -15,7 +15,7 @@ internal sealed partial class DomainCollectionProtection
 
         public bool ReachesRead(ImmutableArray<string> leaf, TupleWrite? write, bool clearsNull = false)
         {
-            var key = (string.Join(".", leaf), write?.Target, clearsNull);
+            var key = (string.Join(TuplePathSeparator, leaf), write?.Target, clearsNull);
             if (reachability.TryGetValue(key, out var known))
             {
                 return known;

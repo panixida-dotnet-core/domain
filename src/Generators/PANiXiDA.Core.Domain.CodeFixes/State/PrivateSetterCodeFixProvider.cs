@@ -7,6 +7,8 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+using PANiXiDA.Core.Domain.Shared;
+
 namespace PANiXiDA.Core.Domain.CodeFixes.State;
 
 /// <summary>
@@ -18,7 +20,7 @@ public sealed class PrivateSetterCodeFixProvider : CodeFixProvider
     private const string Title = "Use a private setter";
 
     /// <inheritdoc />
-    public override ImmutableArray<string> FixableDiagnosticIds => ["PDOMAIN003"];
+    public override ImmutableArray<string> FixableDiagnosticIds => [DomainDiagnosticIds.WritableState];
 
     /// <inheritdoc />
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;

@@ -16,10 +16,15 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
 {
     private const string IdentifierName = "StronglyTypedId";
 
+    private const string FileLocalUnsupportedId = "PDOMAIN302";
+    private const string FileLocalUnsupportedTitle = "File-local types cannot contain generated identifiers";
+    private const string FileLocalUnsupportedMessage = "Type '{0}' must not be file-local to generate the identifier string representation";
+    private const string ValuePropertyName = "Value";
+
     private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
-        "PDOMAIN302",
-        "File-local types cannot contain generated identifiers",
-        "Type '{0}' must not be file-local to generate the identifier string representation",
+        FileLocalUnsupportedId,
+        FileLocalUnsupportedTitle,
+        FileLocalUnsupportedMessage,
         DomainDiagnostics.Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -57,7 +62,7 @@ public sealed class StronglyTypedIdGenerator : IIncrementalGenerator
             return GenerationResult.Error(error.TypeName, descriptor.Id, error.Location);
         }
 
-        var valueProperty = identifierType.GetMembers("Value").OfType<IPropertySymbol>().Single();
+        var valueProperty = identifierType.GetMembers(ValuePropertyName).OfType<IPropertySymbol>().Single();
         var implementation = type.FindImplementationForInterfaceMember(valueProperty) as IPropertySymbol;
         bool hasPublicValue = implementation is { DeclaredAccessibility: Accessibility.Public, ContainingType.TypeKind: TypeKind.Struct }
             && implementation.ExplicitInterfaceImplementations.IsEmpty;

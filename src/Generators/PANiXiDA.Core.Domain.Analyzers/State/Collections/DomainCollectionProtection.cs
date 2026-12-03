@@ -11,6 +11,8 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
 {
+    private const string RemoveWhereMethodName = "RemoveWhere";
+
     private const string Reverse = nameof(Enumerable.Reverse);
     private const string AddRange = nameof(ImmutableDictionary<,>.AddRange);
     private const string SetItem = nameof(ImmutableList<>.SetItem);
@@ -20,8 +22,6 @@ internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
     private const string RemoveRange = nameof(ImmutableList<>.RemoveRange);
     private const string GetRange = nameof(ImmutableList<>.GetRange);
     private const string Slice = nameof(ReadOnlySpan<>.Slice);
-    private const string TupleRest = nameof(ValueTuple<,,,,,,,>.Rest);
-    private const int TupleRestOrdinal = 7;
 
     private static readonly ImmutableHashSet<ISymbol> NoReplacedMembers = ImmutableHashSet.Create<ISymbol>(SymbolEqualityComparer.Default);
     private static readonly ImmutableDictionary<ISymbol, ProjectionInput> NoProjectionInputs =
@@ -42,7 +42,7 @@ internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
 
     private static readonly HashSet<string> ImmutableRemovingMethods = new(StringComparer.Ordinal)
     {
-        Remove, nameof(ImmutableList<>.RemoveAll), nameof(ImmutableList<>.RemoveAt), RemoveRange, "RemoveWhere",
+        Remove, nameof(ImmutableList<>.RemoveAll), nameof(ImmutableList<>.RemoveAt), RemoveRange, RemoveWhereMethodName,
         nameof(ImmutableHashSet<>.Except), nameof(ImmutableHashSet<>.Intersect), nameof(ImmutableQueue<>.Dequeue), nameof(ImmutableStack<>.Pop)
     };
 

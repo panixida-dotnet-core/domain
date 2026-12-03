@@ -8,6 +8,7 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
         <InternalsVisibleTo Include="PANiXiDA.Core.Domain.Analyzers" />
+        <InternalsVisibleTo Include="PANiXiDA.Core.Domain.CodeFixes" />
         <InternalsVisibleTo Include="PANiXiDA.Core.Domain.SourceGenerators" />
         <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
         <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />

@@ -130,7 +130,7 @@ internal sealed partial class DomainCollectionProtection
         List<TupleWrite> writes, TupleSelectorFlow selectorFlow, TupleSnapshots snapshots)
     {
         var writeContext = selectorFlow.IsAcyclic ? 0 : snapshots.GetWriteContext(activeIndexedAssignments);
-        var key = (read, storage, string.Join(".", path), projectedInputs, writeContext);
+        var key = (read, storage, string.Join(TuplePathSeparator, path), projectedInputs, writeContext);
         if (snapshots.Payloads.TryGetValue(key, out var cached))
         {
             return cached;
@@ -146,7 +146,7 @@ internal sealed partial class DomainCollectionProtection
         var payloads = SelectTuplePath(initialPayloads.Concat(written), path);
         var seen = new HashSet<(string Path, IOperation Value, ImmutableDictionary<ISymbol, ProjectionInput> Bindings, bool? KnownExposure,
             bool? NonNull, ITypeSymbol? BoxedTupleType, int BoxedTupleDepth, int WriteContext)>();
-        var snapshot = payloads.Where(leaf => seen.Add((string.Join(".", leaf.Path), leaf.Value, leaf.Analysis.projectedInputs,
+        var snapshot = payloads.Where(leaf => seen.Add((string.Join(TuplePathSeparator, leaf.Path), leaf.Value, leaf.Analysis.projectedInputs,
             leaf.KnownExposure, leaf.NonNull, leaf.BoxedTupleType, leaf.BoxedTupleDepth,
             selectorFlow.IsAcyclic ? 0 : snapshots.GetWriteContext(leaf.Analysis.activeIndexedAssignments)))).ToArray();
         snapshots.Payloads.Add(key, snapshot);

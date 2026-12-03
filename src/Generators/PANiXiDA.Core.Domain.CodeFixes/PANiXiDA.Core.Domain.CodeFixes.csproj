@@ -7,5 +7,6 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" PrivateAssets="all" />
+        <ProjectReference Include="../PANiXiDA.Core.Domain.Shared/PANiXiDA.Core.Domain.Shared.csproj" />
     </ItemGroup>
 </Project>

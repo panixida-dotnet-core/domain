@@ -7,6 +7,11 @@ public sealed partial class DomainStateAnalyzer
 {
     private sealed partial class CompilationAnalysis
     {
+        private const string WritableFieldMessage = "must not expose a writable field";
+        private const string PrivateSetterRequiredMessage = "must have a public getter and an explicit private setter";
+        private const string SetterExposedMessage = "must not expose a setter or init accessor";
+        private const string WritableReferenceMessage = "must not return a writable reference";
+
         public void AnalyzeType(SymbolAnalysisContext context)
         {
             if (context.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type
@@ -108,7 +113,7 @@ public sealed partial class DomainStateAnalyzer
         {
             if (!field.IsReadOnly && !field.IsConst && IsExposed(field))
             {
-                Report(context.ReportDiagnostic, WritableState, location, field, "must not expose a writable field");
+                Report(context.ReportDiagnostic, WritableState, location, field, WritableFieldMessage);
             }
 
             AnalyzeCollectionSignature(context, field, field.Type, field, location);
@@ -121,15 +126,15 @@ public sealed partial class DomainStateAnalyzer
                 && (property.GetMethod?.DeclaredAccessibility != Accessibility.Public
                     || property.SetMethod is not { DeclaredAccessibility: Accessibility.Private, IsInitOnly: false }))
             {
-                Report(context.ReportDiagnostic, WritableState, location, property, "must have a public getter and an explicit private setter");
+                Report(context.ReportDiagnostic, WritableState, location, property, PrivateSetterRequiredMessage);
             }
             else if (property.SetMethod is { } setter && IsExposed(setter))
             {
-                Report(context.ReportDiagnostic, WritableState, location, property, "must not expose a setter or init accessor");
+                Report(context.ReportDiagnostic, WritableState, location, property, SetterExposedMessage);
             }
             else if (property is { ReturnsByRef: true, GetMethod: { } getter } && IsExposed(getter))
             {
-                Report(context.ReportDiagnostic, WritableState, location, property, "must not return a writable reference");
+                Report(context.ReportDiagnostic, WritableState, location, property, WritableReferenceMessage);
             }
 
             if (property.GetMethod is { } readAccessor)
@@ -142,7 +147,7 @@ public sealed partial class DomainStateAnalyzer
         {
             if (method.ReturnsByRef && IsExposed(method))
             {
-                Report(context.ReportDiagnostic, WritableState, location, method, "must not return a writable reference");
+                Report(context.ReportDiagnostic, WritableState, location, method, WritableReferenceMessage);
             }
 
             AnalyzeCollectionSignature(context, method, method.ReturnType, method, location);

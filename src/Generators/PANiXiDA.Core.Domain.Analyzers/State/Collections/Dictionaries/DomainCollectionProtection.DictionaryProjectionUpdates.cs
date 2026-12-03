@@ -191,7 +191,7 @@ internal sealed partial class DomainCollectionProtection
         var source = GetArgument(invocation, 0);
         var keySelector = ReadProjectionSelector(GetArgument(invocation, 1));
         var matches = CreateDictionaryKeyFilter(invocation, keySelector, key, removed);
-        var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == "elementSelector");
+        var argument = invocation.Arguments.FirstOrDefault(value => value.Parameter!.Name == ElementSelectorParameterName);
         var inputs = ReadDictionaryProjectionInputs(invocation, source, keySelector);
         var valueSelector = argument is null ? null : ReadProjectionSelector(argument.Value);
         return ExposesForProjectionInputs(source, inputs, input => matches(input) && InputMayCompareEqual(input));

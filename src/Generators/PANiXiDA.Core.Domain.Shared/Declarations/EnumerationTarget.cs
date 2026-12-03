@@ -6,12 +6,10 @@ namespace PANiXiDA.Core.Domain.Shared.Declarations;
 
 internal static class EnumerationTarget
 {
-    private const string EnumerationMetadataName = "PANiXiDA.Core.Domain.Enumerations.Enumeration`1";
-
     internal static INamedTypeSymbol? Find(ClassDeclarationSyntax declaration, SemanticModel model, CancellationToken cancellationToken)
     {
         var type = model.GetDeclaredSymbol(declaration, cancellationToken)!;
-        var enumerationType = model.Compilation.GetTypeByMetadataName(EnumerationMetadataName);
+        var enumerationType = model.Compilation.GetTypeByMetadataName(TypeMetadataNames.Enumeration);
         return enumerationType is not null && IsEnumeration(type, enumerationType)
             && TypeDeclarationValidator.IsFirstDeclarationWithBaseList(type, declaration, cancellationToken) ? type : null;
     }

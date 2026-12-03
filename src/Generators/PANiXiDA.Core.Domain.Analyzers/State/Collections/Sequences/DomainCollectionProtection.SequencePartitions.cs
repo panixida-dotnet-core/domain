@@ -1,10 +1,15 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
+using PANiXiDA.Core.Domain.Analyzers.State.Types;
+
 namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
+    private const string IndexMetadataName = "System.Index";
+    private const string IndexStartMemberName = "Start";
+
     private List<IOperation>? ReadPartitionElements(IInvocationOperation invocation)
     {
         if (IsEmptyPartition(invocation))
@@ -35,7 +40,7 @@ internal sealed partial class DomainCollectionProtection
     private static bool IsEmptyPartition(IInvocationOperation invocation)
     {
         return GetArgument(invocation, 1).ConstantValue.Value is int count && count <= 0
-            && invocation.TargetMethod.Name is nameof(Enumerable.Take) or "TakeLast";
+            && invocation.TargetMethod.Name is nameof(Enumerable.Take) or CollectionMethodNames.TakeLast;
     }
 
     private (IOperation Element, int Count)? ReadRepeatedSequence(IOperation source)
@@ -101,7 +106,7 @@ internal sealed partial class DomainCollectionProtection
 
     private static long? ReadIndexPosition(IOperation index, int length)
     {
-        var indexType = index.SemanticModel!.Compilation.GetTypeByMetadataName("System.Index");
+        var indexType = index.SemanticModel!.Compilation.GetTypeByMetadataName(IndexMetadataName);
         if (!SymbolEqualityComparer.Default.Equals(index.Type, indexType))
         {
             return null;
@@ -113,7 +118,7 @@ internal sealed partial class DomainCollectionProtection
             IConversionOperation { Operand.ConstantValue.Value: int offset } => Math.Max(0, offset),
             IObjectCreationOperation creation => ReadIndexConstructor(creation, length),
             IPropertyReferenceOperation property when SymbolEqualityComparer.Default.Equals(property.Property.ContainingType, indexType) =>
-                property.Property.Name == "Start" ? 0 : length,
+                property.Property.Name == IndexStartMemberName ? 0 : length,
             _ => null
         };
     }
@@ -141,7 +146,7 @@ internal sealed partial class DomainCollectionProtection
         {
             nameof(Enumerable.Skip) => (count, length - count),
             nameof(Enumerable.Take) => (0, count),
-            "SkipLast" => (0, length - count),
+            CollectionMethodNames.SkipLast => (0, length - count),
             _ => (length - count, count)
         };
     }

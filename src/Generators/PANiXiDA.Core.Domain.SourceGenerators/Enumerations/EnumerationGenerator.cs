@@ -13,14 +13,20 @@ namespace PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
 [Generator(LanguageNames.CSharp)]
 public sealed class EnumerationGenerator : IIncrementalGenerator
 {
+    private const string FileLocalUnsupportedId = "PDOMAIN102";
+    private const string FileLocalUnsupportedTitle = "File-local types cannot contain generated enumerations";
+    private const string FileLocalUnsupportedMessage = "Type '{0}' must not be file-local to generate enumeration values";
+    private const string FileLocalUnsupportedDescription = "Generated source is emitted in another file and cannot extend file-local types.";
+    private const string EnumerationHintSuffix = "Enumeration";
+
     private static readonly DiagnosticDescriptor FileLocalUnsupported = new(
-        "PDOMAIN102",
-        "File-local types cannot contain generated enumerations",
-        "Type '{0}' must not be file-local to generate enumeration values",
+        FileLocalUnsupportedId,
+        FileLocalUnsupportedTitle,
+        FileLocalUnsupportedMessage,
         DomainDiagnostics.Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "Generated source is emitted in another file and cannot extend file-local types.");
+        description: FileLocalUnsupportedDescription);
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -54,6 +60,6 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
         }
 
         string source = EnumerationSourceBuilder.Build(type);
-        return GenerationResult.Success(TypeSourceBuilder.GetHintName(type, "Enumeration"), source);
+        return GenerationResult.Success(TypeSourceBuilder.GetHintName(type, EnumerationHintSuffix), source);
     }
 }

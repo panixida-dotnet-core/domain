@@ -8,6 +8,8 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
+using PANiXiDA.Core.Domain.Shared;
+
 namespace PANiXiDA.Core.Domain.CodeFixes.Declarations;
 
 /// <summary>
@@ -20,7 +22,8 @@ public sealed partial class PartialDeclarationCodeFixProvider : CodeFixProvider
     private static readonly FixAllProvider FixAll = new PartialFixAllProvider();
 
     /// <inheritdoc />
-    public override ImmutableArray<string> FixableDiagnosticIds => ["PDOMAIN101", "PDOMAIN201", "PDOMAIN301"];
+    public override ImmutableArray<string> FixableDiagnosticIds =>
+        [DomainDiagnosticIds.EnumerationPartialRequired, DomainDiagnosticIds.ValueObjectPartialRequired, DomainDiagnosticIds.StronglyTypedIdPartialRequired];
 
     /// <inheritdoc />
     public override FixAllProvider GetFixAllProvider() => FixAll;

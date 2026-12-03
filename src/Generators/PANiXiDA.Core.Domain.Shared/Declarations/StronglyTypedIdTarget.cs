@@ -6,13 +6,11 @@ namespace PANiXiDA.Core.Domain.Shared.Declarations;
 
 internal static class StronglyTypedIdTarget
 {
-    private const string IdentifierMetadataName = "PANiXiDA.Core.Domain.Identifiers.IStronglyTypedId";
-
     internal static (INamedTypeSymbol Type, INamedTypeSymbol Interface)? Find(TypeDeclarationSyntax declaration, SemanticModel model,
         CancellationToken cancellationToken)
     {
         var type = model.GetDeclaredSymbol(declaration, cancellationToken)!;
-        var identifierType = model.Compilation.GetTypeByMetadataName(IdentifierMetadataName);
+        var identifierType = model.Compilation.GetTypeByMetadataName(TypeMetadataNames.StronglyTypedId);
         if (type.TypeKind != TypeKind.Struct || identifierType is null
             || !type.AllInterfaces.Any(item => SymbolEqualityComparer.Default.Equals(item, identifierType))
             || HasDeclaredToString(type))

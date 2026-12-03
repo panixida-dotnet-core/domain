@@ -8,6 +8,12 @@ namespace PANiXiDA.Core.Domain.SourceGenerators.ValueObjects;
 
 internal static class ValueObjectSourceBuilder
 {
+    private const string GeneratedCodeAttributePrefix = "[global::System.CodeDom.Compiler.GeneratedCode(";
+    private const string GeneratedCodeAttributeSuffix = ", \"1.0\")]";
+    private const string EqualityComponentYieldPrefix = "    yield return this.@";
+    private const string EqualityComponentsDeclaration =
+        "protected override global::System.Collections.Generic.IEnumerable<object?> " + ValueObjectNames.EqualityComponentsMethod + "()";
+
     public static string Build(
         INamedTypeSymbol type,
         IReadOnlyList<IPropertySymbol> properties,
@@ -18,17 +24,17 @@ internal static class ValueObjectSourceBuilder
         string indent = new(' ', (depth + 1) * 4);
         if (generateEquality)
         {
-            builder.Append(indent).AppendLine("/// <inheritdoc />");
-            builder.Append(indent).Append("[global::System.CodeDom.Compiler.GeneratedCode(")
-                .Append(SymbolDisplay.FormatLiteral(ValueObjectTarget.GeneratorName, quote: true)).AppendLine(", \"1.0\")]");
-            builder.Append(indent).AppendLine("protected override global::System.Collections.Generic.IEnumerable<object?> GetEqualityComponents()");
-            builder.Append(indent).AppendLine("{");
+            builder.Append(indent).AppendLine(GeneratedSourceFragments.InheritDocumentation);
+            builder.Append(indent).Append(GeneratedCodeAttributePrefix)
+                .Append(SymbolDisplay.FormatLiteral(ValueObjectNames.Generator, quote: true)).AppendLine(GeneratedCodeAttributeSuffix);
+            builder.Append(indent).AppendLine(EqualityComponentsDeclaration);
+            builder.Append(indent).AppendLine(GeneratedSourceFragments.OpenBrace);
             foreach (var property in properties)
             {
-                builder.Append(indent).Append("    yield return this.@").Append(property.Name).AppendLine(";");
+                builder.Append(indent).Append(EqualityComponentYieldPrefix).Append(property.Name).AppendLine(GeneratedSourceFragments.StatementEnd);
             }
 
-            builder.Append(indent).AppendLine("}");
+            builder.Append(indent).AppendLine(GeneratedSourceFragments.CloseBrace);
         }
 
         if (generateToString)
@@ -38,17 +44,17 @@ internal static class ValueObjectSourceBuilder
                 builder.AppendLine();
             }
 
-            builder.Append(indent).AppendLine("/// <inheritdoc />");
-            builder.Append(indent).Append("[global::System.CodeDom.Compiler.GeneratedCode(")
-                .Append(SymbolDisplay.FormatLiteral(ValueObjectTarget.GeneratorName, quote: true)).AppendLine(", \"1.0\")]");
-            string componentNames = string.Join(", ", properties.Select(property => SymbolDisplay.FormatLiteral(property.Name, quote: true)));
+            builder.Append(indent).AppendLine(GeneratedSourceFragments.InheritDocumentation);
+            builder.Append(indent).Append(GeneratedCodeAttributePrefix)
+                .Append(SymbolDisplay.FormatLiteral(ValueObjectNames.Generator, quote: true)).AppendLine(GeneratedCodeAttributeSuffix);
+            string componentNames = string.Join(GeneratedSourceFragments.CommaSeparator, properties.Select(property => SymbolDisplay.FormatLiteral(property.Name, quote: true)));
             string source = $$"""
                 public override string ToString()
                 {
                     global::System.ReadOnlySpan<string> componentNames = [{{componentNames}}];
                     var builder = new global::System.Text.StringBuilder({{SymbolDisplay.FormatLiteral(type.Name, quote: true)}}).Append(" {");
                     int index = 0;
-                    foreach (var component in this.GetEqualityComponents())
+                    foreach (var component in this.{{ValueObjectNames.EqualityComponentsMethod}}())
                     {
                         builder.Append(index == 0 ? " " : ", ");
                         if (index < componentNames.Length)
@@ -69,7 +75,7 @@ internal static class ValueObjectSourceBuilder
                     return builder.Append(" }").ToString();
                 }
                 """;
-            foreach (string line in source.Replace("\r\n", "\n").Split('\n'))
+            foreach (string line in source.Replace(GeneratedSourceFragments.WindowsLineEnding, GeneratedSourceFragments.UnixLineEnding).Split('\n'))
             {
                 builder.Append(indent).AppendLine(line);
             }

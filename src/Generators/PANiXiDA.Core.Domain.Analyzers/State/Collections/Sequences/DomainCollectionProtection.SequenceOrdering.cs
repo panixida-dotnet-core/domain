@@ -1,6 +1,8 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
+using PANiXiDA.Core.Domain.Analyzers.State.Types;
+
 namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
@@ -8,7 +10,7 @@ internal sealed partial class DomainCollectionProtection
     private List<IOperation>? ReadOrderedElements(IInvocationOperation invocation)
     {
         var name = invocation.TargetMethod.Name;
-        if (name is nameof(Enumerable.Distinct) or "DistinctBy")
+        if (name is nameof(Enumerable.Distinct) or CollectionMethodNames.DistinctBy)
         {
             return ReadDistinctElements(invocation);
         }
@@ -44,7 +46,7 @@ internal sealed partial class DomainCollectionProtection
 
     private bool HasConstantDistinctKey(IInvocationOperation invocation)
     {
-        return invocation.TargetMethod.Name == "DistinctBy" && UsesDefaultDistinctComparer(invocation)
+        return invocation.TargetMethod.Name == CollectionMethodNames.DistinctBy && UsesDefaultDistinctComparer(invocation)
             && ReadConstantSelector(GetArgument(invocation, 1)).HasValue;
     }
 
@@ -63,7 +65,7 @@ internal sealed partial class DomainCollectionProtection
     private bool ExposesPreservedElements(IInvocationOperation invocation)
     {
         var source = GetArgument(invocation, 0);
-        if (invocation.TargetMethod.Name != "DistinctBy")
+        if (invocation.TargetMethod.Name != CollectionMethodNames.DistinctBy)
         {
             return ExposesCopiedElements(source);
         }

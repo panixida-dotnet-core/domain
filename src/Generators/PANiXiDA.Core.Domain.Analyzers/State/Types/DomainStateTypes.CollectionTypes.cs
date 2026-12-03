@@ -6,6 +6,8 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Types;
 
 internal sealed partial class DomainStateTypes
 {
+    private const string KeyValuePairCreateMethodName = "Create";
+
     private static readonly HashSet<string> EnumerableScalarQueries = new(StringComparer.Ordinal)
     {
         nameof(Enumerable.All), nameof(Enumerable.Any), nameof(Enumerable.Contains), nameof(Enumerable.Count),
@@ -127,7 +129,7 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsDictionaryProjection(IMethodSymbol method)
     {
-        return method.Name is nameof(ImmutableDictionary.ToImmutableDictionary) or nameof(ImmutableSortedDictionary.ToImmutableSortedDictionary) or "ToFrozenDictionary"
+        return method.Name is nameof(ImmutableDictionary.ToImmutableDictionary) or nameof(ImmutableSortedDictionary.ToImmutableSortedDictionary) or CollectionMethodNames.ToFrozenDictionary
             && protectedCopyFactories.Contains(method.ContainingType)
             && method.Parameters.Any(parameter => parameter.Type.TypeKind == TypeKind.Delegate);
     }
@@ -139,7 +141,7 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsKeyValuePairFactory(IMethodSymbol method)
     {
-        return method.Name == "Create" && SymbolEqualityComparer.Default.Equals(method.ContainingType, keyValuePairFactory)
+        return method.Name == KeyValuePairCreateMethodName && SymbolEqualityComparer.Default.Equals(method.ContainingType, keyValuePairFactory)
             && IsKeyValuePair(method.ReturnType);
     }
 

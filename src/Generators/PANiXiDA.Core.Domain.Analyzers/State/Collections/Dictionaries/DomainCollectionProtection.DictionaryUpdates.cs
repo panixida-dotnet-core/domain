@@ -7,6 +7,8 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
+    private const string ValueComparerParameterName = "valueComparer";
+
     private (List<DictionaryEntry> Entries, bool DefaultComparer)? ReadDictionaryUpdate(
         IInvocationOperation invocation, IOperation instance)
     {
@@ -148,7 +150,7 @@ internal sealed partial class DomainCollectionProtection
             return !IsFrameworkEmpty(source, (INamedTypeSymbol)source.Type!);
         }
 
-        if (invocation.Arguments.FirstOrDefault(argument => argument.Parameter!.Name == "valueComparer") is { } comparer)
+        if (invocation.Arguments.FirstOrDefault(argument => argument.Parameter!.Name == ValueComparerParameterName) is { } comparer)
         {
             return !UsesDefaultComparer(comparer.Value);
         }

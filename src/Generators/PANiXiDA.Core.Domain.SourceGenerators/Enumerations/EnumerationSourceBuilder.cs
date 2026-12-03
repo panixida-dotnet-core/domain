@@ -8,12 +8,33 @@ namespace PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
 
 internal static class EnumerationSourceBuilder
 {
+    private const string EnumerationTypePrefix = "global::PANiXiDA.Core.Domain.Enumerations.Enumeration<";
+    private const string ReadOnlyListTypePrefix = "global::System.Collections.Generic.IReadOnlyList<";
+    private const string CloseGenericArguments = ">";
+    private const string ValuesFieldName = "__enumerationValues";
+    private const string ValuesTypeName = "EnumerationValues";
+    private const string LazyValuesFieldPrefix = "private static readonly global::System.Lazy<";
+    private const string LazyValuesTypeSuffix = "> ";
+    private const string LazyValuesInitializer = " = new(static () =>";
+    private const string ItemsDeclarationPrefix = "    var items = new global::System.Collections.Generic.List<";
+    private const string ItemsDeclarationSuffix = ">();";
+    private const string DeclaredValueTestPrefix = "    if ((object?)";
+    private const string EscapedMemberAccess = ".@";
+    private const string TypeTestOperator = " is ";
+    private const string MatchedValueNamePrefix = " value";
+    private const string CloseCondition = ")";
+    private const string AddMatchedValuePrefix = "        items.Add(value";
+    private const string CloseInvocation = ");";
+    private const string ReturnValuesPrefix = "    return new ";
+    private const string ReturnValuesSuffix = "(items);";
+    private const string EndLazyInitializer = "});";
+
     public static string Build(INamedTypeSymbol type)
     {
         var (builder, depth) = TypeSourceBuilder.Begin(type);
         string typeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        string baseTypeName = "global::PANiXiDA.Core.Domain.Enumerations.Enumeration<" + typeName + ">";
-        string listTypeName = "global::System.Collections.Generic.IReadOnlyList<" + typeName + ">";
+        string baseTypeName = EnumerationTypePrefix + typeName + CloseGenericArguments;
+        string listTypeName = ReadOnlyListTypePrefix + typeName + CloseGenericArguments;
         var memberNames = new HashSet<string>();
         for (var current = type; current is not null; current = current.BaseType)
         {
@@ -26,8 +47,8 @@ internal static class EnumerationSourceBuilder
             memberNames.UnionWith(current.TypeParameters.Select(parameter => parameter.Name));
         }
 
-        string valuesFieldName = GetAvailableMemberName(memberNames, "__enumerationValues");
-        string valuesTypeName = GetAvailableMemberName(memberNames, "EnumerationValues");
+        string valuesFieldName = GetAvailableMemberName(memberNames, ValuesFieldName);
+        string valuesTypeName = GetAvailableMemberName(memberNames, ValuesTypeName);
         string indent = new(' ', (depth + 1) * 4);
         AppendLookupMethods(
             builder,
@@ -75,28 +96,28 @@ internal static class EnumerationSourceBuilder
         string valuesTypeName,
         string valuesFieldName)
     {
-        builder.Append(indent).Append("private static readonly global::System.Lazy<").Append(valuesTypeName)
-            .Append("> ").Append(valuesFieldName).AppendLine(" = new(static () =>");
-        builder.Append(indent).AppendLine("{");
-        builder.Append(indent).Append("    var items = new global::System.Collections.Generic.List<")
-            .Append(typeName).AppendLine(">();");
+        builder.Append(indent).Append(LazyValuesFieldPrefix).Append(valuesTypeName)
+            .Append(LazyValuesTypeSuffix).Append(valuesFieldName).AppendLine(LazyValuesInitializer);
+        builder.Append(indent).AppendLine(GeneratedSourceFragments.OpenBrace);
+        builder.Append(indent).Append(ItemsDeclarationPrefix)
+            .Append(typeName).AppendLine(ItemsDeclarationSuffix);
 
         int index = 0;
         foreach (var field in type.GetMembers().OfType<IFieldSymbol>()
                      .Where(field => field.IsStatic && field.DeclaredAccessibility == Accessibility.Public
                          && !field.IsImplicitlyDeclared))
         {
-            builder.Append(indent).Append("    if ((object?)").Append(typeName).Append(".@")
-                .Append(field.Name).Append(" is ").Append(typeName).Append(" value").Append(index).AppendLine(")");
-            builder.Append(indent).AppendLine("    {");
-            builder.Append(indent).Append("        items.Add(value").Append(index).AppendLine(");");
-            builder.Append(indent).AppendLine("    }");
+            builder.Append(indent).Append(DeclaredValueTestPrefix).Append(typeName).Append(EscapedMemberAccess)
+                .Append(field.Name).Append(TypeTestOperator).Append(typeName).Append(MatchedValueNamePrefix).Append(index).AppendLine(CloseCondition);
+            builder.Append(indent).AppendLine(GeneratedSourceFragments.IndentedOpenBrace);
+            builder.Append(indent).Append(AddMatchedValuePrefix).Append(index).AppendLine(CloseInvocation);
+            builder.Append(indent).AppendLine(GeneratedSourceFragments.IndentedCloseBrace);
             index++;
         }
 
         builder.AppendLine();
-        builder.Append(indent).Append("    return new ").Append(valuesTypeName).AppendLine("(items);");
-        builder.Append(indent).AppendLine("});");
+        builder.Append(indent).Append(ReturnValuesPrefix).Append(valuesTypeName).AppendLine(ReturnValuesSuffix);
+        builder.Append(indent).AppendLine(EndLazyInitializer);
     }
 
     private static void AppendLookupMethods(
@@ -239,7 +260,7 @@ internal static class EnumerationSourceBuilder
         string indent,
         string source)
     {
-        foreach (string line in source.Replace("\r\n", "\n").Split('\n'))
+        foreach (string line in source.Replace(GeneratedSourceFragments.WindowsLineEnding, GeneratedSourceFragments.UnixLineEnding).Split('\n'))
         {
             builder.Append(indent).AppendLine(line);
         }

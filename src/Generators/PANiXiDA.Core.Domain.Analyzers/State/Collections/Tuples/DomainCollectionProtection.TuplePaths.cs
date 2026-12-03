@@ -10,6 +10,8 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
+    private const string TupleItemNamePrefix = "Item";
+
     private static TupleWrite? ReadDeconstructionWrite(IOperation target, ImmutableArray<string> path)
     {
         var positions = new Stack<int>();
@@ -104,8 +106,8 @@ internal sealed partial class DomainCollectionProtection
     private static ImmutableArray<string> GetTupleFieldPath(IFieldSymbol field)
     {
         var name = GetTupleFieldName(field);
-        var index = int.Parse(name.Substring("Item".Length), CultureInfo.InvariantCulture) - 1;
-        var item = "Item" + (index % TupleRestOrdinal + 1).ToString(CultureInfo.InvariantCulture);
+        var index = int.Parse(name.Substring(TupleItemNamePrefix.Length), CultureInfo.InvariantCulture) - 1;
+        var item = TupleItemNamePrefix + (index % TupleRestOrdinal + 1).ToString(CultureInfo.InvariantCulture);
         return [.. Enumerable.Repeat(TupleRest, index / TupleRestOrdinal), item];
     }
 

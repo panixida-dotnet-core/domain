@@ -8,25 +8,24 @@ namespace PANiXiDA.Core.Domain.Shared.Declarations;
 
 internal static class ValueObjectTarget
 {
-    internal const string GeneratorName = "PANiXiDA.Core.Domain.Generators.ValueObjectGenerator";
-    private const string ValueObjectMetadataName = "PANiXiDA.Core.Domain.ValueObjects.ValueObject";
+    private const string GeneratedCodeAttributeMetadataName = "System.CodeDom.Compiler.GeneratedCodeAttribute";
 
     internal static (INamedTypeSymbol Type, INamedTypeSymbol Base, bool GenerateEquality, bool GenerateToString)? Find(
         ClassDeclarationSyntax declaration, SemanticModel model, CancellationToken cancellationToken)
     {
         var type = model.GetDeclaredSymbol(declaration, cancellationToken)!;
         var compilation = model.Compilation;
-        var valueObjectType = compilation.GetTypeByMetadataName(ValueObjectMetadataName);
+        var valueObjectType = compilation.GetTypeByMetadataName(TypeMetadataNames.ValueObject);
         if (type.IsAbstract || valueObjectType is null || !IsValueObject(type, valueObjectType))
         {
             return null;
         }
 
-        var generatedCodeAttributes = compilation.GetTypesByMetadataName("System.CodeDom.Compiler.GeneratedCodeAttribute");
+        var generatedCodeAttributes = compilation.GetTypesByMetadataName(GeneratedCodeAttributeMetadataName);
         bool generateEquality = !HasMethod(
             type,
             valueObjectType,
-            "GetEqualityComponents",
+            ValueObjectNames.EqualityComponentsMethod,
             generatedCodeAttributes);
         bool generateToString = !HasMethod(
             type,
@@ -83,7 +82,7 @@ internal static class ValueObjectTarget
                         attribute.AttributeClass,
                         attributeType))
                     && attribute.ConstructorArguments.Length > 0
-                    && attribute.ConstructorArguments[0].Value is string tool && tool == GeneratorName);
+                    && attribute.ConstructorArguments[0].Value is string tool && tool == ValueObjectNames.Generator);
                 if (!isGenerated)
                 {
                     return !method.IsAbstract;
