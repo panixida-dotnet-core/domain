@@ -57,9 +57,11 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var source = ResolveProjectionValue(resolved);
-        if (GetKnownTaskResult(source) is { } taskResult)
+        var taskResults = ReadTaskResults(source);
+        if (taskResults.Length > 0)
         {
-            return ExposesIndexedReceiverElement(taskResult, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices);
+            return taskResults.Any(result => result is null ? exposesSource(source)
+                : ExposesIndexedReceiverElement(result, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices));
         }
 
         if (source is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation)
@@ -91,6 +93,12 @@ internal sealed partial class DomainCollectionProtection
             return ReadPositionalInputs(invocation) is { } elements
                 ? SelectIndexedElements(elements, access.Indices[0]).Any(element => element.ExposesCollection(filterType))
                 : ExposesAccessType() || ExposesFlattenedValues(GetCollectionCopySource(invocation), filterType);
+        }
+
+        if (source is IPropertyReferenceOperation property)
+        {
+            return ReadKnownPropertyValues(property).DefaultIfEmpty().Any(value => value is null ? ExposesAccessType()
+                : ExposesIndexedReceiverElement(value, access, filterType, candidate => ExposesArraySourceElement(candidate, access, filterType)));
         }
 
         return ExposesAccessType();

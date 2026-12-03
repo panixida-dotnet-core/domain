@@ -7,29 +7,64 @@ internal sealed partial class DomainCollectionProtection
 {
     private IOperation? GetKnownTaskResult(IOperation operation)
     {
-        return ResolveCollectionValue(operation) switch
+        var results = ReadTaskResults(operation);
+        return results.Length == 1 ? results[0] : null;
+    }
+
+    private IOperation?[] ReadTaskResults(IOperation operation, bool followChoices = false,
+        Dictionary<IOperation, IOperation?[]>? choices = null)
+    {
+        operation = ResolveCollectionValue(operation);
+        if (GetForwardedTask(operation) is { } receiver)
         {
-            IInvocationOperation invocation => GetKnownInvocationTaskResult(invocation),
+            return ReadTaskResults(receiver, followChoices: true, choices);
+        }
+
+        if (followChoices && operation is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation)
+        {
+            return ReadTaskChoiceResults(operation, choices ?? []);
+        }
+
+        return operation switch
+        {
+            IInvocationOperation { Arguments.Length: 1 } invocation when types.IsTaskResultFactory(invocation.TargetMethod)
+                => [invocation.Arguments[0].Value],
             IObjectCreationOperation { Constructor: { } constructor, Arguments.Length: 1 } creation
-                when types.IsValueTaskResultConstructor(constructor) => creation.Arguments[0].Value,
+                when types.IsValueTaskResultConstructor(constructor) => [creation.Arguments[0].Value],
+            _ => []
+        };
+    }
+
+    private IOperation?[] ReadTaskChoiceResults(IOperation operation, Dictionary<IOperation, IOperation?[]> choices)
+    {
+        if (!choices.TryGetValue(operation, out var results))
+        {
+            results = [.. ReadValueAlternatives(operation, ReadProjectionConstant)
+                .SelectMany(value => ReadTaskResults(value, followChoices: true, choices).DefaultIfEmpty()).Distinct()];
+            choices.Add(operation, results);
+        }
+
+        return results;
+    }
+
+    private IOperation? GetForwardedTask(IOperation operation)
+    {
+        return operation switch
+        {
             IPropertyReferenceOperation property when property.Property.Name == "Result" && types.IsTaskType(property.Property.ContainingType)
-                => GetKnownTaskResult(property.Instance!),
-            IAwaitOperation awaited => GetKnownTaskResult(awaited.Operation),
+                => property.Instance,
+            IAwaitOperation awaited => awaited.Operation,
+            IInvocationOperation invocation => GetForwardedInvocationTask(invocation),
             _ => null
         };
     }
 
-    private IOperation? GetKnownInvocationTaskResult(IInvocationOperation invocation)
+    private IOperation? GetForwardedInvocationTask(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
-        if (invocation.Arguments.Length == 1 && types.IsTaskResultFactory(method))
-        {
-            return invocation.Arguments[0].Value;
-        }
-
         if (IsTaskForwarder(method))
         {
-            return GetKnownTaskResult(invocation.Instance!);
+            return invocation.Instance;
         }
 
         if (method.Name == "GetResult"
@@ -38,7 +73,7 @@ internal sealed partial class DomainCollectionProtection
             && IsTaskAwaiter(awaiter)
             && SymbolEqualityComparer.Default.Equals(method.ContainingType, awaiter.TargetMethod.ReturnType))
         {
-            return GetKnownTaskResult(receiver);
+            return receiver;
         }
 
         return null;

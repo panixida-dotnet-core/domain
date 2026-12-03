@@ -4,6 +4,23 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Indexed arrays follow the elements of known object members")]
+    [InlineData("new Payload(new object[] { _items }).Values[0]", true)]
+    [InlineData("new { Values = new object[] { 1, _items } }.Values[1]", true)]
+    [InlineData("new Payload(new object[] { 1, _items }).Values[0]", false)]
+    [InlineData("(choose ? input : new Payload(new object[] { _items })).Values[0]", true)]
+    [InlineData("(choose ? input : new Payload(new object[] { _items, 1 })).Values[1]", false)]
+    [InlineData("unknown.Values[0]", true)]
+    public Task Analyze_Should_SelectIndexedElementFromKnownMembers(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, Payload input, TypedPayload unknown) => {{expression}};
+
+            public sealed record Payload(object[] Values);
+            public sealed record TypedPayload(List<Id>[] Values);
+            """, reports);
+    }
+
     [Theory(DisplayName = "Collection copies inspect elements of known object members")]
     [InlineData("new Payload(new object[] { _items }).Values", true)]
     [InlineData("new { Values = new object[] { _items } }.Values", true)]

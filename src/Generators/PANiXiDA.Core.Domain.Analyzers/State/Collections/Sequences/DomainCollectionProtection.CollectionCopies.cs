@@ -54,7 +54,8 @@ internal sealed partial class DomainCollectionProtection
     }
 
     private bool MayChangeCopiedElements(ILocalReferenceOperation reference) =>
-        IsSelectorValueMutation(reference) || ReadSelectorValueTarget(reference) == reference
+        IsSelectorValueMutation(reference) || !types.IsImmutableCollectionType(reference.Local.Type)
+        && ReadSelectorValueTarget(reference) == reference
         && !IsReadOnlyCollectionUse(reference);
 
     private bool IsReadOnlyCollectionUse(ILocalReferenceOperation reference)
@@ -79,9 +80,12 @@ internal sealed partial class DomainCollectionProtection
 
     private bool CheckCopiedElements(IOperation source)
     {
-        if (GetKnownTaskResult(source) is { } taskResult)
+        var taskResults = ReadTaskResults(source);
+        if (taskResults.Length > 0)
         {
-            return ExposesCopiedElements(taskResult);
+            return taskResults.Any(result => result is null
+                ? types.GetCollectionElements(source.Type).Any(types.ContainsUnprotectedCollection)
+                : ExposesCopiedElements(result));
         }
 
         if (IsKnownEmpty(source))

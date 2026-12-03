@@ -85,7 +85,13 @@ internal sealed partial class DomainCollectionProtection
     private IEnumerable<IOperation?> ReadObjectMember(IOperation receiver, IPropertySymbol member,
         Dictionary<(IOperation Receiver, IPropertySymbol Member), IOperation?[]>? alternatives = null)
     {
-        receiver = ResolveMemberReceiver(receiver);
+        receiver = ResolveStableMethodLocal(ResolveProjectionSource(receiver));
+        var taskResults = ReadTaskResults(receiver);
+        if (taskResults.Length > 0)
+        {
+            return taskResults.SelectMany(result => result is null ? [null] : ReadObjectMember(result, member, alternatives));
+        }
+
         if (types.IsKeyValuePair(member.ContainingType)
             && FindArgumentValue(ReadKeyValuePairArguments(receiver), ReadTupleOrPairMemberOrdinal(member)) is { } pairMember)
         {

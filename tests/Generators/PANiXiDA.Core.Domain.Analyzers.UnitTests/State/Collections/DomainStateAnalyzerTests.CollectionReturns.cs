@@ -2,6 +2,56 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Task result analysis follows the reachable task alternatives")]
+    [InlineData("public object Get(bool choose) => (choose ? Task.FromResult<object>(_items) : Task.FromResult<object>(0)).Result;", true)]
+    [InlineData("public object Get() => (false ? Task.FromResult<object>(_items) : Task.FromResult<object>(0)).Result;", false)]
+    [InlineData("public object Get(Task<object> unknown, bool choose) => (choose ? unknown : Task.FromResult<object>(_items)).GetAwaiter().GetResult();", true)]
+    [InlineData("public async Task<object> Get(bool choose) => await (choose ? new ValueTask<object>(_items) : new ValueTask<object>(0)).ConfigureAwait(false);", true)]
+    [InlineData("public object Get(Task<object>? unknown) => (unknown ?? Task.FromResult<object>(_items)).Result;", true)]
+    [InlineData("public object Get(bool choose) => (choose switch { true => Task.FromResult<object>(0), false => Task.FromResult<object>(_items) }).Result;", true)]
+    [InlineData("public object Get(bool choose) => (choose ? Task.FromResult(new RecordBox(1)) : Task.FromResult(new RecordBox(_items))).Result.Value;", true)]
+    [InlineData("public object Get(bool choose, Task<RecordBox> unknown) => (choose ? unknown : Task.FromResult(new RecordBox(1))).Result.Value;", false)]
+    [InlineData("public ImmutableArray<object> Get(bool choose) => (choose ? Task.FromResult(new object[] { _items }) : Task.FromResult(new object[] { 1 })).Result.ToImmutableArray();", true)]
+    [InlineData("public ImmutableArray<object> Get(bool choose, Task<object[]> unknown) => (choose ? unknown : Task.FromResult(new object[] { 1 })).Result.ToImmutableArray();", false)]
+    [InlineData("public object Get(bool choose) => (choose ? Task.FromResult(new object[] { _items, 1 }) : Task.FromResult(new object[] { 1, 2 })).Result[1];", false)]
+    [InlineData("public object Get(bool choose) => (choose ? Task.FromResult(new object[] { _items, 1 }) : Task.FromResult(new object[] { 1, 2 })).Result[0];", true)]
+    [InlineData("public object Get(bool choose, Task<object[]> unknown) => (choose ? unknown : Task.FromResult(new object[] { 1 })).Result[0];", false)]
+    public Task Analyze_Should_FollowTaskReceiverAlternatives(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
+    [Fact(DisplayName = "Task result reads reuse shared receiver alternatives")]
+    public Task Analyze_Should_ReuseTaskReceiverAlternatives()
+    {
+        const int localCount = 30;
+        string locals = string.Join(Environment.NewLine, Enumerable.Range(1, localCount).Select(index =>
+            $"var task{index} = choose ? task{index - 1} : task{index - 1};"));
+
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose)
+            {
+                var task0 = Task.FromResult<object>(1);
+                {{locals}}
+                return task{{localCount}}.Result;
+            }
+            """, reports: false);
+    }
+
+    [Theory(DisplayName = "Immutable collection aliases preserve known copied elements")]
+    [InlineData("var values = ImmutableList.Create<object>(1); GC.KeepAlive(values); return values.ToImmutableArray();", false)]
+    [InlineData("var values = ImmutableList.Create<object>(_items); GC.KeepAlive(values); return values.ToImmutableArray();", true)]
+    [InlineData("var values = ImmutableList.Create<object>(1); values = values.Add(_items); return values.ToImmutableArray();", true)]
+    [InlineData("var values = new List<object> { 1 }; KeepValues(values); return values.ToImmutableArray();", true)]
+    public Task Analyze_Should_InspectImmutableLocalsAcrossUnknownCalls(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public ImmutableArray<object> Get() { {{body}} }
+
+            private void KeepValues(List<object> values) => values.Add(_items);
+            """, reports);
+    }
+
     [Theory(DisplayName = "Copied elements follow known task results")]
     [InlineData("public ImmutableArray<object> Get() => Task.FromResult(new object[] { _items }).Result.ToImmutableArray();", true)]
     [InlineData("public ImmutableArray<object> Get() => Task.FromResult(new object[] { _items.AsReadOnly() }).Result.ToImmutableArray();", false)]
@@ -20,6 +70,7 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("public object Get() => new ValueTask<List<object>>(new List<object> { _items, 1 }).Result[1];", false)]
     [InlineData("public object Get() => new ValueTask<List<object>>(new List<object> { _items, 1 }).Result[0];", true)]
     [InlineData("public object Get() { var values = new object[] { 1 }; var task = Task.FromResult(values); values[0] = _items; return task.Result[0]; }", true)]
+    [InlineData("public object Get() => new[] { Task.FromResult(KeyValuePair.Create(0, (object)_items)).Result }.ToImmutableDictionary()[0];", true)]
     public Task Analyze_Should_CheckIndexedTaskResults(string member, bool reports)
     {
         return CheckReturnedCollectionAsync(member, reports);

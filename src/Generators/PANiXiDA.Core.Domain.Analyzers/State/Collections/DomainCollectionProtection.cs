@@ -104,9 +104,10 @@ internal sealed partial class DomainCollectionProtection(DomainStateTypes types)
             return false;
         }
 
-        if (GetKnownTaskResult(operation) is { } result)
+        var taskResults = ReadTaskResults(operation);
+        if (taskResults.Length > 0)
         {
-            return ExposesUnprotectedCollection(result);
+            return taskResults.Any(result => result is null ? HasUnprotectedType(operation.Type) : ExposesUnprotectedCollection(result));
         }
 
         if (IsKnownEmpty(operation))
