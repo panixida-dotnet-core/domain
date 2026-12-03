@@ -72,6 +72,7 @@ public sealed partial class DomainStateAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(analysis.AnalyzeReturn, OperationKind.Return, OperationKind.YieldReturn);
             start.RegisterOperationAction(analysis.AnalyzeFieldInitializer, OperationKind.FieldInitializer);
             start.RegisterOperationAction(analysis.AnalyzePropertyInitializer, OperationKind.PropertyInitializer);
+            start.RegisterOperationAction(analysis.AnalyzeForwardedCollectionArgument, OperationKind.Argument);
             start.RegisterOperationAction(analysis.AnalyzeAssignmentOperation,
                 OperationKind.SimpleAssignment, OperationKind.CoalesceAssignment, OperationKind.DeconstructionAssignment);
             start.RegisterCompilationEndAction(analysis.ReportBaseCollectionViolations);

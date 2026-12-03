@@ -30,6 +30,20 @@ internal sealed partial class DomainCollectionProtection
             && types.RetainsConstructorElements(type);
     }
 
+    internal bool? ExposesDictionaryOutput(IInvocationOperation invocation, IArgumentOperation argument, IParameterSymbol parameter)
+    {
+        if (invocation.TargetMethod.Name != nameof(Dictionary<,>.TryGetValue) || !IsDictionaryType(invocation.TargetMethod.ContainingType))
+        {
+            return null;
+        }
+
+        var value = argument.Value;
+        var key = GetArgument(invocation, 0);
+        return ExposesIndexedReceiverElement(invocation.Instance!, value, filterType: null,
+            (analysis, source) => analysis.ExposesDictionarySourceValue(source, value, key),
+            unknownContentsMayExpose: types.HasErasedType(parameter.Type) || HasUnprotectedType(parameter.Type));
+    }
+
     private bool ExposesDictionaryValue(
         List<DictionaryEntry> entries, bool defaultComparer, IOperation key)
     {

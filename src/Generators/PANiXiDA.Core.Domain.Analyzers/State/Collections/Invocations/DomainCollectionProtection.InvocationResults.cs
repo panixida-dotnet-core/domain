@@ -7,6 +7,14 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
+    internal bool ExposesForwardedOutputValue(IInvocationOperation invocation, IOperation value)
+    {
+        var inputs = invocation.Arguments.Where(argument => argument.Parameter?.RefKind == RefKind.None)
+            .Select(argument => new KeyValuePair<ISymbol, ProjectionInput>(argument.Parameter!.OriginalDefinition, CreateExactProjectionInput(argument.Value)));
+        var analysis = new DomainCollectionProtection(types, projectedInputs.SetItems(inputs), activeIndexedAssignments);
+        return analysis.ExposesUnprotectedCollection(value);
+    }
+
     private IOperation? GetKnownTaskResult(IOperation operation)
     {
         var results = ReadTaskResults(operation);

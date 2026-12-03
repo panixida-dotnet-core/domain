@@ -4,6 +4,52 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Collection exposure includes writes to forwarded out and ref arguments")]
+    [InlineData("private readonly Dictionary<Id, IReadOnlyCollection<Id>> _map = new() { [default] = new List<Id>() }; public bool Get(out IReadOnlyCollection<Id>? items) => _map.TryGetValue(default, out items);", true)]
+    [InlineData("public bool Get(out object? items) => new Dictionary<int, object> { [0] = _items }.TryGetValue(0, out items);", true)]
+    [InlineData("public bool Get(out object? items) => new Dictionary<int, object> { [0] = _items, [1] = 1 }.TryGetValue(1, out items);", false)]
+    [InlineData("public bool Get(out IReadOnlyCollection<Id>? items) => new Dictionary<int, IReadOnlyCollection<Id>> { [0] = _items.AsReadOnly() }.TryGetValue(0, out items);", false)]
+    [InlineData("public bool Get(out int item) => new Dictionary<int, int> { [0] = 1 }.TryGetValue(0, out item);", false)]
+    [InlineData("public void Get(out IReadOnlyCollection<Id> items) => Load(out items); private void Load(out IReadOnlyCollection<Id> value) => value = _items.AsReadOnly();", false)]
+    [InlineData("public void Get(ref object items) => Load(ref items); private void Load(ref object value) => value = _items;", true)]
+    [InlineData("public void Get(ref IReadOnlyCollection<Id> items) => Load(ref items); private void Load(ref IReadOnlyCollection<Id> value) { value = _items.AsReadOnly(); }", false)]
+    [InlineData("public void Get(out object items) => Load(_items, out items); private static void Load(object source, out object value) => value = source;", true)]
+    [InlineData("public void Get(out object items) => Load(_items.AsReadOnly(), out items); private static void Load(object source, out object value) => value = source;", false)]
+    [InlineData("public void Get(out IReadOnlyCollection<Id> items) => Load(out items); private void Load(out IReadOnlyCollection<Id> value) { value = _items; _ = value.Count; }", true)]
+    [InlineData("public void Get(out IReadOnlyCollection<Id> items) => Load(out items); private void Load(out IReadOnlyCollection<Id> value) => Store(out value); private void Store(out IReadOnlyCollection<Id> value) => value = _items;", true)]
+    [InlineData("private bool _loaded; public void Get(out IReadOnlyCollection<Id> items) => Load(out items); private void Load(out IReadOnlyCollection<Id> value) => _loaded = Store(out value); private bool Store(out IReadOnlyCollection<Id> value) { value = _items; return true; }", true)]
+    [InlineData("public void Get(out IReadOnlyCollection<Id> items) { IReadOnlyCollection<Id> copy = Array.Empty<Id>(); Load(out items, ref copy); } private void Load(out IReadOnlyCollection<Id> value, ref IReadOnlyCollection<Id> copy) => copy = value = _items;", true)]
+    [InlineData("private IReadOnlyCollection<Id> _source = Array.AsReadOnly(Array.Empty<Id>()); public void Get(ref IReadOnlyCollection<Id> items) => Redirect(ref items, ref _source); private static void Redirect(ref IReadOnlyCollection<Id> value, ref IReadOnlyCollection<Id> other) => value = ref other;", false)]
+    [InlineData("public delegate void Loader(out IReadOnlyCollection<Id> value); public void Get(Loader load, out IReadOnlyCollection<Id> items) => load(out items);", true)]
+    [InlineData("public delegate void Loader(out ImmutableArray<Id> value); public void Get(Loader load, out ImmutableArray<Id> items) => load(out items);", false)]
+    [InlineData("public bool Get(WeakReference<IReadOnlyCollection<Id>> source, out IReadOnlyCollection<Id>? items) => source.TryGetTarget(out items);", true)]
+    [InlineData("public void Get() { var map = new Dictionary<int, IReadOnlyCollection<Id>> { [0] = _items }; map.TryGetValue(0, out _); }", false)]
+    [InlineData("private bool Get(out object? items) => new Dictionary<int, object> { [0] = _items }.TryGetValue(0, out items);", false)]
+    public Task Analyze_Should_CheckForwardedCollectionOutputArguments(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
+    [Theory(DisplayName = "Virtual output calls use the declared value type")]
+    [InlineData("Loader")]
+    [InlineData("DerivedLoader")]
+    public Task Analyze_Should_CheckDeclaredOutputTypesForVirtualCalls(string loaderType)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public void Get({{loaderType}} loader, out IReadOnlyCollection<Id> items) => loader.Load(out items);
+
+            public class Loader
+            {
+                public virtual void Load(out IReadOnlyCollection<Id> items) => items = new List<Id>();
+            }
+
+            public class DerivedLoader : Loader
+            {
+                public override void Load(out IReadOnlyCollection<Id> items) => items = new List<Id>();
+            }
+            """, reports: true);
+    }
+
     [Theory(DisplayName = "Exposed out and ref parameter assignments are checked for collection protection")]
     [InlineData("public void Get(out IReadOnlyCollection<Id> items) => items = _items;", true)]
     [InlineData("public void Get(out IReadOnlyCollection<Id> items) => items = _items.AsReadOnly();", false)]

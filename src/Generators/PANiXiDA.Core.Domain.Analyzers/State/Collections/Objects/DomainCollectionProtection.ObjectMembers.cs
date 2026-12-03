@@ -56,11 +56,11 @@ internal sealed partial class DomainCollectionProtection
         return ExposesProjectedDictionary(receiver, keys: false, selectedKey: index);
     }
 
-    private bool ExposesDictionarySourceValue(IOperation source, IPropertyReferenceOperation property, IOperation index)
+    private bool ExposesDictionarySourceValue(IOperation source, IOperation access, IOperation index)
     {
         return ReadDictionaryEntries(source) is { } known
             ? ExposesDictionaryValue(known.Entries, known.DefaultComparer, index)
-            : ExposesProjectedDictionary(source, keys: false, selectedKey: index) ?? HasUnprotectedType(property.Type);
+            : ExposesProjectedDictionary(source, keys: false, selectedKey: index) ?? HasUnprotectedType(access.Type);
     }
 
     private IEnumerable<IOperation?> ReadKnownPropertyValues(IPropertyReferenceOperation property)
