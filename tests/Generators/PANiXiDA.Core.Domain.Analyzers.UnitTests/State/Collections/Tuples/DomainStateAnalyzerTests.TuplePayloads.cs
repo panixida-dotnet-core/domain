@@ -2,6 +2,31 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Indexed collection receivers follow selected tuple fields")]
+    [InlineData("(new object[] { _items }, 0).Item1[0]", true)]
+    [InlineData("(new object[] { _items, 1 }, 0).Item1[1]", false)]
+    [InlineData("(choose ? unknown : (new object[] { _items }, 0)).Item1[0]", true)]
+    [InlineData("unknown.Item1[0]", false)]
+    [InlineData("(new List<object> { 1, _items }, 0).Item1[1]", true)]
+    [InlineData("(new Dictionary<int, object> { [0] = _items, [1] = 1 }, 0).Item1[1]", false)]
+    [InlineData("(new Dictionary<int, object> { [0] = _items, [1] = 1 }, 0).Item1[0]", true)]
+    [InlineData("new object[] { _items }.Select(value => (new object[] { value }, 0).Item1[0]).ToImmutableArray()", true)]
+    public Task Analyze_Should_ReadIndexedCollectionsFromTupleFields(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($"public object Get(bool choose, (object[], int) unknown) => {expression};", reports);
+    }
+
+    [Theory(DisplayName = "Collection copies inspect selected tuple fields and respect type filters")]
+    [InlineData("(new object[] { _items }, 0).Item1.ToImmutableArray()", true)]
+    [InlineData("(new object[] { _items.AsReadOnly() }, 0).Item1.ToImmutableArray()", false)]
+    [InlineData("(new object[] { _items }, 0).Item1.OfType<object>().ToImmutableArray()", true)]
+    [InlineData("(new object[] { _items }, 0).Item1.OfType<CustomResult>().ToImmutableArray()", false)]
+    [InlineData("(choose ? unknown : (new object[] { _items }, 0)).Item1.ToImmutableArray()", true)]
+    public Task Analyze_Should_CopyCollectionsFromTupleFields(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($"public object Get(bool choose, (object[], int) unknown) => {expression};", reports);
+    }
+
     [Theory(DisplayName = "Tuple member reads preserve selected fields across task results")]
     [InlineData("(choose ? Task.FromResult(((object)_items, (object)0)) : Task.FromResult(((object)1, (object)0))).Result.Item1", true)]
     [InlineData("(choose ? Task.FromResult(((object)_items, (object)0)) : Task.FromResult(((object)1, (object)0))).Result.Item2", false)]

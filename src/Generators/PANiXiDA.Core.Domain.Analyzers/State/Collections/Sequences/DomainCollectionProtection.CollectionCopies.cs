@@ -118,6 +118,7 @@ internal sealed partial class DomainCollectionProtection
             ISwitchExpressionOperation choice => choice.Arms.Any(arm => ExposesCopiedElements(arm.Value)),
             IArrayCreationOperation { Initializer: { } initializer } =>
                 ReadArrayElements(initializer).Any(ExposesUnprotectedCollection),
+            IFieldReferenceOperation { Field.CorrespondingTupleField: not null } field => ExposesTupleFieldElements(field, filterType: null),
             IObjectCreationOperation { Type: { } type } creation when types.RetainsConstructorElements(type) =>
                 ExposesCopiedConstructorElements(creation),
             IInvocationOperation invocation => ExposesCopiedInvocationElements(invocation),
@@ -285,6 +286,13 @@ internal sealed partial class DomainCollectionProtection
         return values.Length == 0 ? null : values.Any(value => value is null
             ? types.GetCollectionElements(property.Type).Any(element => ExposesOpaqueProjection(property, element, filterType))
             : ExposesFlattenedValues(value, filterType));
+    }
+
+    private bool ExposesTupleFieldElements(IFieldReferenceOperation field, ITypeSymbol? filterType)
+    {
+        return ReadTupleFieldValues(field).Any(payload => payload.Value is { } value
+            ? payload.Analysis.ExposesFlattenedValues(value, filterType)
+            : types.GetCollectionElements(field.Type).Any(element => ExposesOpaqueProjection(field, element, filterType)));
     }
 
     private bool IsMemorySpan(IPropertyReferenceOperation property)

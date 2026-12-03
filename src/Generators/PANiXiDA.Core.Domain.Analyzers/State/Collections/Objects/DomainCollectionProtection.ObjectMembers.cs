@@ -49,7 +49,7 @@ internal sealed partial class DomainCollectionProtection
         if (IsDictionaryType(type))
         {
             return ExposesIndexedReceiverElement(receiver, property, filterType: null,
-                source => ExposesDictionarySourceValue(source, property, index),
+                (analysis, source) => analysis.ExposesDictionarySourceValue(source, property, index),
                 unknownContentsMayExpose: types.HasErasedType(property.Type!) || HasUnprotectedType(property.Type));
         }
 
@@ -135,11 +135,8 @@ internal sealed partial class DomainCollectionProtection
 
     private IEnumerable<IOperation?> ReadTupleObjectMember(IFieldReferenceOperation field, IPropertySymbol member)
     {
-        var (root, path) = ReadTupleMemberPath(field);
-        var snapshots = new TupleSnapshots();
-        var payloads = ReadSelectorTuplePayloads(field, snapshots) ?? SelectTuplePath(ReadTuplePayloads(root, [], snapshots), path);
-        return payloads.SelectMany(payload => payload.KnownExposure is null
-            ? payload.Analysis.ReadObjectMember(payload.Value, member) : [null]).DefaultIfEmpty();
+        return ReadTupleFieldValues(field).SelectMany(payload => payload.Value is { } value
+            ? payload.Analysis.ReadObjectMember(value, member) : [null]);
     }
 
     private IOperation?[] ReadObjectMemberAlternatives(IOperation receiver, IPropertySymbol member,

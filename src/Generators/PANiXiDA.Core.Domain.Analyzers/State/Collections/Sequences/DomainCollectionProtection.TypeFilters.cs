@@ -24,6 +24,7 @@ internal sealed partial class DomainCollectionProtection
         {
             IPropertyReferenceOperation view when (ExposesKnownPropertyElements(view, resultType)
                 ?? ExposesProjectedDictionaryView(view, resultType)) is bool exposes => exposes,
+            IFieldReferenceOperation { Field.CorrespondingTupleField: not null } field => ExposesTupleFieldElements(field, resultType),
             IParameterReferenceOperation parameter when ReadPossibleProjectionSource(parameter) is { } possible =>
                 ExposesTypeFilteredSource(possible, resultType) || types.GetCollectionElements(parameter.Type)
                     .Any(element => ExposesOpaqueProjection(parameter, element, resultType)),

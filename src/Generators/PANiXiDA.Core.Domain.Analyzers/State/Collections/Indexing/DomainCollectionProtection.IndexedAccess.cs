@@ -22,9 +22,10 @@ internal sealed partial class DomainCollectionProtection
 
         return isList
             ? ExposesIndexedReceiverElement(instance, access, filterType, ExposesSource)
-            : ExposesSource(ResolveProjectionSource(instance));
+            : ExposesSource(this, ResolveProjectionSource(instance));
 
-        bool ExposesSource(IOperation receiver) => ExposesPositionalSourceElement(receiver, index, access, filterType);
+        bool ExposesSource(DomainCollectionProtection analysis, IOperation receiver) =>
+            analysis.ExposesPositionalSourceElement(receiver, index, access, filterType);
     }
 
     private bool ExposesPositionalSourceElement(IOperation receiver, IOperation index, IPropertyReferenceOperation access, ITypeSymbol? filterType)
@@ -42,11 +43,13 @@ internal sealed partial class DomainCollectionProtection
             return written;
         }
 
-        return ExposesIndexedReceiverElement(instance, access, filterType, source => ExposesArraySourceElement(source, access, filterType));
+        return ExposesIndexedReceiverElement(instance, access, filterType,
+            (analysis, source) => analysis.ExposesArraySourceElement(source, access, filterType));
     }
 
     private bool ExposesIndexedReceiverElement(IOperation receiver, IOperation access, ITypeSymbol? filterType,
-        Func<IOperation, bool> exposesSource, bool unknownContentsMayExpose = true, HashSet<IOperation>? visitedChoices = null)
+        Func<DomainCollectionProtection, IOperation, bool> exposesSource, bool unknownContentsMayExpose = true,
+        HashSet<IOperation>? visitedChoices = null)
     {
         var (resolved, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(receiver));
         if (unknownContents)
@@ -59,25 +62,32 @@ internal sealed partial class DomainCollectionProtection
         var taskResults = ReadTaskResults(source);
         if (taskResults.Length > 0)
         {
-            return taskResults.Any(ExposesAlternative);
+            return taskResults.Any(value => ExposesAlternative(this, value));
         }
 
         if (source is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation)
         {
             visitedChoices ??= [];
-            return visitedChoices.Add(source) && ReadValueAlternatives(source, ReadProjectionConstant).Any(ExposesAlternative);
+            return visitedChoices.Add(source) && ReadValueAlternatives(source, ReadProjectionConstant).Any(value => ExposesAlternative(this, value));
         }
 
-        if (source is IPropertyReferenceOperation property)
+        return source switch
+        {
+            IPropertyReferenceOperation property => ExposesPropertySource(property),
+            IFieldReferenceOperation { Field.CorrespondingTupleField: not null } field =>
+                ReadTupleFieldValues(field).Any(payload => ExposesAlternative(payload.Analysis, payload.Value)),
+            _ => exposesSource(this, source)
+        };
+
+        bool ExposesPropertySource(IPropertyReferenceOperation property)
         {
             var values = ReadKnownPropertyValues(property).ToArray();
-            return values.Length == 0 ? exposesSource(source) : values.Any(ExposesAlternative);
+            return values.Length == 0 ? exposesSource(this, property) : values.Any(value => ExposesAlternative(this, value));
         }
 
-        return exposesSource(source);
-
-        bool ExposesAlternative(IOperation? value) => value is null ? ExposesIndexedValueType(access, filterType)
-            : ExposesIndexedReceiverElement(value, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices);
+        bool ExposesAlternative(DomainCollectionProtection analysis, IOperation? value) => value is null
+            ? ExposesIndexedValueType(access, filterType)
+            : analysis.ExposesIndexedReceiverElement(value, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices);
     }
 
     private bool ExposesArraySourceElement(IOperation source, IArrayElementReferenceOperation access, ITypeSymbol? filterType)

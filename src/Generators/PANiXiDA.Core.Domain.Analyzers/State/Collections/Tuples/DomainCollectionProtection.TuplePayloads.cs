@@ -45,6 +45,15 @@ internal sealed partial class DomainCollectionProtection
         public TuplePayload WithBoxedTuple(ITypeSymbol type, int depth) => new(Path, Value, Analysis, KnownExposure, NonNull, type, depth);
     }
 
+    private IEnumerable<(DomainCollectionProtection Analysis, IOperation? Value)> ReadTupleFieldValues(IFieldReferenceOperation field)
+    {
+        var (root, path) = ReadTupleMemberPath(field);
+        var snapshots = new TupleSnapshots();
+        var payloads = ReadSelectorTuplePayloads(field, snapshots) ?? SelectTuplePath(ReadTuplePayloads(root, [], snapshots), path);
+        return payloads.Select(payload => (payload.Analysis, payload.KnownExposure is null ? payload.Value : null))
+            .DefaultIfEmpty((this, null));
+    }
+
     private IEnumerable<TuplePayload> ReadTuplePayloads(IOperation value, ImmutableArray<string> path, TupleSnapshots snapshots)
     {
         return ReadValueAlternatives(value, ReadProjectionConstant).SelectMany(alternative =>
