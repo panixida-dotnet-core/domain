@@ -4,6 +4,36 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Collection copies inspect elements of known object members")]
+    [InlineData("new Payload(new object[] { _items }).Values", true)]
+    [InlineData("new { Values = new object[] { _items } }.Values", true)]
+    [InlineData("new Payload(new object[] { _items.AsReadOnly() }).Values", false)]
+    [InlineData("(choose ? input : new Payload(new object[] { _items })).Values", true)]
+    [InlineData("(choose ? input : new Payload(new object[] { 1 })).Values", false)]
+    [InlineData("new Payload(new object[] { _items }).Values.OfType<object>()", true)]
+    [InlineData("new Payload(new object[] { _items }).Values.OfType<CustomResult>()", false)]
+    public Task Analyze_Should_InspectElementsWhenCopyingObjectMembers(string source, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, Payload input) => {{source}}.ToImmutableArray();
+
+            public sealed record Payload(object[] Values);
+            """, reports);
+    }
+
+    [Theory(DisplayName = "Collection copies preserve declared element checks for unknown record members")]
+    [InlineData("input.Values", true)]
+    [InlineData("input.Values.OfType<List<Id>>()", true)]
+    [InlineData("input.Values.OfType<CustomResult>()", false)]
+    public Task Analyze_Should_CheckDeclaredElementsWhenCopyingUnknownMember(string source, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(Payload input) => {{source}}.ToImmutableArray();
+
+            public sealed record Payload(List<Id>[] Values);
+            """, reports);
+    }
+
     [Theory(DisplayName = "Object member reads inspect known task results")]
     [InlineData("public object Get() => Task.FromResult(new RecordBox(_items)).Result.Value;", true)]
     [InlineData("public object Get() { var task = Task.FromResult(new RecordBox(_items.AsReadOnly())); return task.Result.Value; }", false)]

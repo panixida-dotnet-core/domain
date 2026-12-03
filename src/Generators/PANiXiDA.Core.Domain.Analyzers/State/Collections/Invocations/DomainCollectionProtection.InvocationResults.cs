@@ -100,7 +100,7 @@ internal sealed partial class DomainCollectionProtection
             return ExposesDictionaryProjection(invocation);
         }
 
-        return ExposesImmutableInvocation(invocation);
+        return ExposesListSearch(invocation) ?? ExposesImmutableInvocation(invocation);
     }
 
     private bool ExposesOpaqueInvocation(IInvocationOperation invocation)

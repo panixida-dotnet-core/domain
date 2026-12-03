@@ -22,7 +22,8 @@ internal sealed partial class DomainCollectionProtection
 
         return source switch
         {
-            IPropertyReferenceOperation view when ExposesProjectedDictionaryView(view, resultType) is bool exposes => exposes,
+            IPropertyReferenceOperation view when (ExposesKnownPropertyElements(view, resultType)
+                ?? ExposesProjectedDictionaryView(view, resultType)) is bool exposes => exposes,
             IParameterReferenceOperation parameter when ReadPossibleProjectionSource(parameter) is { } possible =>
                 ExposesTypeFilteredSource(possible, resultType) || types.GetCollectionElements(parameter.Type)
                     .Any(element => ExposesOpaqueProjection(parameter, element, resultType)),
@@ -159,7 +160,9 @@ internal sealed partial class DomainCollectionProtection
 
     private bool ExposesUnknownTypeFilteredSource(IOperation source, ITypeSymbol resultType)
     {
-        return !IsScalar(resultType) && ExposesCopiedElements(source);
+        resultType = UnwrapNullableType(resultType);
+        return !IsScalar(resultType) && (!resultType.IsUnmanagedType || types.ContainsCollection(resultType))
+            && ExposesCopiedElements(source);
     }
 
     private static bool IsScalar(ITypeSymbol type)

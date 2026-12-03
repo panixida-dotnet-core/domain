@@ -387,6 +387,31 @@ internal sealed partial class DomainCollectionProtection
         return elements;
     }
 
+    private bool? ExposesListSearch(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod;
+        if (method.Name is not (nameof(List<>.Find) or nameof(List<>.FindLast)) || !types.IsListType(method.ContainingType))
+        {
+            return null;
+        }
+
+        var predicate = ReadConstantPredicate(GetArgument(invocation, 0));
+        if (predicate == false)
+        {
+            return false;
+        }
+
+        var source = invocation.Instance!;
+        if (ReadPositionalInputs(source) is not { } elements)
+        {
+            return ExposesCopiedElements(source);
+        }
+
+        return predicate == true && elements.Count > 0
+            ? elements[method.Name == nameof(List<>.Find) ? 0 : elements.Count - 1].ExposesCollection()
+            : elements.Any(element => element.ExposesCollection());
+    }
+
     private bool ExposesEnumerableElement(IInvocationOperation invocation)
     {
         var source = GetArgument(invocation, 0);

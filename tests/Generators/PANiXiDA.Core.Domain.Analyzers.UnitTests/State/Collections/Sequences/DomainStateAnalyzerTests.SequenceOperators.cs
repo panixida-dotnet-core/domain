@@ -2,6 +2,58 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "List searches inspect receiver elements that can be returned")]
+    [InlineData("new List<object> { _items }.Find(_ => true)", true)]
+    [InlineData("new List<object> { 1, _items }.FindLast(_ => true)", true)]
+    [InlineData("new List<object> { 1, _items }.Find(_ => true)", false)]
+    [InlineData("new List<object> { _items, 1 }.FindLast(_ => true)", false)]
+    [InlineData("new List<object> { _items }.Find(_ => false)", false)]
+    [InlineData("new List<object> { _items }.Find(match)", true)]
+    [InlineData("new List<object> { _items.AsReadOnly() }.FindLast(match)", false)]
+    [InlineData("new List<object>().Find(_ => true)", false)]
+    [InlineData("unknown.Find(match)", false)]
+    [InlineData("new Finder().Find(_ => true)", false)]
+    public Task Analyze_Should_InspectElementsWhenSearchingLists(string source, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object? Get(List<object> unknown, Predicate<object> match) => {{source}};
+
+            private sealed class Finder
+            {
+                public object? Find(Predicate<object> match) => null;
+            }
+            """, reports);
+    }
+
+    [Theory(DisplayName = "Type filters exclude collection-free results from unknown element analysis")]
+    [InlineData("Guid", false)]
+    [InlineData("Guid?", false)]
+    [InlineData("string", false)]
+    [InlineData("object", true)]
+    [InlineData("List<Id>", true)]
+    [InlineData("CollectionValue", true)]
+    [InlineData("ReferenceValue", true)]
+    public Task Analyze_Should_CheckResultTypeWhenFilteringUnknownElements(string resultType, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public ImmutableArray<{{resultType}}> Get()
+            {
+                var values = new List<object> { Guid.Empty };
+                values.Add(_items);
+                return values.OfType<{{resultType}}>().ToImmutableArray();
+            }
+
+            public readonly record struct ReferenceValue(object Value);
+
+            public readonly struct CollectionValue : IEnumerable<Id>
+            {
+                private static readonly List<Id> Items = [];
+                public IEnumerator<Id> GetEnumerator() => Items.GetEnumerator();
+                IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            """, reports);
+    }
+
     [Theory(DisplayName = "Collection exposure follows elements that reach sequence results")]
     [InlineData("public object Items => new object[] { _items }.First();", true)]
     [InlineData("public object Items => new object[] { 1, _items }.First();", false)]

@@ -270,7 +270,17 @@ internal sealed partial class DomainCollectionProtection
             return ExposesCopiedElements(property.Instance!);
         }
 
-        return ReadDictionaryView(property)?.Any(ExposesUnprotectedCollection) ?? ExposesProjectedDictionaryView(property);
+        return ExposesKnownPropertyElements(property, filterType: null)
+            ?? ReadDictionaryView(property)?.Any(ExposesUnprotectedCollection)
+            ?? ExposesProjectedDictionaryView(property);
+    }
+
+    private bool? ExposesKnownPropertyElements(IPropertyReferenceOperation property, ITypeSymbol? filterType)
+    {
+        var values = ReadKnownPropertyValues(property).ToArray();
+        return values.Length == 0 ? null : values.Any(value => value is null
+            ? types.GetCollectionElements(property.Type).Any(element => ExposesOpaqueProjection(property, element, filterType))
+            : ExposesFlattenedValues(value, filterType));
     }
 
     private bool IsMemorySpan(IPropertyReferenceOperation property)
