@@ -2,6 +2,17 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Tuple member reads preserve selected fields across task results")]
+    [InlineData("(choose ? Task.FromResult(((object)_items, (object)0)) : Task.FromResult(((object)1, (object)0))).Result.Item1", true)]
+    [InlineData("(choose ? Task.FromResult(((object)_items, (object)0)) : Task.FromResult(((object)1, (object)0))).Result.Item2", false)]
+    [InlineData("(choose ? unknown : Task.FromResult(((object)_items, (object)0))).Result.Item1", true)]
+    [InlineData("(choose ? unknown : Task.FromResult(((object)1, (object)_items))).Result.Item1", false)]
+    [InlineData("(choose ? unknown : Task.FromResult(((object)1, (object)_items))).GetAwaiter().GetResult().Item2", true)]
+    public Task Analyze_Should_SelectTupleFieldFromTaskResults(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($"public object Get(bool choose, Task<(object, object)> unknown) => {expression};", reports);
+    }
+
     [Theory(DisplayName = "Reference tuple reads follow stable local initializers")]
     [InlineData("var tuple = new Tuple<object>(_items); return tuple.Item1;", true)]
     [InlineData("var tuple = new Tuple<object>(_items.AsReadOnly()); return tuple.Item1;", false)]

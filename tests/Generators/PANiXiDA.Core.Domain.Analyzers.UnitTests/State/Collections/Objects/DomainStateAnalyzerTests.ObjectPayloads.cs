@@ -4,6 +4,35 @@ namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.State;
 
 public sealed partial class DomainStateAnalyzerTests
 {
+    [Theory(DisplayName = "Indexed dictionaries follow the values of known object members")]
+    [InlineData("new Payload(new Dictionary<int, object> { [0] = _items }).Items[0]", true)]
+    [InlineData("new { Items = new Dictionary<int, object> { [0] = _items } }.Items[0]", true)]
+    [InlineData("(choose ? input : new Payload(new Dictionary<int, object> { [0] = _items, [1] = 1 })).Items[1]", false)]
+    [InlineData("(choose ? input : new Payload(new Dictionary<int, object> { [0] = 1, [1] = _items })).Items[1]", true)]
+    [InlineData("unknown.Items[0]", true)]
+    public Task Analyze_Should_SelectIndexedDictionaryValueFromKnownMembers(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, Payload input, TypedPayload unknown) => {{expression}};
+
+            public sealed record Payload(Dictionary<int, object> Items);
+            public sealed record TypedPayload(Dictionary<int, List<Id>> Items);
+            """, reports);
+    }
+
+    [Theory(DisplayName = "Indexed lists check only selected elements of known object members")]
+    [InlineData("new Payload(new List<object> { _items, 1 }).Items[1]", false)]
+    [InlineData("(choose ? input : new Payload(new List<object> { _items, 1 })).Items[1]", false)]
+    [InlineData("new { Items = new List<object> { 1, _items } }.Items[1]", true)]
+    public Task Analyze_Should_SelectIndexedListElementFromKnownMembers(string expression, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, Payload input) => {{expression}};
+
+            public sealed record Payload(List<object> Items);
+            """, reports);
+    }
+
     [Theory(DisplayName = "Indexed arrays follow the elements of known object members")]
     [InlineData("new Payload(new object[] { _items }).Values[0]", true)]
     [InlineData("new { Values = new object[] { 1, _items } }.Values[1]", true)]
@@ -11,10 +40,13 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("(choose ? input : new Payload(new object[] { _items })).Values[0]", true)]
     [InlineData("(choose ? input : new Payload(new object[] { _items, 1 })).Values[1]", false)]
     [InlineData("unknown.Values[0]", true)]
+    [InlineData("OpaqueValues[0]", false)]
     public Task Analyze_Should_SelectIndexedElementFromKnownMembers(string expression, bool reports)
     {
         return CheckReturnedCollectionAsync($$"""
             public object Get(bool choose, Payload input, TypedPayload unknown) => {{expression}};
+
+            private object[] OpaqueValues => [1];
 
             public sealed record Payload(object[] Values);
             public sealed record TypedPayload(List<Id>[] Values);

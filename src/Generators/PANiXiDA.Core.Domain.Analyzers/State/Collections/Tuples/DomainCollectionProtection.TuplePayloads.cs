@@ -105,8 +105,14 @@ internal sealed partial class DomainCollectionProtection
 
     private IEnumerable<TuplePayload>? ReadTaskTuplePayloads(IOperation value, ImmutableArray<string> path, TupleSnapshots snapshots)
     {
-        return value is IInvocationOperation or IPropertyReferenceOperation or IAwaitOperation && GetKnownTaskResult(value) is { } result
-            ? ReadTuplePayloads(result, path, snapshots) : null;
+        if (value is not (IInvocationOperation or IPropertyReferenceOperation or IAwaitOperation))
+        {
+            return null;
+        }
+
+        var results = ReadTaskResults(value);
+        return results.Length == 0 ? null : results.SelectMany(result => result is null
+            ? ReadOpaqueTupleFields(value, value.Type!, path) : ReadTuplePayloads(result, path, snapshots));
     }
 
     private IEnumerable<TuplePayload> ReadSelectedTuplePayloads(IInvocationOperation invocation, ITypeSymbol type,

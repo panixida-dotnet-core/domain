@@ -59,18 +59,25 @@ internal sealed partial class DomainCollectionProtection
         var taskResults = ReadTaskResults(source);
         if (taskResults.Length > 0)
         {
-            return taskResults.Any(result => result is null ? exposesSource(source)
-                : ExposesIndexedReceiverElement(result, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices));
+            return taskResults.Any(ExposesAlternative);
         }
 
         if (source is IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation)
         {
             visitedChoices ??= [];
-            return visitedChoices.Add(source) && ReadValueAlternatives(source, ReadProjectionConstant)
-                .Any(value => ExposesIndexedReceiverElement(value, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices));
+            return visitedChoices.Add(source) && ReadValueAlternatives(source, ReadProjectionConstant).Any(ExposesAlternative);
+        }
+
+        if (source is IPropertyReferenceOperation property)
+        {
+            var values = ReadKnownPropertyValues(property).ToArray();
+            return values.Length == 0 ? exposesSource(source) : values.Any(ExposesAlternative);
         }
 
         return exposesSource(source);
+
+        bool ExposesAlternative(IOperation? value) => value is null ? ExposesIndexedValueType(access, filterType)
+            : ExposesIndexedReceiverElement(value, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices);
     }
 
     private bool ExposesArraySourceElement(IOperation source, IArrayElementReferenceOperation access, ITypeSymbol? filterType)
@@ -94,20 +101,9 @@ internal sealed partial class DomainCollectionProtection
                 : ExposesIndexedValueType(access, filterType) || ExposesFlattenedValues(GetCollectionCopySource(invocation), filterType);
         }
 
-        if (source is IPropertyReferenceOperation property)
-        {
-            return ExposesArrayPropertyElement(property, access, filterType);
-        }
-
         return ExposesIndexedValueType(access, filterType);
 
         bool ExposesValue(IOperation value) => ExposesIndexedValue(value, filterType);
-    }
-
-    private bool ExposesArrayPropertyElement(IPropertyReferenceOperation property, IArrayElementReferenceOperation access, ITypeSymbol? filterType)
-    {
-        return ReadKnownPropertyValues(property).DefaultIfEmpty().Any(value => value is null ? ExposesIndexedValueType(access, filterType)
-            : ExposesIndexedReceiverElement(value, access, filterType, candidate => ExposesArraySourceElement(candidate, access, filterType)));
     }
 
     private bool ExposesIndexedValueType(IOperation access, ITypeSymbol? filterType) => HasUnprotectedType(access.Type)
