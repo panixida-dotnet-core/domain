@@ -21,11 +21,17 @@ internal sealed class ArchitectureTypes(Compilation compilation)
     internal bool HasDomainContract => identifier is not null;
 
     internal bool IsIdentifier(ITypeSymbol type) => Implements(type, identifier);
+
     internal bool IsEntity(ITypeSymbol type) => Implements(type, entity);
+
     internal bool IsAggregateRoot(ITypeSymbol type) => Implements(type, aggregateRoot);
+
     internal bool IsValueObject(ITypeSymbol type) => DerivesFrom(type, valueObject);
+
     internal bool IsEnumeration(ITypeSymbol type) => DerivesFrom(type, enumeration);
+
     internal bool IsDomainEvent(ITypeSymbol type) => DerivesFrom(type, domainEvent);
+
     internal bool IsRepository(ITypeSymbol type) => Implements(type, repository);
 
     internal bool IsDomainValue(ITypeSymbol type) =>

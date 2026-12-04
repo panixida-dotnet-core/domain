@@ -81,6 +81,9 @@ IDs (`PDOMAIN007`–`PDOMAIN010`), repository signatures and entity method input
 Reference the package in application and infrastructure projects as well to
 check default ID creation outside Domain.
 
+The architecture diagnostics skip projects that expose a true `IsTestProject`
+or `IsTestingPlatformApplication` value to Roslyn via `CompilerVisibleProperty`.
+
 Fix All in Solution is available for these edits.
 
 - `PDOMAIN101`, `PDOMAIN201`, `PDOMAIN301` add required `partial` modifiers.

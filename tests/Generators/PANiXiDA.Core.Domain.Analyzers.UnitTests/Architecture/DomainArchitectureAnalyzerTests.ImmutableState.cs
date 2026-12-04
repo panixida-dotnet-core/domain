@@ -149,6 +149,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         Assert.Equal(["PDOMAIN007", "PDOMAIN010"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
     }
+
     [Fact(DisplayName = "Open generic state must itself establish an immutable payload")]
     public async Task ImmutableState_Should_ReportOpenPayloadType_When_ItHasNoImmutableContract()
     {

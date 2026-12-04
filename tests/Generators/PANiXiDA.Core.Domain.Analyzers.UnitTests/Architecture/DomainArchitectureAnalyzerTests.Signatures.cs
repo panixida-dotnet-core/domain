@@ -130,6 +130,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         Assert.Empty(await AnalyzeAsync(compilation));
     }
+
     [Fact(DisplayName = "Migrated members on a partial repository are excluded")]
     public async Task RepositorySignatures_Should_SkipExcludedDeclarations_When_RepositoryIsPartial()
     {
