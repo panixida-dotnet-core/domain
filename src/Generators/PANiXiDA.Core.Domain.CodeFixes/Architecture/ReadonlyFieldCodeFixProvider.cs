@@ -63,10 +63,10 @@ public sealed class ReadonlyFieldCodeFixProvider : CodeFixProvider
         }
 
         var references = await SymbolFinder.FindReferencesAsync(field, solution, token).ConfigureAwait(false);
-        foreach (var reference in references.SelectMany(item => item.Locations))
+        foreach (var location in references.SelectMany(item => item.Locations).Select(reference => reference.Location))
         {
-            var root = await reference.Location.SourceTree!.GetRootAsync(token).ConfigureAwait(false);
-            var node = root.FindNode(reference.Location.SourceSpan, getInnermostNodeForTie: true);
+            var root = await location.SourceTree!.GetRootAsync(token).ConfigureAwait(false);
+            var node = root.FindNode(location.SourceSpan, getInnermostNodeForTie: true);
             var expression = node.Parent is MemberAccessExpressionSyntax { Name: var name } qualified && name == node ? qualified : node;
 
             if (expression.Parent is MemberAccessExpressionSyntax { Expression: var receiver } && receiver == expression)

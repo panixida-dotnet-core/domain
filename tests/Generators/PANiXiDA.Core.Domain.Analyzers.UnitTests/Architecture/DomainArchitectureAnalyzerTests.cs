@@ -78,7 +78,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
         Assert.Equal(reports, diagnostics.Any(diagnostic => diagnostic.Id == rule));
     }
 
-    private static MetadataReference EmitReference(string source)
+    private static PortableExecutableReference EmitReference(string source)
     {
         using var stream = new MemoryStream();
         var result = CreateCompilation(source, "StateLibrary").Emit(stream, cancellationToken: TestContext.Current.CancellationToken);

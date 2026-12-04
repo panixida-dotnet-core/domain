@@ -61,7 +61,7 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
 
         if (owner.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {
-            return method.Name == nameof(Nullable<int>.GetValueOrDefault) && method.Parameters.IsEmpty ? method.ReturnType : null;
+            return method.Name == nameof(Nullable<>.GetValueOrDefault) && method.Parameters.IsEmpty ? method.ReturnType : null;
         }
 
         if (ArchitectureTypes.Matches(owner, enumerable) || ArchitectureTypes.Matches(owner, queryable))
@@ -88,8 +88,7 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
             return invocation.TargetMethod.TypeArguments[0];
         }
 
-        var type = invocation.Arguments.First(argument => argument.Parameter!.Ordinal == 0).Value as ITypeOfOperation;
-        if (type is null)
+        if (invocation.Arguments.First(argument => argument.Parameter!.Ordinal == 0).Value is not ITypeOfOperation type)
         {
             return null;
         }

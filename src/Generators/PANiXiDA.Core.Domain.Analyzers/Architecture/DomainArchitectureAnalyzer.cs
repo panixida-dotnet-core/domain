@@ -62,7 +62,7 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
         options.TryGetValue(key, out var value) && string.Equals(value, bool.TrueString, StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsAuthorSource(Location location) =>
-        location.IsInSource && !location.SourceTree!.FilePath.Split('/', '\\')
+        location.IsInSource && !location.SourceTree.FilePath.Split('/', '\\')
             .Any(segment => string.Equals(segment, GeneratedDirectory, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(segment, MigrationsDirectory, StringComparison.OrdinalIgnoreCase));
 }

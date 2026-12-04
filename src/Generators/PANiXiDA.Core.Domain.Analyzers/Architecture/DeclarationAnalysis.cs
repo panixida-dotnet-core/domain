@@ -43,25 +43,15 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
 
     internal static Location LocationFor(ISymbol member, Location fallback) => GetAuthorLocation(member) ?? fallback;
 
-    internal static Location? GetAuthorLocation(ISymbol member)
-    {
-        foreach (var location in member.Locations)
-        {
-            if (DomainArchitectureAnalyzer.IsAuthorSource(location))
-            {
-                return location;
-            }
-        }
-
-        return null;
-    }
+    internal static Location? GetAuthorLocation(ISymbol member) =>
+        member.Locations.FirstOrDefault(DomainArchitectureAnalyzer.IsAuthorSource);
 
     private void AnalyzeValues(SymbolAnalysisContext context, INamedTypeSymbol type, Location location,
         bool isIdentifier, bool isValueObject, bool isEnumeration, bool isEvent)
     {
         var metadata = fullMetadata.Value;
         var declaration = type.DeclaringSyntaxReferences.First(reference => reference.SyntaxTree == location.SourceTree);
-        var resolved = (INamedTypeSymbol)metadata.Compilation.GetSemanticModel(declaration.SyntaxTree)
+        var resolved = metadata.Compilation.GetSemanticModel(declaration.SyntaxTree)
             .GetDeclaredSymbol((TypeDeclarationSyntax)declaration.GetSyntax(context.CancellationToken), context.CancellationToken)!;
 
         if (isValueObject || isEnumeration)
