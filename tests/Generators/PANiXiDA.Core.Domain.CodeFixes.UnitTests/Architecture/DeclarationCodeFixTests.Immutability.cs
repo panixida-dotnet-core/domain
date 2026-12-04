@@ -52,6 +52,7 @@ public sealed partial class DeclarationCodeFixTests
 
     [Theory(DisplayName = "Immutability code fixes skip fields whose change would be unsafe")]
     [InlineData("private int _count;", "public void Reset() => _count = 0;")]
+    [InlineData("private int _count;", "public void Reset() => ((dynamic)this)._count = 0;")]
     [InlineData("private volatile int _count;", "")]
     [InlineData("internal int _count;", "")]
     [InlineData("private int _count, _other;", "")]
@@ -78,6 +79,7 @@ public sealed partial class DeclarationCodeFixTests
     [Theory(DisplayName = "Getter fixes skip public writers, used writers, non-auto accessors, and attributed writers")]
     [InlineData("public int Value { get; init; }", "")]
     [InlineData("public int Value { get; private init; }", "public Name Copy() => new Name(0) { Value = 1 };")]
+    [InlineData("public int Value { get; private set; }", "public void Set() => ((dynamic)this).Value = 1;")]
     [InlineData("public int Value { get => 0; private set { } }", "")]
     [InlineData("public int Value { get; [System.Obsolete] private init; }", "")]
     [InlineData("private int Value { get; }", "")]
@@ -137,6 +139,30 @@ public sealed partial class DeclarationCodeFixTests
         var diagnostic = Assert.Single(await ArchitectureDiagnostics.AnalyzeProjectAsync(document.Project, token));
 
         Assert.Single(await GetActionsAsync(new ImmutablePropertyCodeFixProvider(), document, diagnostic, token));
+    }
+
+    [Fact(DisplayName = "Dynamically bound uses in an enclosing type prevent changing a private field")]
+    public async Task ReadonlyFix_Should_PreservePrivateDynamicAccess_When_MemberIsInNestedType()
+    {
+        using var workspace = new AdhocWorkspace();
+        const string source = """
+            using PANiXiDA.Core.Domain.DomainEvents;
+
+            public class Container
+            {
+                public void Set(dynamic model) => model._count = 1;
+
+                public sealed record Model : DomainEvent
+                {
+                    private int _count;
+                }
+            }
+            """;
+        var document = CreateProject(workspace, "Model").AddDocument("Model.cs", source);
+        var token = TestContext.Current.CancellationToken;
+        var diagnostic = Assert.Single(await ArchitectureDiagnostics.AnalyzeProjectAsync(document.Project, token));
+
+        Assert.Empty(await GetActionsAsync(new ReadonlyFieldCodeFixProvider(), document, diagnostic, token));
     }
 
     private static CodeFixProvider GetImmutabilityProvider(bool field) =>

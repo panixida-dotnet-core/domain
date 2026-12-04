@@ -41,6 +41,7 @@ public sealed class ReadonlyFieldCodeFixProvider : CodeFixProvider
         {
             if (!diagnostic.Properties.ContainsKey(ArchitectureDiagnosticProperties.ReadonlyField)
                 || FindField(root, model, diagnostic, token) is not { } candidate
+                || PrivateMemberAccess.HasDynamicAccess(model.Compilation, candidate.Symbol, token)
                 || await UsesValueReceiverAsync(context.Document.Project.Solution, candidate.Symbol, token).ConfigureAwait(false))
             {
                 continue;

@@ -69,7 +69,7 @@ public sealed class ImmutablePropertyCodeFixProvider : CodeFixProvider
                 IsAbstract: false, IsVirtual: false, IsOverride: false,
                 GetMethod.DeclaredAccessibility: Accessibility.Public,
                 SetMethod.DeclaredAccessibility: Accessibility.Private
-            })
+            } symbol || PrivateMemberAccess.HasDynamicAccess(model.Compilation, symbol, cancellationToken))
         {
             return null;
         }
