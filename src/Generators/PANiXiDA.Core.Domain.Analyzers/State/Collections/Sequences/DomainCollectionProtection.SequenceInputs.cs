@@ -37,8 +37,8 @@ internal sealed partial class DomainCollectionProtection
                 ReadProjectionInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) =>
                 ReadWhereInputs(GetArgument(invocation, 0), GetArgument(invocation, 1), requireExact),
-            IInvocationOperation invocation when IsListFindAll(invocation.TargetMethod) =>
-                ReadWhereInputs(invocation.Instance!, GetArgument(invocation, 0), requireExact),
+            IInvocationOperation invocation when IsListSelection(invocation.TargetMethod) =>
+                ReadListSelectionInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableSelection(invocation.TargetMethod) => ReadSelectionInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableElementAddition(invocation.TargetMethod) =>
                 ReadAddedInputs(invocation, requireExact),

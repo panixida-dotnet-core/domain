@@ -42,4 +42,41 @@ internal sealed partial class DomainCollectionProtection
     {
         return position >= 0 && position < values.Count ? [values[(int)position]] : [];
     }
+
+    private static List<T>? ReadCollectionRange<T>(List<T>? elements, ImmutableArray<IArgumentOperation> arguments, int offsetOrdinal)
+    {
+        if (elements is null || ReadRangeBound(arguments, offsetOrdinal, 0) is not int offset)
+        {
+            return null;
+        }
+
+        if (offset < 0 || offset > elements.Count)
+        {
+            return [];
+        }
+
+        var remaining = elements.Count - offset;
+        if (ReadRangeBound(arguments, offsetOrdinal + 1, remaining) is not int count)
+        {
+            return null;
+        }
+
+        return count >= 0 && count <= remaining ? elements.GetRange(offset, count) : [];
+    }
+
+    private static int? ReadRangeBound(ImmutableArray<IArgumentOperation> arguments, int ordinal, int defaultValue)
+    {
+        if (FindArgumentValue(arguments, ordinal) is not { } argument)
+        {
+            return defaultValue;
+        }
+
+        return argument.ConstantValue is { HasValue: true, Value: int value } ? value : null;
+    }
+
+    private static bool HasEmptyLength(IInvocationOperation invocation, int lengthOrdinal)
+    {
+        return invocation.Arguments.Any(argument => argument.Parameter!.Ordinal == lengthOrdinal
+            && argument.Value.ConstantValue is { HasValue: true, Value: var length } && Equals(length, 0));
+    }
 }

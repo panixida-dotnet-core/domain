@@ -17,7 +17,7 @@ internal sealed partial class DomainCollectionProtection
 
         if (source is IPropertyReferenceOperation property && ReadDictionaryView(property) is { } values)
         {
-            return values.Any(element => ExposesTypeFilteredElement(element, resultType));
+            return values.Any(input => input.ExposesCollection(resultType));
         }
 
         return source switch
@@ -45,9 +45,9 @@ internal sealed partial class DomainCollectionProtection
     private bool ExposesTypeFilteredInvocation(IInvocationOperation invocation, ITypeSymbol resultType)
     {
         var method = invocation.TargetMethod;
-        if (IsListFindAll(method))
+        if (IsListSelection(method))
         {
-            return ExposesListFindAll(invocation, resultType);
+            return ExposesListSelection(invocation, resultType);
         }
 
         if (types.IsEnumerableRepeat(method))

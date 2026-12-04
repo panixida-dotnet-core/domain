@@ -40,6 +40,21 @@ public sealed partial class DomainStateAnalyzerTests
             """, reports);
     }
 
+    [Theory(DisplayName = "Dictionary views preserve payloads and analysis bindings from tuple fields")]
+    [InlineData("public object Get() => (new Dictionary<int, object> { [0] = _items }, 0).Item1.Values.ToImmutableArray();", true)]
+    [InlineData("public object Get() => (new Dictionary<int, object> { [0] = _items.AsReadOnly() }, 0).Item1.Values.ToImmutableArray();", false)]
+    [InlineData("public object Get() => (Map: new Dictionary<object, int> { [_items] = 0 }, 0).Map.Keys.ToImmutableArray();", true)]
+    [InlineData("public object Get() => (new Dictionary<int, object> { [0] = _items, [1] = 1 }, 0).Item1.Values.OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public object Get() => (new Dictionary<int, object> { [0] = _items }, 0).Item1.Values.Select(value => value).ToImmutableArray();", true)]
+    [InlineData("public object Get((Dictionary<int, object> Map, int Other) unknown) => unknown.Map.Values.ToImmutableArray();", false)]
+    [InlineData("public object Get(bool choose, (Dictionary<int, IReadOnlyCollection<Id>> Map, int Other) unknown) => (choose ? (Map: new Dictionary<int, IReadOnlyCollection<Id>> { [0] = _items.AsReadOnly() }, Other: 0) : unknown).Map.Values.ToImmutableArray();", true)]
+    [InlineData("public object Get() => new object[] { _items }.Select(value => (Map: new Dictionary<int, object> { [0] = value }, 0)).SelectMany(tuple => tuple.Map.Values).ToImmutableArray();", true)]
+    [InlineData("public object Get() => new object[] { _items.AsReadOnly() }.Select(value => (Map: new Dictionary<int, object> { [0] = value }, 0)).SelectMany(tuple => tuple.Map.Values).ToImmutableArray();", false)]
+    public Task Analyze_Should_CheckViewsOfDictionaryTupleFields(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Fact(DisplayName = "A Values property on a custom collection retains its declared element fallback")]
     public Task Analyze_Should_KeepFallbackForNonDictionaryViews()
     {

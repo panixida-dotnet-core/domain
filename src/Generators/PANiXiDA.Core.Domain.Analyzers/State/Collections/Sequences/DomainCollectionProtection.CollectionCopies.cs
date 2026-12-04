@@ -159,9 +159,9 @@ internal sealed partial class DomainCollectionProtection
             return ReadConstantPredicate(GetArgument(invocation, 1)) != false && ExposesCopiedElements(GetArgument(invocation, 0));
         }
 
-        if (IsListFindAll(method))
+        if (IsListSelection(method))
         {
-            return ExposesListFindAll(invocation);
+            return ExposesListSelection(invocation);
         }
 
         if (types.IsEnumerableElementPreserving(method))
@@ -216,9 +216,9 @@ internal sealed partial class DomainCollectionProtection
     private bool ExposesInvocationElements(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
-        if (IsListFindAll(method))
+        if (IsListSelection(method))
         {
-            return ExposesListFindAll(invocation);
+            return ExposesListSelection(invocation);
         }
 
         if (types.IsEnumerableRepeat(method))
@@ -291,7 +291,7 @@ internal sealed partial class DomainCollectionProtection
         }
 
         return ExposesKnownPropertyElements(property, filterType: null)
-            ?? ReadDictionaryView(property)?.Any(ExposesUnprotectedCollection)
+            ?? ReadDictionaryView(property)?.Any(input => input.ExposesCollection())
             ?? ExposesProjectedDictionaryView(property);
     }
 

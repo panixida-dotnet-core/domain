@@ -5,7 +5,7 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
-    private IEnumerable<IOperation>? ReadDictionaryView(IPropertyReferenceOperation property)
+    private IEnumerable<ProjectionInput>? ReadDictionaryView(IPropertyReferenceOperation property)
     {
         var name = property.Property.Name;
         if (name is not (nameof(IReadOnlyDictionary<,>.Keys) or nameof(IReadOnlyDictionary<,>.Values)) || !IsDictionaryType(property.Property.ContainingType))
@@ -20,19 +20,26 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var keys = name == nameof(IReadOnlyDictionary<,>.Keys);
-        if (receiver is IPropertyReferenceOperation member)
+        var alternatives = ReadDictionaryMemberReceivers(receiver)
+            .Select(candidate => candidate.Value is { } value
+                ? candidate.Analysis.ReadDictionaryMemberView(value, keys)?.Select(candidate.Analysis.CreateExactProjectionInput)
+                : null)
+            .ToArray();
+        if (alternatives.Length > 0 && alternatives.All(values => values is not null))
         {
-            var alternatives = ReadKnownPropertyValues(member)
-                .Select(value => value is null ? null : ReadDictionaryMemberView(value, keys))
-                .ToArray();
-            if (alternatives.Length > 0 && alternatives.All(values => values is not null))
-            {
-                return alternatives.SelectMany(values => values!);
-            }
+            return alternatives.SelectMany(values => values!);
         }
 
-        return ReadDictionaryViewValues(receiver, keys);
+        return ReadDictionaryViewValues(receiver, keys)?.Select(CreateExactProjectionInput);
     }
+
+    private IEnumerable<(DomainCollectionProtection Analysis, IOperation? Value)> ReadDictionaryMemberReceivers(IOperation receiver) =>
+        receiver switch
+        {
+            IPropertyReferenceOperation property => ReadKnownPropertyValues(property).Select(value => (this, value)),
+            IFieldReferenceOperation { Field.CorrespondingTupleField: not null } field => ReadTupleFieldValues(field),
+            _ => []
+        };
 
     private IEnumerable<IOperation>? ReadDictionaryMemberView(IOperation value, bool keys)
     {
@@ -86,8 +93,7 @@ internal sealed partial class DomainCollectionProtection
                 return ExposesUnknownDictionaryView(property, filterType);
             }
 
-            if (source is IPropertyReferenceOperation member
-                && ExposesDictionaryMemberAlternatives(member, property, keys, filterType) is { } exposes)
+            if (ExposesDictionaryMemberAlternatives(source, property, keys, filterType) is { } exposes)
             {
                 return exposes;
             }
@@ -96,30 +102,30 @@ internal sealed partial class DomainCollectionProtection
         return ExposesProjectedDictionary(source, keys, filterType);
     }
 
-    private bool? ExposesDictionaryMemberAlternatives(IPropertyReferenceOperation member, IPropertyReferenceOperation property,
+    private bool? ExposesDictionaryMemberAlternatives(IOperation receiver, IPropertyReferenceOperation property,
         bool keys, ITypeSymbol? filterType)
     {
-        var values = ReadKnownPropertyValues(member).ToArray();
-        return values.Any(value => value is not null)
-            ? values.Any(value => ExposesAlternative(value) ?? types.GetCollectionElements(property.Type)
+        var candidates = ReadDictionaryMemberReceivers(receiver).ToArray();
+        return candidates.Any(candidate => candidate.Value is not null)
+            ? candidates.Any(candidate => ExposesAlternative(candidate.Analysis, candidate.Value) ?? types.GetCollectionElements(property.Type)
                 .Any(element => ExposesOpaqueProjection(property, element, filterType)))
             : null;
 
-        bool? ExposesAlternative(IOperation? value)
+        bool? ExposesAlternative(DomainCollectionProtection analysis, IOperation? value)
         {
             if (value is null)
             {
                 return null;
             }
 
-            var (source, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(value));
+            var (source, unknownContents) = analysis.ResolveCopiedElementsLocal(analysis.ResolveProjectionValue(value));
             if (unknownContents)
             {
-                return ExposesUnknownDictionaryView(property, filterType);
+                return analysis.ExposesUnknownDictionaryView(property, filterType);
             }
 
-            return ReadDictionaryViewValues(source, keys)?.Any(element => ExposesIndexedValue(element, filterType))
-                ?? ExposesProjectedDictionary(source, keys, filterType);
+            return analysis.ReadDictionaryViewValues(source, keys)?.Any(element => analysis.ExposesIndexedValue(element, filterType))
+                ?? analysis.ExposesProjectedDictionary(source, keys, filterType);
         }
     }
 
@@ -138,7 +144,7 @@ internal sealed partial class DomainCollectionProtection
 
         if (ReadDictionaryView(property) is { } values)
         {
-            return [.. values.Select(CreateExactProjectionInput)];
+            return [.. values];
         }
 
         if (ReadDictionaryProjection(receiver) is not { } projection)
