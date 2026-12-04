@@ -39,7 +39,7 @@ internal sealed partial class DomainCollectionProtection
         }
 
         return use is IReturnOperation
-            || IsIndexedReceiverMetadataRead(use)
+            || IsIndexedReceiverMemberRead(use)
             || (sequenceRead is not null && IsDictionarySequenceArgument(use))
             || (use is IVariableInitializerOperation initializer
                 && IsStableIndexedAlias(((IVariableDeclaratorOperation)initializer.Parent!).Symbol, selector.Body));
@@ -52,7 +52,7 @@ internal sealed partial class DomainCollectionProtection
             && invocation.TargetMethod.ContainingType.Arity == 2;
     }
 
-    private bool IsIndexedReceiverMetadataRead(IOperation operation)
+    private bool IsIndexedReceiverMemberRead(IOperation operation)
     {
         return operation switch
         {
@@ -62,7 +62,7 @@ internal sealed partial class DomainCollectionProtection
                 && types.IsListType(property.Property.ContainingType),
             IInvocationOperation { TargetMethod.ContainingType.SpecialType: SpecialType.System_Array } invocation =>
                 invocation.TargetMethod.Name is nameof(Array.GetLength) or nameof(Array.GetLongLength)
-                    or nameof(Array.GetLowerBound) or nameof(Array.GetUpperBound),
+                    or nameof(Array.GetLowerBound) or nameof(Array.GetUpperBound) or nameof(Array.GetValue),
             _ => false
         };
     }

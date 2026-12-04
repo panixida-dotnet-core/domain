@@ -105,6 +105,11 @@ internal sealed partial class DomainCollectionProtection
             return ExposesArrayElement(access, resultType);
         }
 
+        if (element is IInvocationOperation invocation && IsArrayGetValue(invocation.TargetMethod))
+        {
+            return ExposesArrayGetValue(invocation, resultType);
+        }
+
         if (element is IPropertyReferenceOperation list && IsListIndexer(list.Property))
         {
             return ExposesPositionalElement(list, resultType);

@@ -70,6 +70,7 @@ internal sealed partial class DomainCollectionProtection
         {
             IInvocationOperation invocation => IsReadOnlyWrapperFactory(invocation.TargetMethod) || IsCollectionCopy(invocation.TargetMethod)
                 || types.IsListType(invocation.TargetMethod.ContainingType) && ListQueryMethods.Contains(invocation.TargetMethod.Name)
+                || IsArrayGetValue(invocation.TargetMethod)
                 || IsReadOnlyDictionaryQuery(invocation.TargetMethod),
             IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation invocation } =>
                 types.IsEnumerableScalarQuery(invocation.TargetMethod) || IsReadOnlyWrapperFactory(invocation.TargetMethod)

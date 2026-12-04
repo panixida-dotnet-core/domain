@@ -33,6 +33,32 @@ public sealed partial class DomainStateAnalyzerTests
             """, reports);
     }
 
+    [Theory(DisplayName = "Array.GetValue inspects the selected element behind its object return type")]
+    [InlineData("return new object[] { _items }.GetValue(0);", true)]
+    [InlineData("return new object[] { _items, 1 }.GetValue(1L);", false)]
+    [InlineData("Array values = new object[,] { { 1, _items } }; return values.GetValue(index2: 1, index1: 0);", true)]
+    [InlineData("return new object[,] { { _items, 1 } }.GetValue(new[] { 0, 1 });", false)]
+    [InlineData("return new object[,,,] { { { { _items } } } }.GetValue(0, 0, 0, 0);", true)]
+    [InlineData("return new object[] { _items }.GetValue(indices);", true)]
+    [InlineData("return new object[] { _items }.GetValue(indices.ToArray());", true)]
+    [InlineData("return new object[] { _items, 1 }.GetValue([1]);", false)]
+    [InlineData("return new object[] { _items }.GetValue([.. indices]);", true)]
+    [InlineData("return new object[] { _items }.GetValue(Array.Empty<int>());", false)]
+    [InlineData("return new object[] { _items }.GetValue(0, 0);", false)]
+    [InlineData("return new object[] { _items.AsReadOnly() }.GetValue(0);", false)]
+    [InlineData("return candidates.GetValue(0);", true)]
+    [InlineData("return unknown.GetValue(0);", false)]
+    [InlineData("return new object[] { new object[] { _items }.GetValue(0)! }.OfType<int>().ToImmutableArray();", false)]
+    [InlineData("return new object[] { new object[] { _items }.GetValue(0)! }.OfType<List<Id>>().ToImmutableArray();", true)]
+    [InlineData("var values = new object[] { _items, 1 }; _ = values.GetValue(0); return values.GetValue(1);", false)]
+    [InlineData("return new[] { new object[] { _items } }.Select(values => { values[0] = 1; return values.GetValue(0); }).ToImmutableArray();", false)]
+    public Task Analyze_Should_FollowArrayGetValue(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object? Get(int[] indices, List<Id>[] candidates, Array unknown) { {{body}} }
+            """, reports);
+    }
+
     [Theory(DisplayName = "Array element reads inspect the selected index across receiver alternatives")]
     [InlineData("var values = choose ? new object[] { _items } : new object[] { 1 }; return values[0];", true)]
     [InlineData("var values = choose ? new object[] { _items, 1 } : new object[] { 2, 3 }; return values[1];", false)]

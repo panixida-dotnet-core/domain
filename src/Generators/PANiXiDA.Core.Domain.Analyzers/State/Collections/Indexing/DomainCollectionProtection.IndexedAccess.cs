@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -31,16 +33,19 @@ internal sealed partial class DomainCollectionProtection
             : ExposesIndexedValueType(access, filterType) || ExposesFlattenedValues(receiver, filterType);
     }
 
-    private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null)
+    private bool ExposesArrayElement(IArrayElementReferenceOperation access, ITypeSymbol? filterType = null) =>
+        ExposesArrayElement(access, access.ArrayReference, access.Indices, filterType);
+
+    private bool ExposesArrayElement(IOperation access, IOperation receiver, ImmutableArray<IOperation> indices, ITypeSymbol? filterType)
     {
-        var instance = ResolveIndexedReceiver(access.ArrayReference);
-        if (ExposesChangedIndexedElement(access, instance, access.Indices, (analysis, value) => analysis.ExposesIndexedValue(value, filterType)) is bool written)
+        var instance = ResolveIndexedReceiver(receiver);
+        if (ExposesChangedIndexedElement(access, instance, indices, (analysis, value) => analysis.ExposesIndexedValue(value, filterType)) is bool written)
         {
             return written;
         }
 
         return ExposesIndexedReceiverElement(instance, access, filterType,
-            (analysis, source) => analysis.ExposesArraySourceElement(source, access, filterType));
+            (analysis, source) => analysis.ExposesArraySourceElement(source, access, indices, filterType));
     }
 
     private bool ExposesIndexedReceiverElement(IOperation receiver, IOperation access, ITypeSymbol? filterType,
@@ -86,28 +91,35 @@ internal sealed partial class DomainCollectionProtection
             : analysis.ExposesIndexedReceiverElement(value, access, filterType, exposesSource, unknownContentsMayExpose, visitedChoices);
     }
 
-    private bool ExposesArraySourceElement(IOperation source, IArrayElementReferenceOperation access, ITypeSymbol? filterType)
+    private bool ExposesArraySourceElement(IOperation source, IOperation access, ImmutableArray<IOperation> indices, ITypeSymbol? filterType)
     {
+        var array = source.Type as IArrayTypeSymbol;
+        if (array is not null && array.Rank != indices.Length)
+        {
+            return false;
+        }
+
         if (source is IArrayCreationOperation creation)
         {
-            return creation.Initializer is { } initializer && ReadArrayInitializerElements(initializer, access.Indices, 0).Any(ExposesValue);
+            return creation.Initializer is { } initializer && ReadArrayInitializerElements(initializer, indices, 0).Any(ExposesValue);
         }
 
         if (GetCollectionExpression(source) is { } literal)
         {
             return literal.Elements.Any(element => element is ISpreadOperation)
                 ? ExposesFlattenedValues(literal, filterType)
-                : SelectIndexedElements(literal.Elements, access.Indices[0]).Any(ExposesValue);
+                : SelectIndexedElements(literal.Elements, indices[0]).Any(ExposesValue);
         }
 
         if (source is IInvocationOperation invocation && IsCollectionCopy(invocation.TargetMethod))
         {
             return ReadPositionalInputs(invocation) is { } elements
-                ? SelectIndexedElements(elements, access.Indices[0]).Any(element => element.ExposesCollection(filterType))
+                ? SelectIndexedElements(elements, indices[0]).Any(element => element.ExposesCollection(filterType))
                 : ExposesIndexedValueType(access, filterType) || ExposesFlattenedValues(GetCollectionCopySource(invocation), filterType);
         }
 
-        return ExposesIndexedValueType(access, filterType);
+        return ExposesIndexedValueType(access, filterType)
+            || (access is IInvocationOperation && array is not null && ExposesOpaqueProjection(source, array.ElementType, filterType));
 
         bool ExposesValue(IOperation value) => ExposesIndexedValue(value, filterType);
     }
