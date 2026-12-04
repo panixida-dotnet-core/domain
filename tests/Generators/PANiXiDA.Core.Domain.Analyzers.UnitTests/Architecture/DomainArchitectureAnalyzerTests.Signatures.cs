@@ -121,7 +121,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
     {
         var active = Imports + "\n" + Identifier + "\npublic sealed partial class Model : Entity<Id> { private Model(Id id) : base(id) { } }";
         var excluded = CSharpSyntaxTree.ParseText("public sealed partial class Model { public void Migrated(int value) { } }",
-            path: "Migrations/Legacy.cs");
+            path: "Migrations/Legacy.cs", cancellationToken: TestContext.Current.CancellationToken);
         var compilation = CreateCompilation(active).AddSyntaxTrees(excluded);
 
         Assert.Empty(await AnalyzeAsync(compilation));
