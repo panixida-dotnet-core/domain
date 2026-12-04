@@ -234,8 +234,10 @@ internal sealed partial class DomainStateTypes
 
     internal bool IsProtectedCollectionType(ITypeSymbol type)
     {
-        return IsReadOnlyView(type) || IsReadOnlyWrapper(type) || protectedCollections.Contains(type.OriginalDefinition);
+        return IsReadOnlyView(type) || IsReadOnlyWrapper(type) || IsStandardImmutableCollection(type);
     }
+
+    internal bool IsStandardImmutableCollection(ITypeSymbol type) => protectedCollections.Contains(type.OriginalDefinition);
 
     internal bool IsReadOnlyWrapper(ITypeSymbol type)
     {

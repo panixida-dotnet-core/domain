@@ -1,0 +1,6 @@
+<Project>
+    <ItemGroup>
+        <CompilerVisibleProperty Include="IsTestProject" />
+        <CompilerVisibleProperty Include="IsTestingPlatformApplication" />
+    </ItemGroup>
+</Project>

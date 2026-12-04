@@ -73,13 +73,31 @@ With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` and
 
 Reference the package directly in each project you want to analyze. It includes
 the `SourceGenerators`, `Analyzers`, `CodeFixes`, and `Shared` assemblies. The
-following fixes support Fix All in Solution.
+analyzers use category `PDomain`. They check entity and aggregate state
+(`PDOMAIN001`–`PDOMAIN006`), immutable value objects, enumerations, events and
+IDs (`PDOMAIN007`–`PDOMAIN010`), repository signatures and entity method inputs
+(`PDOMAIN011`–`PDOMAIN012`), value and ID declarations
+(`PDOMAIN013`–`PDOMAIN015`), and default ID creation (`PDOMAIN016`).
+Reference the package in application and infrastructure projects as well to
+check default ID creation outside Domain.
+
+Fix All in Solution is available for these edits.
 
 - `PDOMAIN101`, `PDOMAIN201`, `PDOMAIN301` add required `partial` modifiers.
 - `PDOMAIN003` changes an auto-property's `private init` to `private set` when
   the getter is public.
 - `PDOMAIN005` wraps direct returns of non-null `List<T>` references in
   `AsReadOnly()` when the return type is a compatible read-only interface.
+- `PDOMAIN007`–`PDOMAIN010` mark eligible private fields `readonly` when
+  existing code can still compile and the change preserves field access.
+- `PDOMAIN013` and `PDOMAIN015` remove a private setter or init accessor from
+  eligible auto-properties when existing code can use a get-only property.
+
+`IRepository<TId, TAggregateRoot>` already enforces the identifier and aggregate
+constraints at compile time. The repository diagnostic checks the rest of the
+signature, including supported task and collection types and aggregate
+specifications. Event payloads can include recursively immutable values and
+standard immutable or frozen collections.
 
 To treat `PDomain` warnings as errors, add this to `.editorconfig`.
 
@@ -95,8 +113,15 @@ Use `IStronglyTypedId` to distinguish domain identifiers from raw `Guid` values 
 ```csharp
 using PANiXiDA.Core.Domain.Identifiers;
 
-public readonly partial record struct CustomerId(Guid Value) : IStronglyTypedId
+public readonly partial record struct CustomerId : IStronglyTypedId
 {
+    private CustomerId(Guid value)
+    {
+        Value = value;
+    }
+
+    public Guid Value { get; }
+
     public static CustomerId New()
     {
         return new CustomerId(Guid.CreateVersion7());
@@ -161,7 +186,20 @@ using PANiXiDA.Core.Domain.DomainEvents;
 using PANiXiDA.Core.Domain.Identifiers;
 using PANiXiDA.Core.Domain.ValueObjects;
 
-public readonly record struct OrderId(Guid Value) : IStronglyTypedId;
+public readonly partial record struct OrderId : IStronglyTypedId
+{
+    private OrderId(Guid value)
+    {
+        Value = value;
+    }
+
+    public Guid Value { get; }
+
+    public static OrderId New()
+    {
+        return new OrderId(Guid.CreateVersion7());
+    }
+}
 
 public sealed class Order : AggregateRoot<OrderId>
 {
@@ -203,7 +241,7 @@ public sealed record OrderStarted(OrderId OrderId) : DomainEvent;
 Domain events are stored inside the aggregate root until the application layer reads and clears them.
 
 ```csharp
-Order order = new(new OrderId(Guid.CreateVersion7()));
+Order order = new(OrderId.New());
 order.Start();
 
 IReadOnlyCollection<DomainEvent> domainEvents = order.GetDomainEvents();

@@ -37,7 +37,6 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
     private const string ObservableCollectionMetadataName = "System.Collections.ObjectModel.ObservableCollection`1";
     private const string NonGenericEnumerableMetadataName = "System.Collections.IEnumerable";
     private const string GenericEnumerableMetadataName = "System.Collections.Generic.IEnumerable`1";
-    private const string IAsyncEnumerableMetadataName = "System.Collections.Generic.IAsyncEnumerable`1";
     private const string IReadOnlyCollectionMetadataName = "System.Collections.Generic.IReadOnlyCollection`1";
     private const string IReadOnlyListMetadataName = "System.Collections.Generic.IReadOnlyList`1";
     private const string IReadOnlyDictionaryMetadataName = "System.Collections.Generic.IReadOnlyDictionary`2";
@@ -47,8 +46,6 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
     private const string IImmutableDictionaryMetadataName = "System.Collections.Immutable.IImmutableDictionary`2";
     private const string IImmutableQueueMetadataName = "System.Collections.Immutable.IImmutableQueue`1";
     private const string IImmutableStackMetadataName = "System.Collections.Immutable.IImmutableStack`1";
-    private const string AggregateRootMetadataName = "PANiXiDA.Core.Domain.AggregateRoots.IAggregateRoot";
-    private const string EntityMetadataName = "PANiXiDA.Core.Domain.Entities.IEntity";
     private const string KeyValuePairMetadataName = "System.Collections.Generic.KeyValuePair`2";
     private const string KeyValuePairFactoryMetadataName = "System.Collections.Generic.KeyValuePair";
     private const string FrozenSetFactoryMetadataName = "System.Collections.Frozen.FrozenSet";
@@ -58,16 +55,11 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
     private const string ReadOnlyMemoryMetadataName = "System.ReadOnlyMemory`1";
     private const string SpanMetadataName = "System.Span`1";
     private const string MemoryMetadataName = "System.Memory`1";
-    private const string GenericTaskMetadataName = "System.Threading.Tasks.Task`1";
-    private const string GenericValueTaskMetadataName = "System.Threading.Tasks.ValueTask`1";
-    private const string TaskMetadataName = "System.Threading.Tasks.Task";
-    private const string ValueTaskMetadataName = "System.Threading.Tasks.ValueTask";
     private const string TupleMetadataName = "System.Tuple";
     private const string ComparerMetadataName = "System.Collections.Generic.Comparer`1";
     private const string EqualityComparerMetadataName = "System.Collections.Generic.EqualityComparer`1";
     private const string IEquatableMetadataName = "System.IEquatable`1";
     private const string StringComparerMetadataName = "System.StringComparer";
-    private const string EnumerableMetadataName = "System.Linq.Enumerable";
     private const string MemoryExtensionsMetadataName = "System.MemoryExtensions";
     private const string ToFrozenSetMethodName = "ToFrozenSet";
     private const string OrderMethodName = "Order";
@@ -156,7 +148,7 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
     [
         NonGenericEnumerableMetadataName,
         GenericEnumerableMetadataName,
-        IAsyncEnumerableMetadataName,
+        TypeMetadataNames.AsyncEnumerable,
         IReadOnlyCollectionMetadataName,
         IReadOnlyListMetadataName,
         IReadOnlyDictionaryMetadataName,
@@ -169,9 +161,9 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
     ];
 
     private readonly INamedTypeSymbol? aggregateRoot =
-        compilation.GetTypeByMetadataName(AggregateRootMetadataName);
+        compilation.GetTypeByMetadataName(TypeMetadataNames.AggregateRoot);
     private readonly INamedTypeSymbol? entity =
-        compilation.GetTypeByMetadataName(EntityMetadataName);
+        compilation.GetTypeByMetadataName(TypeMetadataNames.Entity);
     private readonly INamedTypeSymbol? enumeration =
         compilation.GetTypeByMetadataName(TypeMetadataNames.Enumeration);
     private readonly INamedTypeSymbol? identifier =
@@ -182,7 +174,7 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
     private readonly INamedTypeSymbol? genericEnumerable =
         compilation.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T);
     private readonly INamedTypeSymbol? asyncEnumerable =
-        compilation.GetTypeByMetadataName(IAsyncEnumerableMetadataName);
+        compilation.GetTypeByMetadataName(TypeMetadataNames.AsyncEnumerable);
     private readonly INamedTypeSymbol? keyValuePair = compilation.GetTypeByMetadataName(KeyValuePairMetadataName);
     private readonly INamedTypeSymbol? keyValuePairFactory = compilation.GetTypeByMetadataName(KeyValuePairFactoryMetadataName);
     private readonly HashSet<ISymbol> protectedCollections = ResolveTypes(compilation, ProtectedCollectionNames);
@@ -195,9 +187,9 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> readOnlyInterfaces = ResolveTypes(compilation, ReadOnlyInterfaceNames);
     private readonly HashSet<ISymbol> readOnlyViews = ResolveTypes(compilation, [ReadOnlySpanMetadataName, ReadOnlyMemoryMetadataName]);
     private readonly HashSet<ISymbol> mutableViews = ResolveTypes(compilation, [SpanMetadataName, MemoryMetadataName]);
-    private readonly HashSet<ISymbol> taskTypes = ResolveTypes(compilation, [GenericTaskMetadataName, GenericValueTaskMetadataName]);
-    private readonly HashSet<ISymbol> taskFactoryTypes = ResolveTypes(compilation, [TaskMetadataName, ValueTaskMetadataName]);
-    private readonly INamedTypeSymbol? valueTaskType = compilation.GetTypeByMetadataName(GenericValueTaskMetadataName);
+    private readonly HashSet<ISymbol> taskTypes = ResolveTypes(compilation, [TypeMetadataNames.GenericTask, TypeMetadataNames.GenericValueTask]);
+    private readonly HashSet<ISymbol> taskFactoryTypes = ResolveTypes(compilation, [TypeMetadataNames.Task, TypeMetadataNames.ValueTask]);
+    private readonly INamedTypeSymbol? valueTaskType = compilation.GetTypeByMetadataName(TypeMetadataNames.GenericValueTask);
     private readonly INamedTypeSymbol? tupleFactory = compilation.GetTypeByMetadataName(TupleMetadataName);
     private readonly HashSet<ISymbol> referenceTupleTypes = ResolveTypes(compilation,
         Enumerable.Range(1, 8).Select(arity => $"{TupleMetadataName}`{arity}"));
@@ -209,7 +201,7 @@ internal sealed partial class DomainStateTypes(Compilation compilation)
     private readonly HashSet<ISymbol> indexedConstructorTypes = ResolveTypes(compilation,
         [TypeMetadataNames.List, TypeMetadataNames.ReadOnlyCollection,
             ReadOnlyObservableCollectionMetadataName]);
-    private readonly INamedTypeSymbol? enumerableMethods = compilation.GetTypeByMetadataName(EnumerableMetadataName);
+    private readonly INamedTypeSymbol? enumerableMethods = compilation.GetTypeByMetadataName(TypeMetadataNames.Enumerable);
     private readonly INamedTypeSymbol? immutableArrayMethods = compilation.GetTypeByMetadataName(ImmutableArrayExtensionsMetadataName);
     private readonly INamedTypeSymbol? memoryExtensions = compilation.GetTypeByMetadataName(MemoryExtensionsMetadataName);
 
