@@ -111,9 +111,9 @@ internal sealed partial class DomainCollectionProtection
         }
 
         if (element is IInvocationOperation invocation
-            && ExposesArrayInvocation(invocation, resultType) is bool exposesArray)
+            && (ExposesArrayInvocation(invocation, resultType) ?? ExposesCollectionSearch(invocation, resultType)) is bool exposesInvocation)
         {
-            return exposesArray;
+            return exposesInvocation;
         }
 
         if (element is IPropertyReferenceOperation list && IsListIndexer(list.Property))

@@ -77,6 +77,22 @@ public sealed partial class DomainStateAnalyzerTests
         return CheckReturnedCollectionAsync(member, reports);
     }
 
+    [Theory(DisplayName = "Array searches inspect the element chosen by the predicate")]
+    [InlineData("public object? Get() => Array.Find(new object[] { _items }, _ => true);", true)]
+    [InlineData("public object? Get() => Array.Find(new object[] { 1, _items }, _ => true);", false)]
+    [InlineData("public object? Get() => Array.FindLast(new object[] { 1, _items }, _ => true);", true)]
+    [InlineData("public object? Get() => Array.FindLast(new object[] { _items, 1 }, _ => true);", false)]
+    [InlineData("public object? Get() => Array.Find(new object[] { _items }, _ => false);", false)]
+    [InlineData("public object? Get(Predicate<object> match) => Array.FindLast(match: match, array: new object[] { _items, 1 });", true)]
+    [InlineData("public object? Get(List<Id>[] source, Predicate<List<Id>> match) => Array.Find(source, match);", true)]
+    [InlineData("public object Get() => new[] { Array.Find(new object[] { _items }, _ => true) }.OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public object Get() => new[] { Array.FindLast(new object[] { _items }, _ => true) }.OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public object Get() => Find(new object[] { _items }, _ => true); private static object Find(object[] source, Predicate<object> match) => 1;", false)]
+    public Task Analyze_Should_FollowArraySearches(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Array element reads inspect the selected index across receiver alternatives")]
     [InlineData("var values = choose ? new object[] { _items } : new object[] { 1 }; return values[0];", true)]
     [InlineData("var values = choose ? new object[] { _items, 1 } : new object[] { 2, 3 }; return values[1];", false)]

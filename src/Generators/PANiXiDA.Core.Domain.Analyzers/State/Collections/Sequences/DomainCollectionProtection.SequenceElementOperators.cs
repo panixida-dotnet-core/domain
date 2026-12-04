@@ -5,33 +5,36 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
-    private bool? ExposesListSearch(IInvocationOperation invocation)
+    private bool? ExposesCollectionSearch(IInvocationOperation invocation, ITypeSymbol? filterType = null)
     {
         var method = invocation.TargetMethod;
-        if (method.Name is not (nameof(List<>.Find) or nameof(List<>.FindLast)) || !types.IsListType(method.ContainingType))
+        if (method.Name is not (nameof(Array.Find) or nameof(Array.FindLast))
+            || (method.ContainingType.SpecialType != SpecialType.System_Array && !types.IsListType(method.ContainingType)))
         {
             return null;
         }
 
-        var predicate = ReadConstantPredicate(GetArgument(invocation, 0));
+        var (source, match) = invocation.Instance is { } receiver
+            ? (receiver, GetArgument(invocation, 0))
+            : (GetArgument(invocation, 0), GetArgument(invocation, 1));
+        var predicate = ReadConstantPredicate(match);
         if (predicate == false)
         {
             return false;
         }
 
-        var source = invocation.Instance!;
         if (ReadPositionalInputs(source) is not { } elements)
         {
-            return ExposesCopiedElements(source);
+            return ExposesFlattenedValues(source, filterType);
         }
 
         if (predicate == true && elements.Count > 0)
         {
-            var position = method.Name == nameof(List<>.Find) ? 0 : elements.Count - 1;
-            return elements[position].ExposesCollection();
+            var position = method.Name == nameof(Array.Find) ? 0 : elements.Count - 1;
+            return elements[position].ExposesCollection(filterType);
         }
 
-        return elements.Any(element => element.ExposesCollection());
+        return elements.Any(element => element.ExposesCollection(filterType));
     }
 
     private bool ExposesEnumerableElement(IInvocationOperation invocation)
