@@ -43,7 +43,7 @@ dotnet add package PANiXiDA.Core.Domain
 - `Enumeration<TEnumeration>` base class for smart enum-style domain concepts.
 - Deterministic lookup behavior for enumeration values by identifier or name.
 - Source-generated enumeration lookups, value object methods, and identifier string representations.
-- Compiler diagnostics for entity and aggregate state and collection exposure.
+- Compiler diagnostics and code fixes for domain conventions.
 
 ## Namespaces
 
@@ -69,45 +69,22 @@ With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` and
 `ReferenceOutputAssembly="false"`. Add the same reference to
 `PANiXiDA.Core.Domain.Analyzers` for diagnostics.
 
-## Diagnostics
+## Domain conventions
 
-Reference the package directly in each project you want to analyze. It includes
-the `SourceGenerators`, `Analyzers`, `CodeFixes`, and `Shared` assemblies. The
-analyzers use category `PDomain`. They check entity and aggregate state
-(`PDOMAIN001`–`PDOMAIN006`), immutable value objects, enumerations, events and
-IDs (`PDOMAIN007`–`PDOMAIN010`), repository signatures and entity method inputs
-(`PDOMAIN011`–`PDOMAIN012`), value and ID declarations
-(`PDOMAIN013`–`PDOMAIN015`), and default ID creation (`PDOMAIN016`).
-Reference the package in application and infrastructure projects as well to
-check default ID creation outside Domain.
-
-The architecture diagnostics skip projects that expose a true `IsTestProject`
-or `IsTestingPlatformApplication` value to Roslyn via `CompilerVisibleProperty`.
-
-Fix All in Solution is available for these edits.
-
-- `PDOMAIN101`, `PDOMAIN201`, `PDOMAIN301` add required `partial` modifiers.
-- `PDOMAIN003` changes an auto-property's `private init` to `private set` when
-  the getter is public.
-- `PDOMAIN005` wraps direct returns of non-null `List<T>` references in
-  `AsReadOnly()` when the return type is a compatible read-only interface.
-- `PDOMAIN007`–`PDOMAIN010` mark eligible private fields `readonly` when
-  existing code can still compile and the change preserves field access.
-- `PDOMAIN013` and `PDOMAIN015` remove a private setter or init accessor from
-  eligible auto-properties when existing code can use a get-only property.
-
-`IRepository<TId, TAggregateRoot>` already enforces the identifier and aggregate
-constraints at compile time. The repository diagnostic checks the rest of the
-signature, including supported task and collection types and aggregate
-specifications. Event payloads can include recursively immutable values and
-standard immutable or frozen collections.
-
-To treat `PDomain` warnings as errors, add this to `.editorconfig`.
+Reference the package directly in each project you want to analyze. The domain
+analyzers check state and API conventions at compile time. They report
+architecture violations as warnings by default. To treat these diagnostics as
+errors, add this to `.editorconfig`.
 
 ```ini
 [*.cs]
 dotnet_analyzer_diagnostic.category-pdomain.severity = error
 ```
+
+Apply available fixes in the IDE or run `dotnet format analyzers` from the
+solution root. Use `dotnet format analyzers --verify-no-changes` to verify
+formatter changes and `dotnet build` to enforce diagnostics configured as
+errors.
 
 ## Strongly Typed Identifier
 
