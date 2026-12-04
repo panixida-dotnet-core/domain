@@ -118,21 +118,11 @@ internal sealed partial class DomainCollectionProtection
     }
 
     private bool ExposesInvocation(IInvocationOperation invocation) =>
-        ExposesKnownInvocation(invocation) ?? ExposesOpaqueInvocation(invocation);
+        ExposesArrayInvocation(invocation) ?? ExposesKnownInvocation(invocation) ?? ExposesOpaqueInvocation(invocation);
 
     private bool? ExposesKnownInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
-        if (IsArrayGetValue(method))
-        {
-            return ExposesArrayGetValue(invocation);
-        }
-
-        if (IsArrayClone(method))
-        {
-            return true;
-        }
-
         if (method.Name == nameof(Enumerable.AsEnumerable) && types.IsEnumerableElementPreserving(method))
         {
             return ExposesUnprotectedCollection(GetArgument(invocation, 0));

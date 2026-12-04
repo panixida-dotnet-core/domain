@@ -270,9 +270,6 @@ internal sealed partial class DomainCollectionProtection
             || method.Name == nameof(List<>.ToArray) && types.RetainsConstructorElements(method.ContainingType);
     }
 
-    private static bool IsArrayClone(IMethodSymbol method) =>
-        method.ContainingType.SpecialType == SpecialType.System_Array && method.Name == nameof(Array.Clone);
-
     private static IOperation GetCollectionCopySource(IInvocationOperation invocation)
     {
         return invocation.Instance ?? GetArgument(invocation, 0);

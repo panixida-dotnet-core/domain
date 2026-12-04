@@ -7,10 +7,26 @@ namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
 {
+    private bool? ExposesArrayInvocation(IInvocationOperation invocation, ITypeSymbol? filterType = null)
+    {
+        var method = invocation.TargetMethod;
+        if (IsArrayGetValue(method))
+        {
+            return ExposesArrayGetValue(invocation, filterType);
+        }
+
+        return IsArrayClone(method)
+            ? filterType is null || ReadTypeFilterMatch(invocation.Instance!, filterType) != false
+            : null;
+    }
+
     private static bool IsArrayGetValue(IMethodSymbol method) =>
         method.ContainingType.SpecialType == SpecialType.System_Array && method.Name == nameof(Array.GetValue);
 
-    private bool ExposesArrayGetValue(IInvocationOperation invocation, ITypeSymbol? filterType = null)
+    private static bool IsArrayClone(IMethodSymbol method) =>
+        method.ContainingType.SpecialType == SpecialType.System_Array && method.Name == nameof(Array.Clone);
+
+    private bool ExposesArrayGetValue(IInvocationOperation invocation, ITypeSymbol? filterType)
     {
         var receiver = invocation.Instance!;
         var indices = ReadArrayGetValueIndices(invocation);
