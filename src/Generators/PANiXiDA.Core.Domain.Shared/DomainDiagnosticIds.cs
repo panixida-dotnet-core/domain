@@ -4,6 +4,16 @@ internal static class DomainDiagnosticIds
 {
     internal const string WritableState = "PDOMAIN003";
     internal const string UnprotectedCollection = "PDOMAIN005";
+    internal const string ImmutableValueObject = "PDOMAIN007";
+    internal const string ImmutableEnumeration = "PDOMAIN008";
+    internal const string ImmutableDomainEvent = "PDOMAIN009";
+    internal const string ImmutableIdentifier = "PDOMAIN010";
+    internal const string RepositorySignature = "PDOMAIN011";
+    internal const string EntityParameter = "PDOMAIN012";
+    internal const string DomainValueProperty = "PDOMAIN013";
+    internal const string IdentifierConstructor = "PDOMAIN014";
+    internal const string IdentifierProperty = "PDOMAIN015";
+    internal const string DefaultIdentifier = "PDOMAIN016";
     internal const string EnumerationPartialRequired = "PDOMAIN101";
     internal const string ValueObjectPartialRequired = "PDOMAIN201";
     internal const string StronglyTypedIdPartialRequired = "PDOMAIN301";

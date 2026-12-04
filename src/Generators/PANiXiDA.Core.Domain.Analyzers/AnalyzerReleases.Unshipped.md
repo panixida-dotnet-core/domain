@@ -10,3 +10,13 @@ PDOMAIN003 | PDomain | Warning | Domain state must be encapsulated.
 PDOMAIN004 | PDomain | Warning | Public domain collections must use read-only types.
 PDOMAIN005 | PDomain | Warning | Exposed domain collections must be protected.
 PDOMAIN006 | PDomain | Warning | Aggregate roots cannot store aggregate roots.
+PDOMAIN007 | PDomain | Warning | Value object state must be immutable.
+PDOMAIN008 | PDomain | Warning | Enumeration state must be immutable.
+PDOMAIN009 | PDomain | Warning | Domain event state must be immutable.
+PDOMAIN010 | PDomain | Warning | Strongly typed ID state must be immutable.
+PDOMAIN011 | PDomain | Warning | Repository signatures must use domain types.
+PDOMAIN012 | PDomain | Warning | Entity and aggregate methods must accept domain types.
+PDOMAIN013 | PDomain | Warning | Value object and enumeration properties must be get-only.
+PDOMAIN014 | PDomain | Warning | Strongly typed ID constructors must be private.
+PDOMAIN015 | PDomain | Warning | Strongly typed ID properties must be get-only.
+PDOMAIN016 | PDomain | Warning | Do not create default strongly typed IDs.

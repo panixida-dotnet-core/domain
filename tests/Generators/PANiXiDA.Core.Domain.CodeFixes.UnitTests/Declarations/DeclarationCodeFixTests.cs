@@ -236,14 +236,15 @@ public sealed partial class DeclarationCodeFixTests
     }
 
     private static async Task<Solution> FixAllAsync(CodeFixProvider provider, Document document, CancellationToken cancellationToken,
-        FixAllScope scope = FixAllScope.Solution)
+        FixAllScope scope = FixAllScope.Solution, FixAllContext.DiagnosticProvider? diagnostics = null)
     {
+        diagnostics ??= new SolutionDiagnostics();
         var tree = await document.GetSyntaxTreeAsync(cancellationToken);
-        var diagnostic = (await AnalyzeAsync(document.Project, cancellationToken)).OrderBy(item => item.Location.SourceSpan.Start)
+        var diagnostic = (await diagnostics.GetDocumentDiagnosticsAsync(document, cancellationToken)).OrderBy(item => item.Location.SourceSpan.Start)
             .First(item => provider.FixableDiagnosticIds.Contains(item.Id) && item.Location.SourceTree == tree);
         var single = Assert.Single(await GetActionsAsync(provider, document, diagnostic, cancellationToken));
         var context = new FixAllContext(document, provider, scope, single.EquivalenceKey,
-            provider.FixableDiagnosticIds, new SolutionDiagnostics(), cancellationToken);
+            provider.FixableDiagnosticIds, diagnostics, cancellationToken);
         var fixAll = provider.GetFixAllProvider()!;
         Assert.Contains(scope, fixAll.GetSupportedFixAllScopes());
         var action = await fixAll.GetFixAsync(context);

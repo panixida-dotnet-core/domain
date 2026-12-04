@@ -43,7 +43,7 @@ dotnet add package PANiXiDA.Core.Domain
 - `Enumeration<TEnumeration>` base class for smart enum-style domain concepts.
 - Deterministic lookup behavior for enumeration values by identifier or name.
 - Source-generated enumeration lookups, value object methods, and identifier string representations.
-- Compiler diagnostics for entity and aggregate state and collection exposure.
+- Compiler diagnostics and code fixes for domain conventions.
 
 ## Namespaces
 
@@ -69,24 +69,22 @@ With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` and
 `ReferenceOutputAssembly="false"`. Add the same reference to
 `PANiXiDA.Core.Domain.Analyzers` for diagnostics.
 
-## Diagnostics
+## Domain conventions
 
-Reference the package directly in each project you want to analyze. It includes
-the `SourceGenerators`, `Analyzers`, `CodeFixes`, and `Shared` assemblies. The
-following fixes support Fix All in Solution.
-
-- `PDOMAIN101`, `PDOMAIN201`, `PDOMAIN301` add required `partial` modifiers.
-- `PDOMAIN003` changes an auto-property's `private init` to `private set` when
-  the getter is public.
-- `PDOMAIN005` wraps direct returns of non-null `List<T>` references in
-  `AsReadOnly()` when the return type is a compatible read-only interface.
-
-To treat `PDomain` warnings as errors, add this to `.editorconfig`.
+Reference the package directly in each project you want to analyze. The domain
+analyzers check state and API conventions at compile time. They report
+architecture violations as warnings by default. To treat these diagnostics as
+errors, add this to `.editorconfig`.
 
 ```ini
 [*.cs]
 dotnet_analyzer_diagnostic.category-pdomain.severity = error
 ```
+
+Apply available fixes in the IDE or run `dotnet format analyzers` from the
+solution root. Use `dotnet format analyzers --verify-no-changes` to verify
+formatter changes and `dotnet build` to enforce diagnostics configured as
+errors.
 
 ## Strongly Typed Identifier
 
@@ -95,8 +93,15 @@ Use `IStronglyTypedId` to distinguish domain identifiers from raw `Guid` values 
 ```csharp
 using PANiXiDA.Core.Domain.Identifiers;
 
-public readonly partial record struct CustomerId(Guid Value) : IStronglyTypedId
+public readonly partial record struct CustomerId : IStronglyTypedId
 {
+    private CustomerId(Guid value)
+    {
+        Value = value;
+    }
+
+    public Guid Value { get; }
+
     public static CustomerId New()
     {
         return new CustomerId(Guid.CreateVersion7());
@@ -161,7 +166,20 @@ using PANiXiDA.Core.Domain.DomainEvents;
 using PANiXiDA.Core.Domain.Identifiers;
 using PANiXiDA.Core.Domain.ValueObjects;
 
-public readonly record struct OrderId(Guid Value) : IStronglyTypedId;
+public readonly partial record struct OrderId : IStronglyTypedId
+{
+    private OrderId(Guid value)
+    {
+        Value = value;
+    }
+
+    public Guid Value { get; }
+
+    public static OrderId New()
+    {
+        return new OrderId(Guid.CreateVersion7());
+    }
+}
 
 public sealed class Order : AggregateRoot<OrderId>
 {
@@ -203,7 +221,7 @@ public sealed record OrderStarted(OrderId OrderId) : DomainEvent;
 Domain events are stored inside the aggregate root until the application layer reads and clears them.
 
 ```csharp
-Order order = new(new OrderId(Guid.CreateVersion7()));
+Order order = new(OrderId.New());
 order.Start();
 
 IReadOnlyCollection<DomainEvent> domainEvents = order.GetDomainEvents();
