@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="FluentAssertions" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+        <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+        <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
+        <PackageReference Include="xunit.v3" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/PANiXiDA.Core.Domain/PANiXiDA.Core.Domain.csproj" />
+        <ProjectReference Include="../../../src/Generators/PANiXiDA.Core.Domain.Shared/PANiXiDA.Core.Domain.Shared.csproj" OutputItemType="Analyzer" />
+        <ProjectReference Include="../../../src/Generators/PANiXiDA.Core.Domain.SourceGenerators/PANiXiDA.Core.Domain.SourceGenerators.csproj" OutputItemType="Analyzer" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Using Include="FluentAssertions" />
+        <Using Include="Xunit" />
+    </ItemGroup>
+</Project>

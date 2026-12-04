@@ -22,7 +22,7 @@ dotnet add package PANiXiDA.Core.Domain
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="PANiXiDA.Core.Domain" Version="4.0.*" />
+  <PackageReference Include="PANiXiDA.Core.Domain" Version="5.0.*" />
 </ItemGroup>
 ```
 
@@ -43,6 +43,7 @@ dotnet add package PANiXiDA.Core.Domain
 - `Enumeration<TEnumeration>` base class for smart enum-style domain concepts.
 - Deterministic lookup behavior for enumeration values by identifier or name.
 - Source-generated enumeration lookups, value object methods, and identifier string representations.
+- Compiler diagnostics for entity and aggregate state and collection exposure.
 
 ## Namespaces
 
@@ -63,8 +64,29 @@ project declaring generated types. Declare the type and any containing types as
 `partial`; file-local types are not supported. Constructors, factories, and
 validation are written manually.
 
-With project references, also reference the generator project as an analyzer with
-`OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` and
+`PANiXiDA.Core.Domain.Shared` as analyzers with `OutputItemType="Analyzer"` and
+`ReferenceOutputAssembly="false"`. Add the same reference to
+`PANiXiDA.Core.Domain.Analyzers` for diagnostics.
+
+## Diagnostics
+
+Reference the package directly in each project you want to analyze. It includes
+the `SourceGenerators`, `Analyzers`, `CodeFixes`, and `Shared` assemblies. The
+following fixes support Fix All in Solution.
+
+- `PDOMAIN101`, `PDOMAIN201`, `PDOMAIN301` add required `partial` modifiers.
+- `PDOMAIN003` changes an auto-property's `private init` to `private set` when
+  the getter is public.
+- `PDOMAIN005` wraps direct returns of non-null `List<T>` references in
+  `AsReadOnly()` when the return type is a compatible read-only interface.
+
+To treat `PDomain` warnings as errors, add this to `.editorconfig`.
+
+```ini
+[*.cs]
+dotnet_analyzer_diagnostic.category-pdomain.severity = error
+```
 
 ## Strongly Typed Identifier
 
@@ -93,14 +115,34 @@ The `IEntity` contract is intentionally non-generic and does not expose identifi
 
 ```csharp
 using PANiXiDA.Core.Domain.Entities;
+using PANiXiDA.Core.Domain.ValueObjects;
 
-public sealed class Customer(CustomerId id) : Entity<CustomerId>(id)
+public sealed partial class CustomerName : ValueObject
 {
-    public string Name { get; private set; } = string.Empty;
-
-    public void Rename(string name)
+    public CustomerName(string value)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        Value = value;
+    }
+
+    public string Value { get; }
+}
+
+public sealed class Customer : Entity<CustomerId>
+{
+    public Customer(CustomerId id, CustomerName name)
+        : base(id)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+
+        Name = name;
+    }
+
+    public CustomerName Name { get; private set; }
+
+    public void Rename(CustomerName name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
 
         Name = name;
     }
@@ -117,12 +159,20 @@ The `IAggregateRoot` contract is intentionally non-generic and does not expose i
 using PANiXiDA.Core.Domain.AggregateRoots;
 using PANiXiDA.Core.Domain.DomainEvents;
 using PANiXiDA.Core.Domain.Identifiers;
+using PANiXiDA.Core.Domain.ValueObjects;
 
 public readonly record struct OrderId(Guid Value) : IStronglyTypedId;
 
-public sealed class Order(OrderId id) : AggregateRoot<OrderId>(id)
+public sealed class Order : AggregateRoot<OrderId>
 {
-    public bool IsStarted { get; private set; }
+    private OrderStartState _startState = new(false);
+
+    public Order(OrderId id)
+        : base(id)
+    {
+    }
+
+    public bool IsStarted => _startState.Value;
 
     public void Start()
     {
@@ -131,10 +181,20 @@ public sealed class Order(OrderId id) : AggregateRoot<OrderId>(id)
             return;
         }
 
-        IsStarted = true;
+        _startState = new OrderStartState(true);
 
         AddDomainEvent(new OrderStarted(Id));
     }
+}
+
+public sealed partial class OrderStartState : ValueObject
+{
+    public OrderStartState(bool value)
+    {
+        Value = value;
+    }
+
+    public bool Value { get; }
 }
 
 public sealed record OrderStarted(OrderId OrderId) : DomainEvent;
@@ -143,7 +203,7 @@ public sealed record OrderStarted(OrderId OrderId) : DomainEvent;
 Domain events are stored inside the aggregate root until the application layer reads and clears them.
 
 ```csharp
-Order order = new(Guid.NewGuid());
+Order order = new(new OrderId(Guid.CreateVersion7()));
 order.Start();
 
 IReadOnlyCollection<DomainEvent> domainEvents = order.GetDomainEvents();
@@ -285,10 +345,10 @@ dotnet restore
 
 ### Format
 
-Build the source generator before formatting to resolve generated members.
+Build the solution before formatting so generated members are available.
 
 ```bash
-dotnet build src/PANiXiDA.Core.Domain.Generators/PANiXiDA.Core.Domain.Generators.csproj --no-restore
+dotnet build --no-restore
 dotnet format
 ```
 
@@ -304,10 +364,17 @@ dotnet build --configuration Release
 dotnet test --configuration Release
 ```
 
+The source generator tests share a project with folders for enumerations,
+strongly typed IDs, and value objects. The analyzer, code fix, and runtime suites
+have their own projects.
+
 ### Test with Coverage
 
+To collect coverage for one suite, run its project directly. CI collects and
+combines reports from all suites.
+
 ```bash
-dotnet test --configuration Release --coverage --coverage-output-format xml --coverage-output coverage.xml --results-directory TestResults
+dotnet test --project tests/Generators/PANiXiDA.Core.Domain.Analyzers.UnitTests --configuration Release --coverage --coverage-output-format xml --coverage-output coverage.xml --results-directory TestResults
 ```
 
 ### Pack
@@ -324,12 +391,23 @@ Quality Gate succeeds.
 
 ## Repository Layout
 
+`PANiXiDA.Core.Domain.Shared` provides declaration checks and diagnostic
+definitions to `Analyzers` and `SourceGenerators`.
+
 ```text
 .
 |-- src/
-|   |-- PANiXiDA.Core.Domain.Generators/
+|   |-- Generators/
+|   |   |-- PANiXiDA.Core.Domain.Analyzers/
+|   |   |-- PANiXiDA.Core.Domain.CodeFixes/
+|   |   |-- PANiXiDA.Core.Domain.Shared/
+|   |   `-- PANiXiDA.Core.Domain.SourceGenerators/
 |   `-- PANiXiDA.Core.Domain/
 |-- tests/
+|   |-- Generators/
+|   |   |-- PANiXiDA.Core.Domain.Analyzers.UnitTests/
+|   |   |-- PANiXiDA.Core.Domain.CodeFixes.UnitTests/
+|   |   `-- PANiXiDA.Core.Domain.SourceGenerators.UnitTests/
 |   `-- PANiXiDA.Core.Domain.UnitTests/
 |-- Directory.Build.props
 |-- Directory.Build.targets
