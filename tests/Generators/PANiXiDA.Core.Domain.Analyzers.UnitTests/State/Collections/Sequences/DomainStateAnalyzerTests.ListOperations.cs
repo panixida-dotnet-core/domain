@@ -54,4 +54,16 @@ public sealed partial class DomainStateAnalyzerTests
     {
         return CheckReturnedCollectionAsync(member, reports);
     }
+
+    [Theory(DisplayName = "Array.ConvertAll tracks the static array source and converter arguments")]
+    [InlineData("public object Get() => Array.ConvertAll(new object[] { _items }, value => value).ToImmutableArray();", true)]
+    [InlineData("public object Get() => Array.ConvertAll(converter: (object _) => (object)_items, array: new object[] { 1 }).ToImmutableArray();", true)]
+    [InlineData("public object Get() => Array.ConvertAll(new object[] { _items }, _ => (object)1).ToImmutableArray();", false)]
+    [InlineData("public object Get() => Array.ConvertAll(new object[] { _items, 1 }, value => value)[1];", false)]
+    [InlineData("public object Get() => Array.ConvertAll(new object[] { 1, _items }, value => value)[1];", true)]
+    [InlineData("public object Get(object[] source) => Array.ConvertAll(source, _ => (object)_items)[0];", true)]
+    public Task Analyze_Should_FollowArrayConverters(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
 }

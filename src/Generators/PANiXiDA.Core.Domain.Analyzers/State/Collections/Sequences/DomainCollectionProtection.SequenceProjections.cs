@@ -32,8 +32,8 @@ internal sealed partial class DomainCollectionProtection
     }
 
     private static (IOperation Source, IOperation Projection) ReadProjectionArguments(IInvocationOperation invocation) =>
-        invocation.TargetMethod.Name == nameof(List<>.ConvertAll)
-            ? (invocation.Instance!, GetArgument(invocation, 0))
+        invocation.TargetMethod.Name == nameof(List<>.ConvertAll) && invocation.Instance is { } receiver
+            ? (receiver, GetArgument(invocation, 0))
             : (GetArgument(invocation, 0), GetArgument(invocation, 1));
 
     private bool ExposesFlattenedProjection(IInvocationOperation invocation, ProjectionSelector? collectionSelector,
@@ -87,11 +87,11 @@ internal sealed partial class DomainCollectionProtection
         return inputs?.Any(exposes) ?? exposes(CreateProjectionInput(source));
     }
 
-    private List<IOperation>? ReadProjectionElements(IInvocationOperation invocation)
-    {
-        var inputs = ReadProjectionInputs(invocation, requireExact: true);
-        return inputs is null || inputs.Any(RequiresAdditionalBinding) ? null : [.. inputs.Select(input => input.Value!)];
-    }
+    private List<IOperation>? ReadProjectionElements(IInvocationOperation invocation) =>
+        ReadUnboundElements(ReadProjectionInputs(invocation, requireExact: true));
+
+    private List<IOperation>? ReadUnboundElements(List<ProjectionInput>? inputs) =>
+        inputs is null || inputs.Any(RequiresAdditionalBinding) ? null : [.. inputs.Select(input => input.Value!)];
 
     private List<ProjectionInput>? ReadProjectionInputs(IInvocationOperation invocation, bool requireExact)
     {

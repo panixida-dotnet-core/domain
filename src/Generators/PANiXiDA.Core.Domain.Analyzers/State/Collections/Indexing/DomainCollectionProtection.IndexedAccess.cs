@@ -111,17 +111,23 @@ internal sealed partial class DomainCollectionProtection
                 : SelectIndexedElements(literal.Elements, indices[0]).Any(ExposesValue);
         }
 
-        if (source is IInvocationOperation invocation && IsCollectionCopy(invocation.TargetMethod))
+        if (source is IInvocationOperation invocation
+            && (IsCollectionCopy(invocation.TargetMethod) || (array is not null && types.IsSequenceProjection(invocation.TargetMethod))))
         {
-            return ReadPositionalInputs(invocation) is { } elements
-                ? SelectIndexedElements(elements, indices[0]).Any(element => element.ExposesCollection(filterType))
-                : ExposesIndexedValueType(access, filterType) || ExposesFlattenedValues(GetCollectionCopySource(invocation), filterType);
+            return ExposesArrayInvocationElement(invocation, access, indices[0], filterType);
         }
 
         return ExposesIndexedValueType(access, filterType)
             || (access is IInvocationOperation && array is not null && ExposesOpaqueProjection(source, array.ElementType, filterType));
 
         bool ExposesValue(IOperation value) => ExposesIndexedValue(value, filterType);
+    }
+
+    private bool ExposesArrayInvocationElement(IInvocationOperation invocation, IOperation access, IOperation index, ITypeSymbol? filterType)
+    {
+        return ReadPositionalInputs(invocation) is { } elements
+            ? SelectIndexedElements(elements, index).Any(element => element.ExposesCollection(filterType))
+            : ExposesIndexedValueType(access, filterType) || ExposesFlattenedValues(invocation, filterType);
     }
 
     private bool ExposesIndexedValueType(IOperation access, ITypeSymbol? filterType) => HasUnprotectedType(access.Type)

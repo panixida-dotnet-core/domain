@@ -48,6 +48,8 @@ public sealed partial class DomainStateAnalyzerTests
     [InlineData("return new object[] { _items.AsReadOnly() }.GetValue(0);", false)]
     [InlineData("return candidates.GetValue(0);", true)]
     [InlineData("return unknown.GetValue(0);", false)]
+    [InlineData("return create().GetValue(0);", false)]
+    [InlineData("return Array.Empty<object>().GetValue(0);", false)]
     [InlineData("return new object[] { new object[] { _items }.GetValue(0)! }.OfType<int>().ToImmutableArray();", false)]
     [InlineData("return new object[] { new object[] { _items }.GetValue(0)! }.OfType<List<Id>>().ToImmutableArray();", true)]
     [InlineData("var values = new object[] { _items, 1 }; _ = values.GetValue(0); return values.GetValue(1);", false)]
@@ -55,7 +57,7 @@ public sealed partial class DomainStateAnalyzerTests
     public Task Analyze_Should_FollowArrayGetValue(string body, bool reports)
     {
         return CheckReturnedCollectionAsync($$"""
-            public object? Get(int[] indices, List<Id>[] candidates, Array unknown) { {{body}} }
+            public object? Get(int[] indices, List<Id>[] candidates, Array unknown, Func<Array> create) { {{body}} }
             """, reports);
     }
 

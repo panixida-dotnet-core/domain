@@ -183,7 +183,7 @@ internal sealed partial class DomainStateTypes
     {
         return method.Name switch
         {
-            nameof(List<>.ConvertAll) => IsListType(method.ContainingType),
+            nameof(List<>.ConvertAll) => method.ContainingType.SpecialType == SpecialType.System_Array || IsListType(method.ContainingType),
             nameof(Enumerable.Select) or nameof(Enumerable.SelectMany) =>
                 Matches(method.ContainingType, enumerableMethods) || Matches(method.ContainingType, immutableArrayMethods),
             _ => false

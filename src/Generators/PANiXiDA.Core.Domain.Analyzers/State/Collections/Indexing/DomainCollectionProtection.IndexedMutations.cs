@@ -62,11 +62,13 @@ internal sealed partial class DomainCollectionProtection
         yield return (element, this);
     }
 
-    private ProjectionInput CarryPredicateMutations(ProjectionSelector selector, ProjectionInput input)
+    private ProjectionInput CarrySelectorMutations(ProjectionSelector selector, ProjectionInput input, bool filterFalseResults)
     {
         var projected = BindProjection(selector, input);
-        var retained = projected.ReadProjectionValues(selector)
-            .Where(value => ReadBoundConstant(value, projected.ReadProjectionConstant) is not { Value: false });
+        var outcomes = projected.ReadProjectionValues(selector);
+        var retained = filterFalseResults
+            ? outcomes.Where(value => ReadBoundConstant(value, projected.ReadProjectionConstant) is not { Value: false })
+            : outcomes;
         return projected.CarryIndexedMutations(selector, selector.Operation.Symbol.Parameters[0], input, retained);
     }
 

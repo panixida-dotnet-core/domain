@@ -3,6 +3,8 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
+using PANiXiDA.Core.Domain.Analyzers.State.Types;
+
 namespace PANiXiDA.Core.Domain.Analyzers.State.Collections;
 
 internal sealed partial class DomainCollectionProtection
@@ -118,7 +120,7 @@ internal sealed partial class DomainCollectionProtection
 
         var retained = FilterInputs(inputs, requireExact, Match);
         return selector is not null && retained is not null
-            ? [.. retained.Select(input => CarryPredicateMutations(selector, input))] : retained;
+            ? [.. retained.Select(input => CarrySelectorMutations(selector, input, filterFalseResults: true))] : retained;
 
         bool? Match(ProjectionInput input) => selector is null ? null
             : BindProjection(selector, input).ReadPredicate(selector);
@@ -172,6 +174,15 @@ internal sealed partial class DomainCollectionProtection
             return inputs;
         }
 
+        var retained = ReadDistinctInputs(invocation, source, requireExact);
+        return retained is not null && name == CollectionMethodNames.DistinctBy
+            && ReadProjectionSelector(GetArgument(invocation, 1)) is { } selector
+            ? [.. retained.Select(input => CarrySelectorMutations(selector, input, filterFalseResults: false))]
+            : retained;
+    }
+
+    private List<ProjectionInput>? ReadDistinctInputs(IInvocationOperation invocation, IOperation source, bool requireExact)
+    {
         var exact = ReadSequenceInputs(source, requireExact: true);
         if (exact is { Count: <= 1 })
         {

@@ -29,20 +29,8 @@ internal sealed partial class DomainCollectionProtection
         return elements;
     }
 
-    private List<IOperation>? ReadDistinctElements(IInvocationOperation invocation)
-    {
-        if (ReadListElements(GetArgument(invocation, 0)) is not { } elements)
-        {
-            return null;
-        }
-
-        if (elements.Count <= 1)
-        {
-            return elements;
-        }
-
-        return HasConstantDistinctKey(invocation) ? [elements[0]] : null;
-    }
+    private List<IOperation>? ReadDistinctElements(IInvocationOperation invocation) =>
+        ReadUnboundElements(ReadPreservedInputs(invocation, requireExact: true));
 
     private bool HasConstantDistinctKey(IInvocationOperation invocation)
     {
