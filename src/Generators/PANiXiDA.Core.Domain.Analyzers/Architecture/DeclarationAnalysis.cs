@@ -15,7 +15,7 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
     internal void Analyze(SymbolAnalysisContext context)
     {
         var type = (INamedTypeSymbol)context.Symbol;
-        var location = type.Locations.FirstOrDefault(DomainArchitectureAnalyzer.IsAuthorSource);
+        var location = GetAuthorLocation(type);
         if (location is null)
         {
             return;
@@ -41,8 +41,20 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
         }
     }
 
-    internal static Location LocationFor(ISymbol member, Location fallback) =>
-        member.Locations.FirstOrDefault(DomainArchitectureAnalyzer.IsAuthorSource) ?? fallback;
+    internal static Location LocationFor(ISymbol member, Location fallback) => GetAuthorLocation(member) ?? fallback;
+
+    internal static Location? GetAuthorLocation(ISymbol member)
+    {
+        foreach (var location in member.Locations)
+        {
+            if (DomainArchitectureAnalyzer.IsAuthorSource(location))
+            {
+                return location;
+            }
+        }
+
+        return null;
+    }
 
     private void AnalyzeValues(SymbolAnalysisContext context, INamedTypeSymbol type, Location location,
         bool isIdentifier, bool isValueObject, bool isEnumeration, bool isEvent)

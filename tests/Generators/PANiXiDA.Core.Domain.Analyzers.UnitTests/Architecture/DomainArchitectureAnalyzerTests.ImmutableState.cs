@@ -43,6 +43,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
     [InlineData("object", false)]
     [InlineData("Open", false)]
     [InlineData("Cycle", true)]
+    [InlineData("Stable<string>", true)]
+    [InlineData("Wrapped<int>", true)]
     [InlineData("Node<Node<int>>", true)]
     [InlineData("Node<ImmutableArray<Node<int>>>", true)]
     [InlineData("Expanding<int>", false)]
@@ -54,6 +56,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
             public sealed class Editable { private int _mutable; }
             public class Open;
             public sealed class Cycle { public Cycle? Next { get; init; } }
+            public sealed class Stable<T> { public Stable<int>? Next { get; init; } }
+            public sealed class Wrapped<T> { public Wrapped<List<int>>? Next { get; init; } }
             public sealed class Node<T> { private readonly T _value; }
             public sealed class Expanding<T> { private readonly Expanding<List<T>>? _nested; }
             """;
@@ -144,5 +148,10 @@ public sealed partial class DomainArchitectureAnalyzerTests
         var diagnostics = await AnalyzeAsync(CreateCompilation(Imports + "\n" + source));
 
         Assert.Equal(["PDOMAIN007", "PDOMAIN010"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
+    }
+    [Fact(DisplayName = "Open generic state must itself establish an immutable payload")]
+    public async Task ImmutableState_Should_ReportOpenPayloadType_When_ItHasNoImmutableContract()
+    {
+        await CheckRuleAsync("public sealed record Sample<T>(T Value) : DomainEvent;", "PDOMAIN009", reports: true);
     }
 }

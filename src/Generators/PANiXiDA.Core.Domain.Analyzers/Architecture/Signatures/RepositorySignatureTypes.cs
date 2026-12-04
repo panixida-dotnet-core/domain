@@ -15,9 +15,9 @@ internal sealed class RepositorySignatureTypes(Compilation compilation, Architec
             .Select(compilation.GetTypeByMetadataName).OfType<ISymbol>(), SymbolEqualityComparer.Default);
 
     internal bool IsAllowed(ITypeSymbol type) =>
-        IsAllowed(type, new Dictionary<ISymbol, ITypeSymbol>(SymbolEqualityComparer.Default));
+        IsAllowed(type, new ConstructedTypePath(), new HashSet<ISymbol>(SymbolEqualityComparer.Default));
 
-    private bool IsAllowed(ITypeSymbol type, Dictionary<ISymbol, ITypeSymbol> ancestors)
+    private bool IsAllowed(ITypeSymbol type, ConstructedTypePath path, HashSet<ISymbol> visited)
     {
         type = ArchitectureTypes.UnwrapNullable(type);
 
@@ -36,12 +36,12 @@ internal sealed class RepositorySignatureTypes(Compilation compilation, Architec
         switch (type)
         {
             case IArrayTypeSymbol array:
-                return IsAllowed(array.ElementType, ancestors);
+                return IsAllowed(array.ElementType, path, visited);
             case IPointerTypeSymbol pointer:
-                return IsAllowed(pointer.PointedAtType, ancestors);
+                return IsAllowed(pointer.PointedAtType, path, visited);
             case INamedTypeSymbol named when ArchitectureTypes.Matches(named, genericTask)
                 || ArchitectureTypes.Matches(named, genericValueTask):
-                return IsAllowed(named.TypeArguments[0], ancestors);
+                return IsAllowed(named.TypeArguments[0], path, visited);
         }
 
         var elements = types.GetCollectionElements(type, includeAsync: true).ToArray();
@@ -50,24 +50,18 @@ internal sealed class RepositorySignatureTypes(Compilation compilation, Architec
             return false;
         }
 
-        var definition = type.OriginalDefinition;
-        ancestors.TryGetValue(definition, out var ancestor);
-        if (ancestor is not null && !ArchitectureTypes.ContainsArgument(ancestor, type))
+        if (!visited.Add(type))
         {
-            return SymbolEqualityComparer.Default.Equals(ancestor, type);
+            return true;
         }
 
-        ancestors[definition] = type;
-        var allowed = elements.All(element => IsAllowed(element, ancestors));
-        if (ancestor is null)
+        if (!path.TryEnter(type))
         {
-            ancestors.Remove(definition);
-        }
-        else
-        {
-            ancestors[definition] = ancestor;
+            return false;
         }
 
+        var allowed = elements.All(element => IsAllowed(element, path, visited));
+        path.Leave();
         return allowed;
     }
 }

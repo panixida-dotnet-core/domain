@@ -11,6 +11,7 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Identifiers;
 internal sealed class DefaultIdentifierAnalysis(Compilation compilation, ArchitectureTypes types)
 {
     private const string ActivatorMetadataName = "System.Activator";
+    private const string ActivatorArgumentsParameterName = "args";
     private const string QueryableMetadataName = "System.Linq.Queryable";
     private const string FallbackParameterName = "defaultValue";
 
@@ -30,12 +31,10 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
         var cancellationToken = context.CancellationToken;
         var type = context.Node switch
         {
-            BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } }
-                or LiteralExpressionSyntax or DefaultExpressionSyntax => model.GetTypeInfo(context.Node, cancellationToken).Type,
+            BaseObjectCreationExpressionSyntax { ArgumentList.Arguments.Count: > 0 } => null,
             ArrayCreationExpressionSyntax => GetUninitializedArrayElement(model.GetOperation(context.Node, cancellationToken)),
-            InvocationExpressionSyntax when model.GetOperation(context.Node, cancellationToken) is IInvocationOperation invocation
-                => GetDefaultInvocationType(invocation),
-            _ => null
+            InvocationExpressionSyntax => GetDefaultInvocationType(model.GetOperation(context.Node, cancellationToken)),
+            _ => model.GetTypeInfo(context.Node, cancellationToken).Type
         };
 
         if (type is not null && types.IsIdentifier(type))
@@ -50,8 +49,13 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
                 ? array.ElementType
                 : null;
 
-    private ITypeSymbol? GetDefaultInvocationType(IInvocationOperation invocation)
+    private ITypeSymbol? GetDefaultInvocationType(IOperation? operation)
     {
+        if (operation is not IInvocationOperation invocation)
+        {
+            return null;
+        }
+
         var method = invocation.TargetMethod;
         var owner = method.ContainingType;
 
@@ -74,7 +78,41 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
             return null;
         }
 
-        return method.TypeArguments.FirstOrDefault() ?? invocation.Arguments
-            .Select(argument => argument.Value).OfType<ITypeOfOperation>().FirstOrDefault()?.TypeOperand;
+        return GetParameterlessActivationType(invocation);
+    }
+
+    private static ITypeSymbol? GetParameterlessActivationType(IInvocationOperation invocation)
+    {
+        if (!invocation.TargetMethod.TypeArguments.IsEmpty)
+        {
+            return invocation.TargetMethod.TypeArguments[0];
+        }
+
+        var type = invocation.Arguments.First(argument => argument.Parameter!.Ordinal == 0).Value as ITypeOfOperation;
+        if (type is null)
+        {
+            return null;
+        }
+
+        var arguments = invocation.Arguments.FirstOrDefault(argument =>
+            argument.Parameter!.Name == ActivatorArgumentsParameterName);
+        return arguments is null || IsEmptyArgumentList(arguments.Value) ? type.TypeOperand : null;
+    }
+
+    private static bool IsEmptyArgumentList(IOperation operation)
+    {
+        while (operation is IConversionOperation conversion)
+        {
+            operation = conversion.Operand;
+        }
+
+        return operation switch
+        {
+            { ConstantValue: { HasValue: true, Value: null } } => true,
+            IArrayCreationOperation array => array.DimensionSizes.Any(size => size.ConstantValue is { HasValue: true, Value: 0 }),
+            ICollectionExpressionOperation { Elements.IsEmpty: true } => true,
+            IInvocationOperation { TargetMethod: { Name: nameof(Array.Empty), ContainingType.SpecialType: SpecialType.System_Array } } => true,
+            _ => false
+        };
     }
 }

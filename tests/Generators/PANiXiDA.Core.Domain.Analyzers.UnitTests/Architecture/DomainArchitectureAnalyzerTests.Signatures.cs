@@ -57,6 +57,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
     [InlineData("T GetAll<T>() where T : IAsyncEnumerable<Id>;", false)]
     [InlineData("T GetAll<T>() where T : IAsyncEnumerable<Guid>;", true)]
     [InlineData("Circular GetAll();", false)]
+    [InlineData("Stable<string> GetAll();", false)]
+    [InlineData("Wrapped<int> GetAll();", false)]
     [InlineData("Expanding<Id> GetAll();", true)]
     [InlineData("T GetAll<T>() where T : class;", true)]
     [InlineData("Task A(); ValueTask B();", false)]
@@ -83,6 +85,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
             }
             public sealed class CustomSpecification : ISpecification<Root>;
             public interface Circular : IEnumerable<Circular>;
+            public interface Stable<T> : IEnumerable<Stable<int>>;
+            public interface Wrapped<T> : IEnumerable<Wrapped<List<int>>>;
             public interface Expanding<T> : IEnumerable<Expanding<List<T>>>;
 
             namespace PANiXiDA.Core.SpecificationPattern.Abstractions
@@ -121,6 +125,16 @@ public sealed partial class DomainArchitectureAnalyzerTests
     {
         var active = Imports + "\n" + Identifier + "\npublic sealed partial class Model : Entity<Id> { private Model(Id id) : base(id) { } }";
         var excluded = CSharpSyntaxTree.ParseText("public sealed partial class Model { public void Migrated(int value) { } }",
+            path: "Migrations/Legacy.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CreateCompilation(active).AddSyntaxTrees(excluded);
+
+        Assert.Empty(await AnalyzeAsync(compilation));
+    }
+    [Fact(DisplayName = "Migrated members on a partial repository are excluded")]
+    public async Task RepositorySignatures_Should_SkipExcludedDeclarations_When_RepositoryIsPartial()
+    {
+        var active = Imports + "\n" + Identifier + "\n" + DomainTypes + "\npublic partial interface IRoots : IRepository<Id, Root>;";
+        var excluded = CSharpSyntaxTree.ParseText("public partial interface IRoots { public int Migrated(); }",
             path: "Migrations/Legacy.cs", cancellationToken: TestContext.Current.CancellationToken);
         var compilation = CreateCompilation(active).AddSyntaxTrees(excluded);
 

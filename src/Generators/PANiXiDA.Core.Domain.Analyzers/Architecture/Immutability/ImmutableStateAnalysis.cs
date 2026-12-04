@@ -21,7 +21,7 @@ internal sealed class ImmutableStateAnalysis(
         ImmutableDictionary<string, string?>.Empty.Add(ArchitectureDiagnosticProperties.ReadonlyField, null);
 
     private readonly HashSet<ISymbol> visited = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<ISymbol, ITypeSymbol> active = new(SymbolEqualityComparer.Default);
+    private readonly ConstructedTypePath path = new();
 
     internal static void ReportViolations(SymbolAnalysisContext context, INamedTypeSymbol type,
         Location root, DiagnosticDescriptor rule, ArchitectureTypes types, ImmutableScalars scalars)
@@ -39,25 +39,14 @@ internal sealed class ImmutableStateAnalysis(
             return;
         }
 
-        var definition = type.OriginalDefinition;
-        active.TryGetValue(definition, out var ancestor);
-        if (ancestor is not null && !ArchitectureTypes.ContainsArgument(ancestor, type))
+        if (!path.TryEnter(type))
         {
             Report(member, ExpandingTypeMessage, member, type);
             return;
         }
 
-        active[definition] = type;
         VisitType(type, member);
-
-        if (ancestor is null)
-        {
-            active.Remove(definition);
-        }
-        else
-        {
-            active[definition] = ancestor;
-        }
+        path.Leave();
     }
 
     private void VisitType(ITypeSymbol type, ISymbol member)
@@ -79,7 +68,7 @@ internal sealed class ImmutableStateAnalysis(
         }
         else
         {
-            for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+            for (var current = type; current is not null; current = current.BaseType)
             {
                 CheckMembers(current);
             }

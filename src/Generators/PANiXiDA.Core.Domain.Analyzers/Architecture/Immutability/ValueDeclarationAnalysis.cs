@@ -8,7 +8,7 @@ internal static class ValueDeclarationAnalysis
     internal static void CheckValueProperties(SymbolAnalysisContext context, INamedTypeSymbol type, Location root)
     {
         var properties = new List<IPropertySymbol>();
-        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        for (var current = type; current is not null; current = current.BaseType)
         {
             foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
             {
@@ -40,7 +40,7 @@ internal static class ValueDeclarationAnalysis
             }
         }
 
-        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(property => !property.IsStatic))
+        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(property => !property.IsStatic && !property.IsImplicitlyDeclared))
         {
             CheckProperty(context, property, root, ArchitectureRules.IdentifierProperty);
         }

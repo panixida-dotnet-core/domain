@@ -1,6 +1,8 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
 
 using PANiXiDA.Core.Domain.Analyzers.Architecture;
 using PANiXiDA.Core.Domain.CodeFixes.Architecture;
@@ -82,11 +84,15 @@ public sealed partial class DeclarationCodeFixTests
     [InlineData("public int Value { get; private set; }", "public void Set() => ((dynamic)this).Value = 1;")]
     [InlineData("public int Value { get => 0; private set { } }", "")]
     [InlineData("public int Value { get; [System.Obsolete] private init; }", "")]
+    [InlineData("[System.Obsolete] public int Value { get; private init; }", "")]
+    [InlineData("public partial int Value { get; private set; } public partial int Value { get; private set => field = value; }", "")]
+    [InlineData("private int Value => 0;", "")]
     [InlineData("private int Value { get; }", "")]
     public async Task GetterFix_Should_SkipUnsafeAccessorChanges_When_PropertiesAreDeclared(string property, string member)
     {
         using var workspace = new AdhocWorkspace();
-        var source = ValueSource.Replace("public int Value { get; private init; }", property + member, StringComparison.Ordinal);
+        var source = ValueSource.Replace("public int Value { get; private init; }", property + member, StringComparison.Ordinal)
+            .Replace("public sealed class Name", "public sealed partial class Name", StringComparison.Ordinal);
         var document = CreateProject(workspace, "Model").AddDocument("Model.cs", source);
         var token = TestContext.Current.CancellationToken;
         var diagnostic = Assert.Single(await ArchitectureDiagnostics.AnalyzeProjectAsync(document.Project, token),
@@ -128,13 +134,17 @@ public sealed partial class DeclarationCodeFixTests
         Assert.Single(await GetActionsAsync(new ReadonlyFieldCodeFixProvider(), document, diagnostic, token));
     }
 
-    [Fact(DisplayName = "Generated method errors in a design-time compilation do not hide an independent edit")]
-    public async Task GetterFix_Should_AllowSafeEdit_When_OriginalCompilerErrorsStayUnchanged()
+    [Theory(DisplayName = "Existing compiler errors do not hide an independent get-only property edit")]
+    [InlineData(OutputKind.DynamicallyLinkedLibrary)]
+    [InlineData(OutputKind.ConsoleApplication)]
+    public async Task GetterFix_Should_AllowSafeEdit_When_OriginalCompilerErrorsStayUnchanged(OutputKind outputKind)
     {
         using var workspace = new AdhocWorkspace();
         var source = ValueSource.Replace("protected override IEnumerable<object?> GetEqualityComponents() => [Value];",
             "", StringComparison.Ordinal);
-        var document = CreateProject(workspace, "Model").AddDocument("Model.cs", source);
+        var project = CreateProject(workspace, "Model").WithCompilationOptions(
+            new CSharpCompilationOptions(outputKind, nullableContextOptions: NullableContextOptions.Enable));
+        var document = project.AddDocument("Model.cs", source);
         var token = TestContext.Current.CancellationToken;
         var diagnostic = Assert.Single(await ArchitectureDiagnostics.AnalyzeProjectAsync(document.Project, token));
 
@@ -163,6 +173,46 @@ public sealed partial class DeclarationCodeFixTests
         var diagnostic = Assert.Single(await ArchitectureDiagnostics.AnalyzeProjectAsync(document.Project, token));
 
         Assert.Empty(await GetActionsAsync(new ReadonlyFieldCodeFixProvider(), document, diagnostic, token));
+    }
+
+    [Fact(DisplayName = "Unknown generic value types keep their writable field access")]
+    public async Task ReadonlyFix_Should_SkipUnknownValueType_When_FieldIsGeneric()
+    {
+        using var workspace = new AdhocWorkspace();
+        const string source = """
+            using PANiXiDA.Core.Domain.DomainEvents;
+            public sealed record GenericEvent<T> : DomainEvent where T : struct
+            {
+                private T _value;
+            }
+            """;
+        var document = CreateProject(workspace, "Model").AddDocument("Model.cs", source);
+        var token = TestContext.Current.CancellationToken;
+        var diagnostics = await ArchitectureDiagnostics.AnalyzeProjectAsync(document.Project, token);
+
+        Assert.NotEmpty(diagnostics);
+        foreach (var diagnostic in diagnostics)
+        {
+            Assert.Empty(await GetActionsAsync(new ReadonlyFieldCodeFixProvider(), document, diagnostic, token));
+        }
+    }
+
+    [Theory(DisplayName = "Getter fixes apply only at the exact property identifier span")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetterFix_Should_SkipUnrelatedDiagnosticSpans_When_ThePropertyDoesNotMatch(bool inherited)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = CreateProject(workspace, "Model").AddDocument("Model.cs", ValueSource);
+        var token = TestContext.Current.CancellationToken;
+        var reported = Assert.Single(await ArchitectureDiagnostics.AnalyzeProjectAsync(document.Project, token));
+        var nameSpan = reported.Location.SourceSpan;
+        var span = inherited
+            ? new TextSpan(ValueSource.IndexOf("Name :", StringComparison.Ordinal), "Name".Length)
+            : new TextSpan(nameSpan.Start, nameSpan.Length - 1);
+        var diagnostic = Diagnostic.Create(reported.Descriptor, Location.Create(reported.Location.SourceTree!, span), "Name.Value");
+
+        Assert.Empty(await GetActionsAsync(new ImmutablePropertyCodeFixProvider(), document, diagnostic, token));
     }
 
     private static CodeFixProvider GetImmutabilityProvider(bool field) =>

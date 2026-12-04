@@ -130,4 +130,19 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         Assert.Empty(diagnostics);
     }
+
+    [Fact(DisplayName = "A record class ID can expose get-only properties with a private constructor")]
+    public async Task IdentifierProperties_Should_IgnoreSynthesizedEqualityContract_When_IdentifierIsARecordClass()
+    {
+        const string source = """
+            public sealed record Sample : IStronglyTypedId
+            {
+                private Sample(Guid value) => Value = value;
+                public Guid Value { get; }
+                public static Sample New() => new(Guid.NewGuid());
+            }
+            """;
+
+        Assert.Empty(await AnalyzeAsync(CreateCompilation(Imports + "\n" + source)));
+    }
 }

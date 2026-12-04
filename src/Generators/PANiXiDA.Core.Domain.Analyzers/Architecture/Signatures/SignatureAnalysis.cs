@@ -15,7 +15,7 @@ internal static class SignatureAnalysis
         {
             foreach (var parameter in method.Parameters)
             {
-                var location = parameter.Locations.FirstOrDefault(DomainArchitectureAnalyzer.IsAuthorSource);
+                var location = DeclarationAnalysis.GetAuthorLocation(parameter);
                 if (location is not null && !IsAllowedEntityParameter(parameter, types))
                 {
                     context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.EntityParameter, location,
@@ -31,7 +31,7 @@ internal static class SignatureAnalysis
         foreach (var method in type.GetMembers().OfType<IMethodSymbol>()
             .Where(method => !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public))
         {
-            var location = (method.AssociatedSymbol ?? method).Locations.FirstOrDefault(DomainArchitectureAnalyzer.IsAuthorSource);
+            var location = DeclarationAnalysis.GetAuthorLocation(method.AssociatedSymbol ?? method);
             if (location is null)
             {
                 continue;
