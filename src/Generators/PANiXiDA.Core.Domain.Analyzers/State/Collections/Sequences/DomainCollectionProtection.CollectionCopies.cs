@@ -256,9 +256,12 @@ internal sealed partial class DomainCollectionProtection
 
     private bool IsCollectionCopy(IMethodSymbol method)
     {
-        return types.IsEnumerableCopy(method)
+        return types.IsEnumerableCopy(method) || IsArrayClone(method)
             || method.Name == nameof(List<>.ToArray) && types.RetainsConstructorElements(method.ContainingType);
     }
+
+    private static bool IsArrayClone(IMethodSymbol method) =>
+        method.ContainingType.SpecialType == SpecialType.System_Array && method.Name == nameof(Array.Clone);
 
     private static IOperation GetCollectionCopySource(IInvocationOperation invocation)
     {

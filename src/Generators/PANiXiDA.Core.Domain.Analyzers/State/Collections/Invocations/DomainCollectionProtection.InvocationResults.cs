@@ -128,6 +128,11 @@ internal sealed partial class DomainCollectionProtection
             return ExposesArrayGetValue(invocation);
         }
 
+        if (IsArrayClone(method))
+        {
+            return true;
+        }
+
         if (method.Name == nameof(Enumerable.AsEnumerable) && types.IsEnumerableElementPreserving(method))
         {
             return ExposesUnprotectedCollection(GetArgument(invocation, 0));

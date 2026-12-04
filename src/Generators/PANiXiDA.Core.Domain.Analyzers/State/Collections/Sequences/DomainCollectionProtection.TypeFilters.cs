@@ -105,9 +105,17 @@ internal sealed partial class DomainCollectionProtection
             return ExposesArrayElement(access, resultType);
         }
 
-        if (element is IInvocationOperation invocation && IsArrayGetValue(invocation.TargetMethod))
+        if (element is IInvocationOperation invocation)
         {
-            return ExposesArrayGetValue(invocation, resultType);
+            if (IsArrayGetValue(invocation.TargetMethod))
+            {
+                return ExposesArrayGetValue(invocation, resultType);
+            }
+
+            if (IsArrayClone(invocation.TargetMethod))
+            {
+                return ReadTypeFilterMatch(invocation.Instance!, resultType) != false;
+            }
         }
 
         if (element is IPropertyReferenceOperation list && IsListIndexer(list.Property))

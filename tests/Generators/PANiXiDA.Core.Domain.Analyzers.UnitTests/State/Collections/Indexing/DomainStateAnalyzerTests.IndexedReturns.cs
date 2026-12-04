@@ -59,6 +59,22 @@ public sealed partial class DomainStateAnalyzerTests
             """, reports);
     }
 
+    [Theory(DisplayName = "Array.Clone preserves both array exposure and shallow-copied element payloads")]
+    [InlineData("public object Get() => new object[] { _items }.Clone();", true)]
+    [InlineData("public object Get(Array values) => values.Clone();", true)]
+    [InlineData("public object Get() => new int[] { 1 }.Clone();", true)]
+    [InlineData("public object Get() => Array.AsReadOnly((object[])new object[] { _items }.Clone());", true)]
+    [InlineData("public object Get() => Array.AsReadOnly((object[])new object[] { _items.AsReadOnly() }.Clone());", false)]
+    [InlineData("public object? Get() => ((Array)new object[] { _items, 1 }.Clone()).GetValue(0);", true)]
+    [InlineData("public object? Get() => ((Array)new object[] { _items, 1 }.Clone()).GetValue(1);", false)]
+    [InlineData("public object Get() => new object[] { new object[] { _items }.Clone() }.OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public object Get() => new object[] { new object[] { _items }.Clone() }.OfType<Array>().ToImmutableArray();", true)]
+    [InlineData("public object Get() => new Custom().Clone(); private sealed class Custom { public object Clone() => 1; }", false)]
+    public Task Analyze_Should_FollowArrayClones(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
+
     [Theory(DisplayName = "Array element reads inspect the selected index across receiver alternatives")]
     [InlineData("var values = choose ? new object[] { _items } : new object[] { 1 }; return values[0];", true)]
     [InlineData("var values = choose ? new object[] { _items, 1 } : new object[] { 2, 3 }; return values[1];", false)]
