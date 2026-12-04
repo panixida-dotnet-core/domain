@@ -179,10 +179,15 @@ internal sealed partial class DomainStateTypes
             || Matches(method.ContainingType, enumerableMethods));
     }
 
-    internal bool IsEnumerableProjection(IMethodSymbol method)
+    internal bool IsSequenceProjection(IMethodSymbol method)
     {
-        return (method.Name is nameof(Enumerable.Select) or nameof(Enumerable.SelectMany))
-            && (Matches(method.ContainingType, enumerableMethods) || Matches(method.ContainingType, immutableArrayMethods));
+        return method.Name switch
+        {
+            nameof(List<>.ConvertAll) => IsListType(method.ContainingType),
+            nameof(Enumerable.Select) or nameof(Enumerable.SelectMany) =>
+                Matches(method.ContainingType, enumerableMethods) || Matches(method.ContainingType, immutableArrayMethods),
+            _ => false
+        };
     }
 
     internal bool IsEnumerableWhere(IMethodSymbol method)

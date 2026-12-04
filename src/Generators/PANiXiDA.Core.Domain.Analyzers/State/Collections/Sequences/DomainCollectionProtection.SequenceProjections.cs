@@ -9,14 +9,14 @@ internal sealed partial class DomainCollectionProtection
 
     private bool ExposesProjectedElements(IInvocationOperation invocation, ITypeSymbol? filterType = null)
     {
-        var source = GetArgument(invocation, 0);
+        var (source, projection) = ReadProjectionArguments(invocation);
         var sourceInputs = ReadProjectionSourceInputs(source);
         if (sourceInputs is { Count: 0 })
         {
             return false;
         }
 
-        var selector = ReadProjectionSelector(GetArgument(invocation, 1));
+        var selector = ReadProjectionSelector(projection);
         if (invocation.TargetMethod.Name == nameof(Enumerable.SelectMany))
         {
             return ExposesFlattenedProjection(invocation, selector, source, sourceInputs, filterType);
@@ -30,6 +30,11 @@ internal sealed partial class DomainCollectionProtection
         return ExposesForProjectionInputs(source, sourceInputs, input =>
             BindProjection(selector, input).ExposesProjectionValues(selector, filterType));
     }
+
+    private static (IOperation Source, IOperation Projection) ReadProjectionArguments(IInvocationOperation invocation) =>
+        invocation.TargetMethod.Name == nameof(List<>.ConvertAll)
+            ? (invocation.Instance!, GetArgument(invocation, 0))
+            : (GetArgument(invocation, 0), GetArgument(invocation, 1));
 
     private bool ExposesFlattenedProjection(IInvocationOperation invocation, ProjectionSelector? collectionSelector,
         IOperation source, List<ProjectionInput>? sourceInputs, ITypeSymbol? filterType)
@@ -90,14 +95,14 @@ internal sealed partial class DomainCollectionProtection
 
     private List<ProjectionInput>? ReadProjectionInputs(IInvocationOperation invocation, bool requireExact)
     {
-        var source = GetArgument(invocation, 0);
+        var (source, projection) = ReadProjectionArguments(invocation);
         var inputs = ReadSequenceInputs(source, requireExact);
         if (inputs is null or { Count: 0 })
         {
             return inputs;
         }
 
-        if (ReadProjectionSelector(GetArgument(invocation, 1)) is not { } selector)
+        if (ReadProjectionSelector(projection) is not { } selector)
         {
             return null;
         }

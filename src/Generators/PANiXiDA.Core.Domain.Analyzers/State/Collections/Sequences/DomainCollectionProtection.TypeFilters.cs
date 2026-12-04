@@ -55,7 +55,7 @@ internal sealed partial class DomainCollectionProtection
             return ExposesRepeatedElements(invocation, element => ExposesTypeFilteredElement(element, resultType));
         }
 
-        if (types.IsEnumerableProjection(method))
+        if (types.IsSequenceProjection(method))
         {
             return ExposesProjectedElements(invocation, resultType);
         }

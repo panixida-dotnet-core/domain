@@ -33,7 +33,7 @@ internal sealed partial class DomainCollectionProtection
         {
             IInvocationOperation invocation when !requireExact && types.IsEnumerableRepeat(invocation.TargetMethod) =>
                 [CreateExactProjectionInput(GetArgument(invocation, 0))],
-            IInvocationOperation invocation when types.IsEnumerableProjection(invocation.TargetMethod) =>
+            IInvocationOperation invocation when types.IsSequenceProjection(invocation.TargetMethod) =>
                 ReadProjectionInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) =>
                 ReadWhereInputs(GetArgument(invocation, 0), GetArgument(invocation, 1), requireExact),

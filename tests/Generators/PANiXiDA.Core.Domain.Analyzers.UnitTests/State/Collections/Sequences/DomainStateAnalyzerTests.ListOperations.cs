@@ -37,4 +37,21 @@ public sealed partial class DomainStateAnalyzerTests
     {
         return CheckReturnedCollectionAsync(member, reports);
     }
+
+    [Theory(DisplayName = "List.ConvertAll tracks converter output with the original element bindings")]
+    [InlineData("public object Get() => new List<object> { _items }.ConvertAll(value => value).ToImmutableArray();", true)]
+    [InlineData("public object Get() => new List<object> { _items }.ConvertAll<object>(_ => 1).ToImmutableArray();", false)]
+    [InlineData("public object Get() => new List<object> { 1 }.ConvertAll<object>(_ => _items).ToImmutableArray();", true)]
+    [InlineData("public object Get() => new List<object>().ConvertAll<object>(_ => _items).ToImmutableArray();", false)]
+    [InlineData("public object Get(List<object> source) => source.ConvertAll<object>(_ => _items).ToImmutableArray();", true)]
+    [InlineData("public object Get() => new List<object> { _items }.ConvertAll(value => value).OfType<int>().ToImmutableArray();", false)]
+    [InlineData("public object Get() => new List<object> { _items }.ConvertAll(value => value).OfType<object>().ToImmutableArray();", true)]
+    [InlineData("public object Get() => new List<object> { _items, 1 }.ConvertAll(value => value)[1];", false)]
+    [InlineData("public object Get() => new List<object> { 1, _items }.ConvertAll(value => value)[1];", true)]
+    [InlineData("public object Get() => Freeze(new List<object> { _items }.ConvertAll(value => value)); private static ImmutableArray<object> Freeze(IEnumerable<object> source) => [.. source];", true)]
+    [InlineData("public object Get() => new Custom().ConvertAll().ToImmutableArray(); private sealed class Custom { public List<object> ConvertAll() => []; }", false)]
+    public Task Analyze_Should_FollowListConverters(string member, bool reports)
+    {
+        return CheckReturnedCollectionAsync(member, reports);
+    }
 }

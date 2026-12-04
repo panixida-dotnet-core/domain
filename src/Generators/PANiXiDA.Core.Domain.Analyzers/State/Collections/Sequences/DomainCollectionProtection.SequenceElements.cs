@@ -73,7 +73,7 @@ internal sealed partial class DomainCollectionProtection
             };
         }
 
-        if (types.IsEnumerableProjection(method))
+        if (types.IsSequenceProjection(method))
         {
             return ReadProjectionElements(invocation);
         }

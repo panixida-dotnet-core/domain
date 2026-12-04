@@ -144,7 +144,7 @@ internal sealed partial class DomainCollectionProtection
             return ExposesRepeatedElements(invocation, ExposesUnprotectedCollection);
         }
 
-        if (types.IsEnumerableProjection(method))
+        if (types.IsSequenceProjection(method))
         {
             return ExposesProjectedElements(invocation);
         }
@@ -226,7 +226,7 @@ internal sealed partial class DomainCollectionProtection
             return ExposesRepeatedElements(invocation, ExposesUnprotectedCollection);
         }
 
-        if (types.IsEnumerableProjection(method))
+        if (types.IsSequenceProjection(method))
         {
             return ExposesProjectedElements(invocation);
         }

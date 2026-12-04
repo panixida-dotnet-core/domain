@@ -128,7 +128,7 @@ internal sealed partial class DomainCollectionProtection
             return ReadPossibleTupleInputs(GetArgument(invocation, 0));
         }
 
-        if (method.Name == nameof(Enumerable.Select) && types.IsEnumerableProjection(method)
+        if (method.Name == nameof(Enumerable.Select) && types.IsSequenceProjection(method)
             && ReadProjectionSelector(GetArgument(invocation, 1)) is { } selector)
         {
             var projected = BindProjection(selector, CreateProjectionInput(GetArgument(invocation, 0)));
