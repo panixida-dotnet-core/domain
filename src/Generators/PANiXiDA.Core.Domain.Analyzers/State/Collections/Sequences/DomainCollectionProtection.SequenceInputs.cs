@@ -35,7 +35,10 @@ internal sealed partial class DomainCollectionProtection
                 [CreateExactProjectionInput(GetArgument(invocation, 0))],
             IInvocationOperation invocation when types.IsEnumerableProjection(invocation.TargetMethod) =>
                 ReadProjectionInputs(invocation, requireExact),
-            IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) => ReadWhereInputs(invocation, requireExact),
+            IInvocationOperation invocation when types.IsEnumerableWhere(invocation.TargetMethod) =>
+                ReadWhereInputs(GetArgument(invocation, 0), GetArgument(invocation, 1), requireExact),
+            IInvocationOperation invocation when IsListFindAll(invocation.TargetMethod) =>
+                ReadWhereInputs(invocation.Instance!, GetArgument(invocation, 0), requireExact),
             IInvocationOperation invocation when types.IsEnumerableSelection(invocation.TargetMethod) => ReadSelectionInputs(invocation, requireExact),
             IInvocationOperation invocation when types.IsEnumerableElementAddition(invocation.TargetMethod) =>
                 ReadAddedInputs(invocation, requireExact),
@@ -105,10 +108,9 @@ internal sealed partial class DomainCollectionProtection
         return outputs.Length == 0 || (requireExact && outputs.Length != 1) ? null : outputs;
     }
 
-    private List<ProjectionInput>? ReadWhereInputs(IInvocationOperation invocation, bool requireExact)
+    private List<ProjectionInput>? ReadWhereInputs(IOperation source, IOperation predicate, bool requireExact)
     {
-        var source = GetArgument(invocation, 0);
-        var selector = ReadProjectionSelector(GetArgument(invocation, 1));
+        var selector = ReadProjectionSelector(predicate);
         if (ReadSequenceInputs(source, requireExact) is not { } inputs)
         {
             return Match(CreateProjectionInput(source)) == false ? [] : null;

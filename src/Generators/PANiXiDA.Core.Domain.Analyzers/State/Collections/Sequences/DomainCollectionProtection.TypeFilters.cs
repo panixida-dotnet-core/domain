@@ -45,6 +45,11 @@ internal sealed partial class DomainCollectionProtection
     private bool ExposesTypeFilteredInvocation(IInvocationOperation invocation, ITypeSymbol resultType)
     {
         var method = invocation.TargetMethod;
+        if (IsListFindAll(method))
+        {
+            return ExposesListFindAll(invocation, resultType);
+        }
+
         if (types.IsEnumerableRepeat(method))
         {
             return ExposesRepeatedElements(invocation, element => ExposesTypeFilteredElement(element, resultType));

@@ -14,8 +14,36 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var (receiver, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(property.Instance!));
-        return !unknownContents && ReadDictionaryEntries(receiver) is { } known
-            ? ReadRetainedDictionaryEntries(known.Entries, known.DefaultComparer).Select(entry => name == nameof(IReadOnlyDictionary<,>.Keys) ? entry.Key : entry.Value)
+        if (unknownContents)
+        {
+            return null;
+        }
+
+        var keys = name == nameof(IReadOnlyDictionary<,>.Keys);
+        if (receiver is IPropertyReferenceOperation member)
+        {
+            var alternatives = ReadKnownPropertyValues(member)
+                .Select(value => value is null ? null : ReadDictionaryMemberView(value, keys))
+                .ToArray();
+            if (alternatives.Length > 0 && alternatives.All(values => values is not null))
+            {
+                return alternatives.SelectMany(values => values!);
+            }
+        }
+
+        return ReadDictionaryViewValues(receiver, keys);
+    }
+
+    private IEnumerable<IOperation>? ReadDictionaryMemberView(IOperation value, bool keys)
+    {
+        var (receiver, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(value));
+        return unknownContents ? null : ReadDictionaryViewValues(receiver, keys);
+    }
+
+    private IEnumerable<IOperation>? ReadDictionaryViewValues(IOperation receiver, bool keys)
+    {
+        return ReadDictionaryEntries(receiver) is { } known
+            ? ReadRetainedDictionaryEntries(known.Entries, known.DefaultComparer).Select(entry => keys ? entry.Key : entry.Value)
             : null;
     }
 
@@ -50,9 +78,49 @@ internal sealed partial class DomainCollectionProtection
         }
 
         var (source, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(receiver));
-        return unknownContents && IsDictionaryType(property.Property.ContainingType)
-            ? ExposesUnknownDictionaryView(property, filterType)
-            : ExposesProjectedDictionary(source, keys: name == nameof(IReadOnlyDictionary<,>.Keys), filterType);
+        var keys = name == nameof(IReadOnlyDictionary<,>.Keys);
+        if (IsDictionaryType(property.Property.ContainingType))
+        {
+            if (unknownContents)
+            {
+                return ExposesUnknownDictionaryView(property, filterType);
+            }
+
+            if (source is IPropertyReferenceOperation member
+                && ExposesDictionaryMemberAlternatives(member, property, keys, filterType) is { } exposes)
+            {
+                return exposes;
+            }
+        }
+
+        return ExposesProjectedDictionary(source, keys, filterType);
+    }
+
+    private bool? ExposesDictionaryMemberAlternatives(IPropertyReferenceOperation member, IPropertyReferenceOperation property,
+        bool keys, ITypeSymbol? filterType)
+    {
+        var values = ReadKnownPropertyValues(member).ToArray();
+        return values.Any(value => value is not null)
+            ? values.Any(value => ExposesAlternative(value) ?? types.GetCollectionElements(property.Type)
+                .Any(element => ExposesOpaqueProjection(property, element, filterType)))
+            : null;
+
+        bool? ExposesAlternative(IOperation? value)
+        {
+            if (value is null)
+            {
+                return null;
+            }
+
+            var (source, unknownContents) = ResolveCopiedElementsLocal(ResolveProjectionValue(value));
+            if (unknownContents)
+            {
+                return ExposesUnknownDictionaryView(property, filterType);
+            }
+
+            return ReadDictionaryViewValues(source, keys)?.Any(element => ExposesIndexedValue(element, filterType))
+                ?? ExposesProjectedDictionary(source, keys, filterType);
+        }
     }
 
     private bool ExposesUnknownDictionaryView(IPropertyReferenceOperation property, ITypeSymbol? filterType)

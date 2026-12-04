@@ -19,6 +19,27 @@ public sealed partial class DomainStateAnalyzerTests
         return CheckReturnedCollectionAsync($"public object Get() {{ {body} }}", reports);
     }
 
+    [Theory(DisplayName = "Dictionary views follow known object members and retain the declared-type fallback")]
+    [InlineData("return new { Map = new Dictionary<int, object> { [0] = _items } }.Map.Values.ToImmutableArray();", true)]
+    [InlineData("return new { Map = new Dictionary<int, object> { [0] = _items.AsReadOnly() } }.Map.Values.ToImmutableArray();", false)]
+    [InlineData("return new { Map = new Dictionary<object, int> { [_items] = 0 } }.Map.Keys.ToImmutableArray();", true)]
+    [InlineData("return new { Map = new Dictionary<int, object> { [0] = _items, [1] = 1 } }.Map.Values.OfType<int>().ToImmutableArray();", false)]
+    [InlineData("var box = choose ? new TypedMap(new() { [0] = _items.AsReadOnly() }) : unknown; return box.Map.Values.ToImmutableArray();", true)]
+    [InlineData("var box = choose ? new TypedMap(new() { [0] = _items.AsReadOnly() }) : new TypedMap(new()); return box.Map.Values.ToImmutableArray();", false)]
+    [InlineData("var box = choose ? new { Map = new Dictionary<int, object> { [0] = _items } } : new { Map = opaque }; return box.Map.Values.ToImmutableArray();", true)]
+    [InlineData("return new { Map = opaque }.Map.Values.ToImmutableArray();", false)]
+    [InlineData("return new DictionaryHolder().Map.Values.ToImmutableArray();", false)]
+    [InlineData("var map = new Dictionary<int, object> { [0] = 1 }; map[0] = _items; return new { Map = map }.Map.Values.ToImmutableArray();", true)]
+    [InlineData("return new { Map = new[] { 0 }.ToFrozenDictionary(i => i, _ => (object)_items) }.Map.Values.ToImmutableArray();", true)]
+    public Task Analyze_Should_CheckViewsOfDictionaryMembers(string body, bool reports)
+    {
+        return CheckReturnedCollectionAsync($$"""
+            public object Get(bool choose, TypedMap unknown, Dictionary<int, object> opaque) { {{body}} }
+            public sealed record TypedMap(Dictionary<int, IReadOnlyCollection<Id>> Map);
+            private sealed class DictionaryHolder { public Dictionary<int, object> Map { get; } = new(); }
+            """, reports);
+    }
+
     [Fact(DisplayName = "A Values property on a custom collection retains its declared element fallback")]
     public Task Analyze_Should_KeepFallbackForNonDictionaryViews()
     {

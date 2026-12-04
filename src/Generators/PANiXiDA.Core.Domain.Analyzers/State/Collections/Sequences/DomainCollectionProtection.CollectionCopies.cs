@@ -159,6 +159,11 @@ internal sealed partial class DomainCollectionProtection
             return ReadConstantPredicate(GetArgument(invocation, 1)) != false && ExposesCopiedElements(GetArgument(invocation, 0));
         }
 
+        if (IsListFindAll(method))
+        {
+            return ExposesListFindAll(invocation);
+        }
+
         if (types.IsEnumerableElementPreserving(method))
         {
             return ExposesPreservedElements(invocation);
@@ -211,6 +216,11 @@ internal sealed partial class DomainCollectionProtection
     private bool ExposesInvocationElements(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod;
+        if (IsListFindAll(method))
+        {
+            return ExposesListFindAll(invocation);
+        }
+
         if (types.IsEnumerableRepeat(method))
         {
             return ExposesRepeatedElements(invocation, ExposesUnprotectedCollection);
