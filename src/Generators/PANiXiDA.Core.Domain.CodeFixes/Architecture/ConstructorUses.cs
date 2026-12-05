@@ -3,6 +3,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Operations;
 
+using PANiXiDA.Core.Domain.Shared;
+
 namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
 
 internal static class ConstructorUses
@@ -60,12 +62,13 @@ internal static class ConstructorUses
                 return true;
             }
 
-            var typeArguments = node.FirstAncestorOrSelf<TypeArgumentListSyntax>();
+            var genericNames = node.AncestorsAndSelf().OfType<TypeArgumentListSyntax>()
+                .Select(arguments => (GenericNameSyntax)arguments.Parent!);
             var creation = node.FirstAncestorOrSelf<ObjectCreationExpressionSyntax>();
-            if (typeArguments?.Parent is GenericNameSyntax || creation is not null)
+            if (genericNames.Any() || creation is not null)
             {
                 var model = (await reference.Document.GetSemanticModelAsync(token).ConfigureAwait(false))!;
-                if (typeArguments?.Parent is GenericNameSyntax name && model.GetSymbolInfo(name, token).Symbol is IMethodSymbol
+                if (genericNames.Any(name => !IsStandardList(model, name, token))
                     || creation is not null && model.GetOperation(creation, token) is IDynamicObjectCreationOperation)
                 {
                     return true;
@@ -75,4 +78,8 @@ internal static class ConstructorUses
 
         return false;
     }
+
+    private static bool IsStandardList(SemanticModel model, GenericNameSyntax name, CancellationToken token) =>
+        model.GetSymbolInfo(name, token).Symbol is INamedTypeSymbol type
+        && SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, model.Compilation.GetTypeByMetadataName(TypeMetadataNames.List));
 }

@@ -93,6 +93,10 @@ public sealed partial class DeclarationCodeFixTests
     [InlineData("PDOMAIN021", ExplicitConstructorSource + " internal static class Consumer { public static object? Create() => System.Activator.CreateInstance(typeof(Sample), 42); }")]
     [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample : IEntity { public Sample() { } public static Sample Create() => new(); } " +
         "internal static class Consumer { public static Sample Create() => System.Activator.CreateInstance<Sample>(); }")]
+    [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample : IEntity { public Sample() { } public static Sample Create() => new(); } " +
+        "internal static class Consumer { public static Sample Create() => new System.Lazy<Sample>().Value; }")]
+    [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample : IEntity { public Sample() { } public static Sample Create() => new(); } " +
+        "internal static class Consumer { public static System.Lazy<Sample> Deferred() => new(); }")]
     [InlineData("PDOMAIN021", ExplicitConstructorSource + " internal static class Consumer { public static Sample Create(dynamic value) => new Sample(value); }")]
     [InlineData("PDOMAIN021", ExplicitConstructorSource + " internal static class Consumer { public static Sample Create(dynamic value) => new(value); }")]
     [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample : IEntity { public Sample(string s) { } " +
