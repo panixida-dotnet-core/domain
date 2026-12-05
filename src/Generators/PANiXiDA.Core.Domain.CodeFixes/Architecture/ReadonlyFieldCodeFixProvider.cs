@@ -24,7 +24,7 @@ public sealed class ReadonlyFieldCodeFixProvider : CodeFixProvider
     public override ImmutableArray<string> FixableDiagnosticIds =>
     [
         DomainDiagnosticIds.ImmutableValueObject, DomainDiagnosticIds.ImmutableEnumeration,
-        DomainDiagnosticIds.ImmutableDomainEvent, DomainDiagnosticIds.ImmutableIdentifier
+        DomainDiagnosticIds.ImmutableDomainEvent, DomainDiagnosticIds.ImmutableIdentifier, DomainDiagnosticIds.ImmutableStaticState
     ];
 
     /// <inheritdoc />
@@ -92,7 +92,7 @@ public sealed class ReadonlyFieldCodeFixProvider : CodeFixProvider
             || variable.Identifier.Span != span
             || model.GetDeclaredSymbol(variable, token) is not IFieldSymbol
             {
-                DeclaredAccessibility: Accessibility.Private, IsStatic: false, IsVolatile: false,
+                DeclaredAccessibility: Accessibility.Private, IsVolatile: false,
                 IsReadOnly: false, RefKind: RefKind.None
             } field
             || !SupportsReadonlyAccess(field.Type))

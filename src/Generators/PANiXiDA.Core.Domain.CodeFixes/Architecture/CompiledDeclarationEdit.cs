@@ -39,7 +39,7 @@ internal static class CompiledDeclarationEdit
     {
         if (document is not null)
         {
-            context.RegisterCodeFix(CodeAction.Create(title, _ => Task.FromResult(document), title), diagnostic);
+            context.RegisterCodeFix(CodeAction.Create(title, _ => Task.FromResult(document)), diagnostic);
         }
     }
 

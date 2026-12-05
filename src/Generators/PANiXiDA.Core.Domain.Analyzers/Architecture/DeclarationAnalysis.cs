@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Signatures;
 
@@ -11,6 +12,8 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture;
 internal sealed class DeclarationAnalysis(CSharpCompilation compilation, ArchitectureTypes types, RepositorySignatureAnalysis repositories)
 {
     private readonly Lazy<MetadataAnalysis> fullMetadata = new(() => new MetadataAnalysis(compilation));
+    private readonly bool isDomainProject = compilation.AssemblyName?.EndsWith(DomainProjectConventions.AssemblySuffix,
+        StringComparison.Ordinal) == true;
 
     internal void Analyze(SymbolAnalysisContext context)
     {
@@ -25,9 +28,25 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
         var isValueObject = types.IsValueObject(type);
         var isEnumeration = types.IsEnumeration(type);
         var isEvent = !type.IsAbstract && types.IsDomainEvent(type);
-        if (isIdentifier || isValueObject || isEnumeration || isEvent)
+        var hasValueRules = isIdentifier || isValueObject || isEnumeration || isEvent;
+        if (type.DeclaringSyntaxReferences.First(reference => reference.SyntaxTree == location.SourceTree)
+                .GetSyntax(context.CancellationToken) is TypeDeclarationSyntax declaration
+            && (hasValueRules || isDomainProject))
         {
-            AnalyzeValues(context, type, location, isIdentifier, isValueObject, isEnumeration, isEvent);
+            var metadata = fullMetadata.Value;
+            var resolved = metadata.Compilation.GetSemanticModel(declaration.SyntaxTree)
+                .GetDeclaredSymbol(declaration, context.CancellationToken)!;
+            if (hasValueRules)
+            {
+                AnalyzeValues(context, resolved, location, isIdentifier, isValueObject, isEnumeration, isEvent, metadata);
+            }
+
+            if (isDomainProject)
+            {
+                var checksSealing = hasValueRules && !types.IsSynchronousCollection(type) && !types.IsCollectionView(type);
+                DomainProjectConventions.Analyze(context, resolved, location, metadata.Types, metadata.Scalars,
+                    checksSealing, isIdentifier, isEvent);
+            }
         }
 
         if (type is { TypeKind: TypeKind.Class, IsAbstract: false } && types.IsEntity(type))
@@ -46,28 +65,23 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
     internal static Location? GetAuthorLocation(ISymbol member) =>
         member.Locations.FirstOrDefault(DomainArchitectureAnalyzer.IsAuthorSource);
 
-    private void AnalyzeValues(SymbolAnalysisContext context, INamedTypeSymbol type, Location location,
-        bool isIdentifier, bool isValueObject, bool isEnumeration, bool isEvent)
+    private static void AnalyzeValues(SymbolAnalysisContext context, INamedTypeSymbol type, Location location,
+        bool isIdentifier, bool isValueObject, bool isEnumeration, bool isEvent, MetadataAnalysis metadata)
     {
-        var metadata = fullMetadata.Value;
-        var declaration = type.DeclaringSyntaxReferences.First(reference => reference.SyntaxTree == location.SourceTree);
-        var resolved = metadata.Compilation.GetSemanticModel(declaration.SyntaxTree)
-            .GetDeclaredSymbol((TypeDeclarationSyntax)declaration.GetSyntax(context.CancellationToken), context.CancellationToken)!;
-
         if (isValueObject || isEnumeration)
         {
-            ValueDeclarationAnalysis.CheckValueProperties(context, resolved, location);
+            ValueDeclarationAnalysis.CheckValueProperties(context, type, location);
         }
 
         if (isIdentifier)
         {
-            ValueDeclarationAnalysis.CheckIdentifier(context, resolved, location);
+            ValueDeclarationAnalysis.CheckIdentifier(context, type, location);
         }
 
         var rules = GetImmutabilityRules(type, isIdentifier, isValueObject, isEnumeration, isEvent);
         foreach (var rule in rules)
         {
-            ImmutableStateAnalysis.ReportViolations(context, resolved, location, rule, metadata.Types, metadata.Scalars);
+            ImmutableStateAnalysis.ReportViolations(context, type, location, rule, metadata.Types, metadata.Scalars);
         }
     }
 

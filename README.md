@@ -72,14 +72,18 @@ With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` and
 ## Domain conventions
 
 Reference the package directly in each project you want to analyze. The domain
-analyzers check state, contracts, and identifier creation at compile time. They report
-architecture violations as warnings by default. To treat these diagnostics as
-errors, add this to `.editorconfig`.
+analyzers check architecture conventions at compile time and report warnings by
+default. Project-wide domain conventions apply in assemblies whose names end in
+`.Domain`. To treat diagnostics as errors, configure the `PDomain` category in
+`.editorconfig`.
 
 ```ini
 [*.cs]
-dotnet_analyzer_diagnostic.category-pdomain.severity = error
+dotnet_analyzer_diagnostic.category-PDomain.severity = error
 ```
+
+Set `pdomain.require_scalar_event_payload = true` in the C# section if the
+project requires domain event payloads to contain only scalars.
 
 Apply available fixes in the IDE or run `dotnet format analyzers` from the
 solution root. Use `dotnet format analyzers --verify-no-changes` to verify

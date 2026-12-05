@@ -28,7 +28,9 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
         ArchitectureRules.RepositorySignature, ArchitectureRules.EntityParameter,
         ArchitectureRules.DomainValueProperty, ArchitectureRules.IdentifierConstructor,
         ArchitectureRules.IdentifierProperty, ArchitectureRules.DefaultIdentifier,
-        ArchitectureRules.ReflectiveIdentifierCreation
+        ArchitectureRules.ReflectiveIdentifierCreation, ArchitectureRules.ConcreteDomainClass,
+        ArchitectureRules.ScalarDomainEventPayload, ArchitectureRules.ImmutableStaticState,
+        ArchitectureRules.DomainObjectConstructor
     ];
 
     /// <inheritdoc />
@@ -62,7 +64,7 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
         });
     }
 
-    private static bool IsEnabled(AnalyzerConfigOptions options, string key) =>
+    internal static bool IsEnabled(AnalyzerConfigOptions options, string key) =>
         options.TryGetValue(key, out var value) && string.Equals(value, bool.TrueString, StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsAuthorSource(Location location) =>
