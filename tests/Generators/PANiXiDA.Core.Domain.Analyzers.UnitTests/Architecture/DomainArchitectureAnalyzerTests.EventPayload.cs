@@ -1,6 +1,7 @@
 using System.Text;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.Architecture;
@@ -24,6 +25,27 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         Assert.Equal(reports, diagnostics.Any(issue => issue.Id == EventPayloadRule));
         Assert.DoesNotContain(diagnostics, issue => issue.Id == "PDOMAIN009");
+    }
+
+    [Fact(DisplayName = "Scalar payload checks use author declarations and support global configuration")]
+    public async Task EventPayload_Should_UseGlobalConfiguration_When_FirstPartialDeclarationIsGenerated()
+    {
+        const string generated = "public sealed partial record Message : DomainEvent;";
+        const string authored = """
+            public sealed partial record Message
+            {
+                public System.Collections.Immutable.ImmutableArray<int> Values => [];
+            }
+            """;
+        var token = TestContext.Current.CancellationToken;
+        var compilation = CreateCompilation(Imports + "\n" + generated, DomainAssembly, "Generated/Message.cs")
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(authored, path: "Message.cs", cancellationToken: token));
+        var options = new AnalyzerOptions([], new TestProjectOptions(EventPayloadSetting, globalOnly: true));
+
+        var diagnostics = await AnalyzeAsync(compilation, options: options);
+
+        var issue = Assert.Single(diagnostics, issue => issue.Id == EventPayloadRule);
+        Assert.Contains("Message.Values", issue.GetMessage(), StringComparison.Ordinal);
     }
 
     [Theory(DisplayName = "Only reflection-compatible scalars and their nullable forms are valid event payloads")]

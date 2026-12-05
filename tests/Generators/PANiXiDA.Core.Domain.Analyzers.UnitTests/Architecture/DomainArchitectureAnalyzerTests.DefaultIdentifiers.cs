@@ -124,11 +124,12 @@ public sealed partial class DomainArchitectureAnalyzerTests
         Assert.Equal("PDOMAIN016", Assert.Single(diagnostics).Id);
     }
 
-    private sealed class TestProjectOptions(string testProperty) : AnalyzerConfigOptionsProvider
+    private sealed class TestProjectOptions(string testProperty, bool globalOnly = false) : AnalyzerConfigOptionsProvider
     {
         public override AnalyzerConfigOptions GlobalOptions { get; } = new TestProjectProperties(testProperty);
 
-        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
+            globalOnly ? new TestProjectProperties(string.Empty) : GlobalOptions;
 
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
     }

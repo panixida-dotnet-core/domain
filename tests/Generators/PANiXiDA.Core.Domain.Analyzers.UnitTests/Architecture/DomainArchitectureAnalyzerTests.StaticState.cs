@@ -64,7 +64,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
         var token = TestContext.Current.CancellationToken;
         var compilation = CreateCompilation(source, DomainAssembly, references: References.Add(EmitReference(metadata)))
             .AddSyntaxTrees(CSharpSyntaxTree.ParseText(generated, path: "Model.Generated.cs", cancellationToken: token),
-                CSharpSyntaxTree.ParseText("public static class Cache { private static int Value; }", path: "Generated/Cache.cs",
+                CSharpSyntaxTree.ParseText("public static partial class Model { private static int Index; }", path: "Generated/Cache.cs",
                     cancellationToken: token));
 
         var diagnostics = await AnalyzeAsync(compilation);
