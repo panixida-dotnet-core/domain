@@ -109,10 +109,12 @@ public sealed partial class DomainArchitectureAnalyzerTests
         Assert.Equal(["PDOMAIN009", DomainClassRule], diagnostics.Select(item => item.Id).Order());
     }
 
-    [Fact(DisplayName = "An implicit constructor diagnostic points to the authored partial declaration")]
-    public async Task ConstructorPrivacy_Should_ReportOnAuthorSource_When_GeneratedPartIsFirst()
+    [Theory(DisplayName = "Constructor diagnostics point to the authored partial declaration")]
+    [InlineData("public sealed partial class Model : IEntity;")]
+    [InlineData("public sealed partial class Model : IEntity { public Model(int value) { } }")]
+    [InlineData("public sealed partial class Model(int value) : IEntity;")]
+    public async Task ConstructorPrivacy_Should_ReportOnAuthorSource_When_GeneratedPartIsFirst(string generated)
     {
-        const string generated = "public sealed partial class Model : IEntity;";
         const string authored = "public sealed partial class Model;";
         var token = TestContext.Current.CancellationToken;
         var compilation = CreateCompilation(Imports + "\n" + generated, DomainAssembly, "Model.g.cs")
