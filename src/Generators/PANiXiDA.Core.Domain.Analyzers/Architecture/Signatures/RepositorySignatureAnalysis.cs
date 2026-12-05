@@ -60,7 +60,7 @@ internal sealed class RepositorySignatureAnalysis(Compilation compilation, Archi
             return false;
         }
 
-        var candidate = right.IsGenericMethod ? right.Construct(left.TypeArguments.ToArray()) : right;
+        var candidate = right.IsGenericMethod ? right.Construct([.. left.TypeArguments]) : right;
         return SymbolEqualityComparer.Default.Equals(left.ReturnType, candidate.ReturnType)
             && left.Parameters.Zip(candidate.Parameters, (first, second) =>
                 first.RefKind == second.RefKind && SymbolEqualityComparer.Default.Equals(first.Type, second.Type)).All(equal => equal);
