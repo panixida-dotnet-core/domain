@@ -14,30 +14,36 @@ internal static class EventPayloadAnalysis
     {
         for (var current = type; current is not null; current = current.BaseType)
         {
-            var reported = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-            foreach (var member in current.GetMembers().Where(member => !member.IsStatic))
-            {
-                var payloadType = member switch
-                {
-                    IPropertySymbol { DeclaredAccessibility: Accessibility.Public } property => property.Type,
-                    IFieldSymbol field => field.Type,
-                    _ => null
-                };
-                if (payloadType is null || payloadType.TypeKind == TypeKind.Error
-                    || scalars.Contains(ArchitectureTypes.UnwrapNullable(payloadType)))
-                {
-                    continue;
-                }
+            CheckMembers(context, type, current, root, scalars);
+        }
+    }
 
-                var owner = member is IFieldSymbol fieldMember ? PayloadOwner(fieldMember) : member;
-                if (reported.Add(owner))
-                {
-                    var location = SymbolEqualityComparer.Default.Equals(current, type)
-                        ? DeclarationAnalysis.LocationFor(owner, root)
-                        : root;
-                    context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ScalarDomainEventPayload,
-                        location, type, owner, payloadType));
-                }
+    private static void CheckMembers(SymbolAnalysisContext context, INamedTypeSymbol type, INamedTypeSymbol ownerType,
+        Location root, ImmutableScalars scalars)
+    {
+        var reported = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var member in ownerType.GetMembers().Where(member => !member.IsStatic))
+        {
+            var payloadType = member switch
+            {
+                IPropertySymbol { DeclaredAccessibility: Accessibility.Public } property => property.Type,
+                IFieldSymbol field => field.Type,
+                _ => null
+            };
+            if (payloadType is null || payloadType.TypeKind == TypeKind.Error
+                || scalars.Contains(ArchitectureTypes.UnwrapNullable(payloadType)))
+            {
+                continue;
+            }
+
+            var owner = member is IFieldSymbol fieldMember ? PayloadOwner(fieldMember) : member;
+            if (reported.Add(owner))
+            {
+                var location = SymbolEqualityComparer.Default.Equals(ownerType, type)
+                    ? DeclarationAnalysis.LocationFor(owner, root)
+                    : root;
+                context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ScalarDomainEventPayload,
+                    location, type, owner, payloadType));
             }
         }
     }

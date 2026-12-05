@@ -19,6 +19,7 @@ namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
 public sealed class ReadonlyFieldCodeFixProvider : CodeFixProvider
 {
     private const string Title = "Make the field readonly";
+    private static readonly FixAllProvider FixAll = DeclarationEdit.CreateFixAll(FindEditAsync);
 
     /// <inheritdoc />
     public override ImmutableArray<string> FixableDiagnosticIds =>
@@ -28,35 +29,32 @@ public sealed class ReadonlyFieldCodeFixProvider : CodeFixProvider
     ];
 
     /// <inheritdoc />
-    public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
+    public override FixAllProvider GetFixAllProvider() => FixAll;
 
     /// <inheritdoc />
-    public override async Task RegisterCodeFixesAsync(CodeFixContext context)
+    public override Task RegisterCodeFixesAsync(CodeFixContext context) =>
+        DeclarationEdit.RegisterFixesAsync(context, Title, FindEditAsync);
+
+    private static async Task<DeclarationEdit?> FindEditAsync(Document document, SemanticModel model, SyntaxNode root,
+        Diagnostic diagnostic, CancellationToken token)
     {
-        var token = context.CancellationToken;
-        var model = (await context.Document.GetSemanticModelAsync(token).ConfigureAwait(false))!;
-        var root = await model.SyntaxTree.GetRootAsync(token).ConfigureAwait(false);
-        var solution = context.Document.Project.Solution;
-
-        foreach (var diagnostic in context.Diagnostics)
+        var solution = document.Project.Solution;
+        if (!diagnostic.Properties.ContainsKey(ArchitectureDiagnosticProperties.ReadonlyField)
+            || FindField(root, model, diagnostic, token) is not { } candidate
+            || PrivateMemberAccess.HasDynamicAccess(model.Compilation, candidate.Symbol, token)
+            || candidate.Symbol.IsStatic && await PrivateMemberAccess.HasTypeLiteralAsync(solution, candidate.Symbol.ContainingType, token)
+                .ConfigureAwait(false)
+            || await UsesValueReceiverAsync(solution, candidate.Symbol, token).ConfigureAwait(false))
         {
-            if (!diagnostic.Properties.ContainsKey(ArchitectureDiagnosticProperties.ReadonlyField)
-                || FindField(root, model, diagnostic, token) is not { } candidate
-                || PrivateMemberAccess.HasDynamicAccess(model.Compilation, candidate.Symbol, token)
-                || candidate.Symbol.IsStatic && await PrivateMemberAccess.HasTypeLiteralAsync(solution, candidate.Symbol.ContainingType, token)
-                    .ConfigureAwait(false)
-                || await UsesValueReceiverAsync(solution, candidate.Symbol, token).ConfigureAwait(false))
-            {
-                continue;
-            }
-
-            var declaration = candidate.Declaration;
-            var replacement = declaration.WithoutLeadingTrivia().AddModifiers(SyntaxFactory.Token(SyntaxKind.ReadOnlyKeyword))
-                .WithLeadingTrivia(declaration.GetLeadingTrivia()).WithAdditionalAnnotations(Formatter.Annotation);
-            context.RegisterCodeFixFromCandidate(Title, await CompiledDeclarationEdit.TryCreateAsync(context.Document,
-                root.ReplaceNode(declaration, replacement), token).ConfigureAwait(false), diagnostic);
+            return null;
         }
+
+        return new DeclarationEdit(candidate.Declaration, AddReadonly);
     }
+
+    private static SyntaxNode AddReadonly(SyntaxNode node) =>
+        ((FieldDeclarationSyntax)node).WithoutLeadingTrivia().AddModifiers(SyntaxFactory.Token(SyntaxKind.ReadOnlyKeyword))
+            .WithLeadingTrivia(node.GetLeadingTrivia()).WithAdditionalAnnotations(Formatter.Annotation);
 
     private static async Task<bool> UsesValueReceiverAsync(Solution solution, IFieldSymbol field, CancellationToken token)
     {

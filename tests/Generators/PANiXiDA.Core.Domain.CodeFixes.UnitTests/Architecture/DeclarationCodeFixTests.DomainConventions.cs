@@ -53,6 +53,7 @@ public sealed partial class DeclarationCodeFixTests
         var diagnostic = Assert.Single(await ArchitectureDiagnostics.AnalyzeProjectAsync(document.Project, token), item => item.Id == rule);
 
         var action = Assert.Single(await GetActionsAsync(GetDomainConventionProvider(rule), document, diagnostic, token));
+        Assert.False(string.IsNullOrWhiteSpace(action.EquivalenceKey));
         var changed = (await ApplyAsync(action, token)).GetDocument(document.Id)!;
 
         Assert.Contains(expected, (await changed.GetTextAsync(token)).ToString(), StringComparison.Ordinal);
@@ -170,6 +171,24 @@ public sealed partial class DeclarationCodeFixTests
 
         Assert.Equal(unsafeSource, (await updated.GetDocument(unsafeDocument.Id)!.GetTextAsync(token)).ToString());
         Assert.Contains(expected, (await updated.GetDocument(safeDocument.Id)!.GetTextAsync(token)).ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "Document Fix All preserves both the containing class and nested class edits")]
+    public async Task SealClassFixAll_Should_PreserveNestedEdits_When_ContainerAndNestedClassBothNeedSealing()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = CreateProject(workspace, "Sample.Domain").AddDocument("Sample.cs",
+            "internal class Container { private class Nested; }");
+        var token = TestContext.Current.CancellationToken;
+
+        var solution = await FixAllAsync(new SealClassCodeFixProvider(), document, token,
+            FixAllScope.Document, new ArchitectureDiagnostics());
+
+        var updated = solution.GetDocument(document.Id)!;
+        var text = (await updated.GetTextAsync(token)).ToString();
+        Assert.Contains("internal sealed class Container", text, StringComparison.Ordinal);
+        Assert.Contains("private sealed class Nested", text, StringComparison.Ordinal);
+        Assert.Empty(await ArchitectureDiagnostics.AnalyzeProjectAsync(updated.Project, token));
     }
 
     private static CodeFixProvider GetDomainConventionProvider(string id) => id switch

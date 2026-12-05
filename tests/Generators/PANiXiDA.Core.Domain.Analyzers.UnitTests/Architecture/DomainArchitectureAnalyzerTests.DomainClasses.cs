@@ -7,6 +7,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
     private const string DomainAssembly = "Sample.Domain";
     private const string DomainClassRule = "PDOMAIN018";
     private const string DomainConstructorRule = "PDOMAIN021";
+    private static readonly string[] UnsealedClasses = ["FileLocal", "Nested", "NestedRecord", "Outer"];
 
     [Theory(DisplayName = "Concrete classes must be sealed in Domain assemblies")]
     [InlineData(DomainAssembly, true)]
@@ -37,7 +38,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
         if (expected)
         {
             var token = TestContext.Current.CancellationToken;
-            Assert.Equal(new[] { "FileLocal", "Nested", "NestedRecord", "Outer" },
+            Assert.Equal(UnsealedClasses,
                 diagnostics.Select(item => item.Location.SourceTree!.GetText(token).ToString(item.Location.SourceSpan)).Order());
             Assert.All(diagnostics, diagnostic => Assert.Equal(DomainClassRule, diagnostic.Id));
         }
@@ -75,7 +76,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(CreateCompilation(Imports + "\n" + source, DomainAssembly));
 
-        Assert.Equal(new[] { "PDOMAIN009", DomainClassRule }, diagnostics.Select(item => item.Id).Order());
+        Assert.Equal(["PDOMAIN009", DomainClassRule], diagnostics.Select(item => item.Id).Order());
     }
 
     [Theory(DisplayName = "Constructors are checked for concrete domain objects and scoped to Domain")]

@@ -10,6 +10,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
 {
     private const string EventPayloadRule = "PDOMAIN019";
     private const string EventPayloadSetting = "pdomain.require_scalar_event_payload";
+    private static readonly string[] HiddenPayloadMembers =
+        ["_hidden", "PrivateMetadataValue", "MetadataValue", "PrivateValue", "InternalValue", "Property"];
 
     [Theory(DisplayName = "Scalar event payload checks can be enabled without changing immutability checks")]
     [InlineData(DomainAssembly, true, true)]
@@ -154,7 +156,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         var payload = diagnostics.Where(item => item.Id == EventPayloadRule).ToArray();
         Assert.Equal(6, payload.Length);
-        Assert.All(new[] { "_hidden", "PrivateMetadataValue", "MetadataValue", "PrivateValue", "InternalValue", "Property" }, member =>
+        Assert.All(HiddenPayloadMembers, member =>
             Assert.Single(payload, item => item.GetMessage().Contains($".{member}'", StringComparison.Ordinal)));
     }
 

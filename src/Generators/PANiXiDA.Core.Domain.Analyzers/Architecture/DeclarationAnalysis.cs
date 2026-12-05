@@ -24,29 +24,10 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
             return;
         }
 
-        var isIdentifier = type.TypeKind is TypeKind.Class or TypeKind.Struct && types.IsIdentifier(type);
-        var isValueObject = types.IsValueObject(type);
-        var isEnumeration = types.IsEnumeration(type);
-        var isEvent = !type.IsAbstract && types.IsDomainEvent(type);
-        var hasValueRules = isIdentifier || isValueObject || isEnumeration || isEvent;
-        if (type.DeclaringSyntaxReferences.First(reference => reference.SyntaxTree == location.SourceTree)
-                .GetSyntax(context.CancellationToken) is TypeDeclarationSyntax declaration
-            && (hasValueRules || isDomainProject))
+        var values = DomainValueKinds.Classify(type, types);
+        if (values.HasRules || isDomainProject)
         {
-            var metadata = fullMetadata.Value;
-            var resolved = metadata.Compilation.GetSemanticModel(declaration.SyntaxTree)
-                .GetDeclaredSymbol(declaration, context.CancellationToken)!;
-            if (hasValueRules)
-            {
-                AnalyzeValues(context, resolved, location, isIdentifier, isValueObject, isEnumeration, isEvent, metadata);
-            }
-
-            if (isDomainProject)
-            {
-                var checksSealing = hasValueRules && !types.IsSynchronousCollection(type) && !types.IsCollectionView(type);
-                DomainProjectConventions.Analyze(context, resolved, location, metadata.Types, metadata.Scalars,
-                    checksSealing, isIdentifier, isEvent);
-            }
+            AnalyzeConventions(context, type, location, values);
         }
 
         if (type is { TypeKind: TypeKind.Class, IsAbstract: false } && types.IsEntity(type))
@@ -65,45 +46,67 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
     internal static Location? GetAuthorLocation(ISymbol member) =>
         member.Locations.FirstOrDefault(DomainArchitectureAnalyzer.IsAuthorSource);
 
-    private static void AnalyzeValues(SymbolAnalysisContext context, INamedTypeSymbol type, Location location,
-        bool isIdentifier, bool isValueObject, bool isEnumeration, bool isEvent, MetadataAnalysis metadata)
+    private void AnalyzeConventions(SymbolAnalysisContext context, INamedTypeSymbol type, Location location, DomainValueKinds values)
     {
-        if (isValueObject || isEnumeration)
+        var declaration = type.DeclaringSyntaxReferences.First(reference => reference.SyntaxTree == location.SourceTree)
+            .GetSyntax(context.CancellationToken);
+        if (declaration is not TypeDeclarationSyntax typeDeclaration)
+        {
+            return;
+        }
+
+        var metadata = fullMetadata.Value;
+        var resolved = metadata.Compilation.GetSemanticModel(declaration.SyntaxTree)
+            .GetDeclaredSymbol(typeDeclaration, context.CancellationToken)!;
+        if (values.HasRules)
+        {
+            AnalyzeValues(context, resolved, location, values, metadata);
+        }
+
+        if (isDomainProject)
+        {
+            DomainProjectConventions.Analyze(context, resolved, location, metadata.Types, metadata.Scalars, values);
+        }
+    }
+
+    private static void AnalyzeValues(SymbolAnalysisContext context, INamedTypeSymbol type, Location location,
+        DomainValueKinds values, MetadataAnalysis metadata)
+    {
+        if (values.ValueObject || values.Enumeration)
         {
             ValueDeclarationAnalysis.CheckValueProperties(context, type, location);
         }
 
-        if (isIdentifier)
+        if (values.Identifier)
         {
             ValueDeclarationAnalysis.CheckIdentifier(context, type, location);
         }
 
-        var rules = GetImmutabilityRules(type, isIdentifier, isValueObject, isEnumeration, isEvent);
+        var rules = GetImmutabilityRules(type, values);
         foreach (var rule in rules)
         {
             ImmutableStateAnalysis.ReportViolations(context, type, location, rule, metadata.Types, metadata.Scalars);
         }
     }
 
-    private static IEnumerable<DiagnosticDescriptor> GetImmutabilityRules(INamedTypeSymbol type,
-        bool isIdentifier, bool isValueObject, bool isEnumeration, bool isEvent)
+    private static IEnumerable<DiagnosticDescriptor> GetImmutabilityRules(INamedTypeSymbol type, DomainValueKinds values)
     {
-        if (isIdentifier)
+        if (values.Identifier)
         {
             yield return ArchitectureRules.ImmutableIdentifier;
         }
 
-        if (!type.IsAbstract && isValueObject)
+        if (!type.IsAbstract && values.ValueObject)
         {
             yield return ArchitectureRules.ImmutableValueObject;
         }
 
-        if (!type.IsAbstract && isEnumeration)
+        if (!type.IsAbstract && values.Enumeration)
         {
             yield return ArchitectureRules.ImmutableEnumeration;
         }
 
-        if (isEvent)
+        if (values.DomainEvent)
         {
             yield return ArchitectureRules.ImmutableDomainEvent;
         }

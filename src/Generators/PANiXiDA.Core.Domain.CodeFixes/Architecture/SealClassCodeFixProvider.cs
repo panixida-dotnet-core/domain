@@ -19,6 +19,7 @@ namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
 public sealed class SealClassCodeFixProvider : CodeFixProvider
 {
     private const string Title = "Seal the class";
+    private static readonly FixAllProvider FixAll = DeclarationEdit.CreateFixAll(FindEditAsync);
 
     /// <inheritdoc />
     public override ImmutableArray<string> FixableDiagnosticIds =>
@@ -28,34 +29,30 @@ public sealed class SealClassCodeFixProvider : CodeFixProvider
     ];
 
     /// <inheritdoc />
-    public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
+    public override FixAllProvider GetFixAllProvider() => FixAll;
 
     /// <inheritdoc />
-    public override async Task RegisterCodeFixesAsync(CodeFixContext context)
-    {
-        var token = context.CancellationToken;
-        var model = (await context.Document.GetSemanticModelAsync(token).ConfigureAwait(false))!;
-        var root = await model.SyntaxTree.GetRootAsync(token).ConfigureAwait(false);
-        foreach (var diagnostic in context.Diagnostics)
-        {
-            var span = diagnostic.Location.SourceSpan;
-            if (!diagnostic.Properties.ContainsKey(ArchitectureDiagnosticProperties.SealClass)
-                || root.FindToken(span.Start).Parent is not TypeDeclarationSyntax declaration
-                || declaration.Identifier.Span != span
-                || model.GetDeclaredSymbol(declaration, token) is not
-                { TypeKind: TypeKind.Class, IsAbstract: false, IsSealed: false, IsStatic: false } type
-                || !ClosedTypeEdit.HasClosedAccessibility(type, model.Compilation)
-                || type.GetMembers().Any(NeedsInheritance)
-                || (await SymbolFinder.FindDerivedClassesAsync(type, context.Document.Project.Solution,
-                    cancellationToken: token).ConfigureAwait(false)).Any())
-            {
-                continue;
-            }
+    public override Task RegisterCodeFixesAsync(CodeFixContext context) =>
+        DeclarationEdit.RegisterFixesAsync(context, Title, FindEditAsync);
 
-            var replacement = AddSealed(declaration);
-            context.RegisterCodeFixFromCandidate(Title, await CompiledDeclarationEdit.TryCreateAsync(context.Document,
-                root.ReplaceNode(declaration, replacement), token).ConfigureAwait(false), diagnostic);
+    private static async Task<DeclarationEdit?> FindEditAsync(Document document, SemanticModel model, SyntaxNode root,
+        Diagnostic diagnostic, CancellationToken token)
+    {
+        var span = diagnostic.Location.SourceSpan;
+        if (!diagnostic.Properties.ContainsKey(ArchitectureDiagnosticProperties.SealClass)
+            || root.FindToken(span.Start).Parent is not TypeDeclarationSyntax declaration
+            || declaration.Identifier.Span != span
+            || model.GetDeclaredSymbol(declaration, token) is not
+            { TypeKind: TypeKind.Class, IsAbstract: false, IsSealed: false, IsStatic: false } type
+            || !ClosedTypeEdit.HasClosedAccessibility(type, model.Compilation)
+            || type.GetMembers().Any(NeedsInheritance)
+            || (await SymbolFinder.FindDerivedClassesAsync(type, document.Project.Solution,
+                cancellationToken: token).ConfigureAwait(false)).Any())
+        {
+            return null;
         }
+
+        return new DeclarationEdit(declaration, node => AddSealed((TypeDeclarationSyntax)node));
     }
 
     private static bool NeedsInheritance(ISymbol member) =>

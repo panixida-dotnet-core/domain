@@ -11,7 +11,7 @@ internal static class DomainProjectConventions
     private const string ScalarEventPayloadOption = "pdomain.require_scalar_event_payload";
 
     internal static void Analyze(SymbolAnalysisContext context, INamedTypeSymbol type, Location root,
-        ArchitectureTypes types, ImmutableScalars scalars, bool checksSealing, bool isIdentifier, bool isEvent)
+        ArchitectureTypes types, ImmutableScalars scalars, DomainValueKinds values)
     {
         StaticStateAnalysis.Analyze(context, type, types, scalars);
         if (type is not { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false })
@@ -19,13 +19,13 @@ internal static class DomainProjectConventions
             return;
         }
 
-        if (!type.IsSealed && !checksSealing)
+        if (!type.IsSealed && !ChecksSealing(type, types, values))
         {
             context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ConcreteDomainClass, root,
                 ImmutableStateAnalysis.SealFixProperties, type));
         }
 
-        if (!isIdentifier && (types.IsEntity(type) || types.IsAggregateRoot(type)
+        if (!values.Identifier && (types.IsEntity(type) || types.IsAggregateRoot(type)
             || types.IsValueObject(type) || types.IsEnumeration(type)))
         {
             foreach (var constructor in type.InstanceConstructors)
@@ -38,11 +38,14 @@ internal static class DomainProjectConventions
             }
         }
 
-        if (isEvent && ScalarPayloadLocation(context, type) is { } payloadLocation)
+        if (values.DomainEvent && ScalarPayloadLocation(context, type) is { } payloadLocation)
         {
             EventPayloadAnalysis.Analyze(context, type, payloadLocation, scalars);
         }
     }
+
+    private static bool ChecksSealing(INamedTypeSymbol type, ArchitectureTypes types, DomainValueKinds values) =>
+        values.HasRules && !types.IsSynchronousCollection(type) && !types.IsCollectionView(type);
 
     private static Location? ScalarPayloadLocation(SymbolAnalysisContext context, INamedTypeSymbol type)
     {
