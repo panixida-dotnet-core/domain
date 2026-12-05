@@ -58,13 +58,12 @@ public sealed class PrivateConstructorCodeFixProvider : CodeFixProvider
             ConstructorDeclarationSyntax explicitConstructor when explicitConstructor.Identifier.Span == span =>
                 model.GetDeclaredSymbol(explicitConstructor, token),
             TypeDeclarationSyntax type when type.Identifier.Span == span && CanDeclareDefaultConstructor(type) =>
-                model.GetDeclaredSymbol(type, token)?.InstanceConstructors.FirstOrDefault(constructor =>
-                    constructor.Parameters.IsEmpty && constructor.DeclaredAccessibility != Accessibility.Private),
+                model.GetDeclaredSymbol(type, token)!.InstanceConstructors.FirstOrDefault(constructor => constructor.Parameters.IsEmpty),
             _ => null
         };
 
     private static bool CanDeclareDefaultConstructor(TypeDeclarationSyntax type) =>
-        type.OpenBraceToken.IsKind(SyntaxKind.OpenBraceToken) && !type.OpenBraceToken.IsMissing
+        type.OpenBraceToken.Span.Length > 0
         && (type.ParameterList is null
             || type is ClassDeclarationSyntax { ParameterList: { Parameters.Count: 0 } parameters }
                 && parameters.DescendantTrivia().All(trivia =>

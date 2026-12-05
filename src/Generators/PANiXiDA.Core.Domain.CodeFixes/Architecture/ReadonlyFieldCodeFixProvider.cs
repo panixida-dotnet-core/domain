@@ -36,13 +36,16 @@ public sealed class ReadonlyFieldCodeFixProvider : CodeFixProvider
         var token = context.CancellationToken;
         var model = (await context.Document.GetSemanticModelAsync(token).ConfigureAwait(false))!;
         var root = await model.SyntaxTree.GetRootAsync(token).ConfigureAwait(false);
+        var solution = context.Document.Project.Solution;
 
         foreach (var diagnostic in context.Diagnostics)
         {
             if (!diagnostic.Properties.ContainsKey(ArchitectureDiagnosticProperties.ReadonlyField)
                 || FindField(root, model, diagnostic, token) is not { } candidate
                 || PrivateMemberAccess.HasDynamicAccess(model.Compilation, candidate.Symbol, token)
-                || await UsesValueReceiverAsync(context.Document.Project.Solution, candidate.Symbol, token).ConfigureAwait(false))
+                || candidate.Symbol.IsStatic && await PrivateMemberAccess.HasTypeLiteralAsync(solution, candidate.Symbol.ContainingType, token)
+                    .ConfigureAwait(false)
+                || await UsesValueReceiverAsync(solution, candidate.Symbol, token).ConfigureAwait(false))
             {
                 continue;
             }

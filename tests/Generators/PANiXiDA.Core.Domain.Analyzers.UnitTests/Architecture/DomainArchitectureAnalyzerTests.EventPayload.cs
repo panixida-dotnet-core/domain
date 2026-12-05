@@ -139,6 +139,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
     [Theory(DisplayName = "Metadata fields remain visible when their generated names do not identify a matching property")]
     [InlineData("MissingMember")]
     [InlineData("AlternateType")]
+    [InlineData("StaticPayload")]
     public async Task EventPayload_Should_ReportMetadataField_When_ItsBackingPropertyDoesNotMatch(string name)
     {
         const string metadata = """
@@ -146,6 +147,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
             {
                 public T MetadataValue { get; } = default!;
                 public long AlternateType => 0;
+                public static T StaticPayload => default!;
             }
             """;
         const string source = "public sealed record Message : AtRest<ImmutableArray<int>>;";

@@ -14,7 +14,7 @@ internal static class ConstructorUses
         var references = await SymbolFinder.FindReferencesAsync(constructor, project.Solution, token).ConfigureAwait(false);
         foreach (var reference in references.SelectMany(item => item.Locations))
         {
-            if (reference.IsCandidateLocation || reference.Document.Project.Id != project.Id)
+            if (reference.IsCandidateLocation)
             {
                 return false;
             }
@@ -37,7 +37,7 @@ internal static class ConstructorUses
 
     private static bool IsInsideType(ISymbol? symbol, INamedTypeSymbol type)
     {
-        for (var current = symbol?.ContainingType; current is not null; current = current.ContainingType)
+        for (var current = symbol; current is not null; current = current.ContainingSymbol)
         {
             if (SymbolEqualityComparer.Default.Equals(current, type))
             {

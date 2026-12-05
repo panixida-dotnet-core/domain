@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.Text;
 
 using PANiXiDA.Core.Domain.CodeFixes.Architecture;
 
@@ -24,6 +25,8 @@ public sealed partial class DeclarationCodeFixTests
     [InlineData("PDOMAIN018", "file class Sample;", "file sealed class Sample")]
     [InlineData("PDOMAIN018", "internal class Sample { public override string ToString() => string.Empty; }", "internal sealed class Sample")]
     [InlineData("PDOMAIN020", StaticFieldSource, "private static readonly int _value")]
+    [InlineData("PDOMAIN020", StaticFieldSource + " internal static class Consumer { public static int Read() => Sample.Get(); }",
+        "private static readonly int _value")]
     [InlineData("PDOMAIN020", "internal static class Sample { private static int _value; static Sample() => _value = 1; }",
         "private static readonly int _value")]
     [InlineData("PDOMAIN021", ExplicitConstructorSource, "private Sample(int value) => Value = value;")]
@@ -37,7 +40,11 @@ public sealed partial class DeclarationCodeFixTests
         "private Sample()")]
     [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample(\n) : IEntity { public static Sample Create() => new(); }",
         "private Sample()")]
+    [InlineData("PDOMAIN021", EntityImport + "internal sealed partial class Sample() { public static Sample Create() => new(); } " +
+        "internal sealed partial class Sample : IEntity;", "private Sample()")]
     [InlineData("PDOMAIN009", "using PANiXiDA.Core.Domain.DomainEvents; internal record Sample : DomainEvent;", "internal sealed record Sample")]
+    [InlineData("PDOMAIN007", "using PANiXiDA.Core.Domain.ValueObjects; internal class Sample : ValueObject { private Sample() { } " +
+        "protected override System.Collections.Generic.IEnumerable<object?> GetEqualityComponents() => []; }", "internal sealed class Sample")]
     public async Task DomainConventionFix_Should_PreserveConstructionAndState_When_TheEditIsSafe(string rule, string source, string expected)
     {
         using var workspace = new AdhocWorkspace();
@@ -62,6 +69,9 @@ public sealed partial class DeclarationCodeFixTests
     [InlineData("PDOMAIN018", "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Friend\")] internal class Sample;")]
     [InlineData("PDOMAIN020", "internal static class Sample { public static int Value = 1; }")]
     [InlineData("PDOMAIN020", "internal static class Sample { private static int _value; public static void Reset() => _value = 0; }")]
+    [InlineData("PDOMAIN020", "internal static class Sample { private static int _value = 1; public static int Read() => _value; " +
+        "public static void Reset() => typeof(Sample).GetField(nameof(_value), System.Reflection.BindingFlags.Static | " +
+        "System.Reflection.BindingFlags.NonPublic)!.SetValue(null, 0); }")]
     [InlineData("PDOMAIN020", "internal static class Sample { private static int[] _items = []; }")]
     [InlineData("PDOMAIN020", "internal static class Sample { public static int Value { get; private set; } }")]
     [InlineData("PDOMAIN021", EntityImport + "public sealed class Sample : IEntity { public Sample() { } public static Sample Create() => new(); }")]
@@ -75,6 +85,7 @@ public sealed partial class DeclarationCodeFixTests
     [InlineData("PDOMAIN021", EntityImport + "internal sealed record Sample() : IEntity { public static Sample Create() => new(); }")]
     [InlineData("PDOMAIN021", EntityImport + "internal class Base; internal sealed class Sample() : Base(), IEntity { public static Sample Create() => new(); }")]
     [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample(int value) : IEntity { public int Value => value; public static Sample Create() => new(1); }")]
+    [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample(/* keep */) : IEntity { public static Sample Create() => new(); }")]
     [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample : IEntity { [System.Obsolete] public Sample() { } public static Sample Create() => new(); }")]
     [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample : IEntity { internal Sample() { } public static Sample Create() => new(); } " +
         "internal static class Consumer { public static Sample Create() => new(); }")]
@@ -83,6 +94,9 @@ public sealed partial class DeclarationCodeFixTests
         "internal static class Consumer { public static Sample Create() => System.Activator.CreateInstance<Sample>(); }")]
     [InlineData("PDOMAIN021", ExplicitConstructorSource + " internal static class Consumer { public static Sample Create(dynamic value) => new Sample(value); }")]
     [InlineData("PDOMAIN021", ExplicitConstructorSource + " internal static class Consumer { public static Sample Create(dynamic value) => new(value); }")]
+    [InlineData("PDOMAIN021", EntityImport + "internal sealed class Sample : IEntity { public Sample(string s) { } " +
+        "public Sample(System.Uri uri) { } public static Sample Create() => new Sample(\"valid\"); " +
+        "public static Sample Ambiguous() => new Sample(null); }")]
     public async Task DomainConventionFix_Should_SkipUnsafeEdits_When_ConstructionOrStateWouldChange(string rule, string source)
     {
         using var workspace = new AdhocWorkspace();
@@ -95,6 +109,24 @@ public sealed partial class DeclarationCodeFixTests
         {
             Assert.Empty(await GetActionsAsync(GetDomainConventionProvider(rule), document, diagnostic, token));
         }
+    }
+
+    [Theory(DisplayName = "Constructor fixes require the exact constructor or type identifier span")]
+    [InlineData(ExplicitConstructorSource, false)]
+    [InlineData(ExplicitConstructorSource, true)]
+    [InlineData(EntityImport + "internal sealed class Sample : IEntity { public static Sample Create() => new(); }", false)]
+    public async Task ConstructorFix_Should_RequireAMatchingIdentifier_When_DiagnosticSpanIsStale(string source, bool outside)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = CreateProject(workspace, "Sample.Domain").AddDocument("Sample.cs", source);
+        var token = TestContext.Current.CancellationToken;
+        var diagnostic = Assert.Single(await ArchitectureDiagnostics.AnalyzeProjectAsync(document.Project, token));
+        var span = outside ? new TextSpan(source.IndexOf("Value {", StringComparison.Ordinal), "Value".Length)
+            : diagnostic.Location.SourceSpan;
+        var changedLocation = Location.Create(diagnostic.Location.SourceTree!, new TextSpan(span.Start, span.Length - 1));
+        var changedDiagnostic = Diagnostic.Create(diagnostic.Descriptor, changedLocation, "Sample");
+
+        Assert.Empty(await GetActionsAsync(new PrivateConstructorCodeFixProvider(), document, changedDiagnostic, token));
     }
 
     [Theory(DisplayName = "Domain convention Fix All works across projects and is idempotent")]
