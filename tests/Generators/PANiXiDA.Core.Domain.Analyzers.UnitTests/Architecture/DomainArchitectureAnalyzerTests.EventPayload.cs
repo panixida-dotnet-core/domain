@@ -29,25 +29,30 @@ public sealed partial class DomainArchitectureAnalyzerTests
         Assert.DoesNotContain(diagnostics, issue => issue.Id == "PDOMAIN009");
     }
 
-    [Fact(DisplayName = "Scalar payload checks use author declarations and support global configuration")]
-    public async Task EventPayload_Should_UseGlobalConfiguration_When_FirstPartialDeclarationIsGenerated()
+    [Theory(DisplayName = "Scalar payload checks use author declarations and support global configuration")]
+    [InlineData("Generated/Message.cs")]
+    [InlineData("Message.g.cs")]
+    public async Task EventPayload_Should_UseGlobalConfiguration_When_FirstPartialDeclarationIsGenerated(string generatedPath)
     {
-        const string generated = "public sealed partial record Message : DomainEvent;";
-        const string authored = """
-            public sealed partial record Message
+        const string generated = """
+            public abstract record Payload : DomainEvent
             {
-                public System.Collections.Immutable.ImmutableArray<int> Values => [];
+                public ImmutableArray<int> Values => [];
             }
+
+            public sealed partial record Message : Payload;
             """;
+        const string authored = "public sealed partial record Message;";
         var token = TestContext.Current.CancellationToken;
-        var compilation = CreateCompilation(Imports + "\n" + generated, DomainAssembly, "Generated/Message.cs")
+        var compilation = CreateCompilation(Imports + "\n" + generated, DomainAssembly, generatedPath)
             .AddSyntaxTrees(CSharpSyntaxTree.ParseText(authored, path: "Message.cs", cancellationToken: token));
         var options = new AnalyzerOptions([], new TestProjectOptions(EventPayloadSetting, globalOnly: true));
 
         var diagnostics = await AnalyzeAsync(compilation, options: options);
 
         var issue = Assert.Single(diagnostics, issue => issue.Id == EventPayloadRule);
-        Assert.Contains("Message.Values", issue.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("Payload.Values", issue.GetMessage(), StringComparison.Ordinal);
+        Assert.Equal("Message.cs", issue.Location.SourceTree!.FilePath);
     }
 
     [Theory(DisplayName = "Only reflection-compatible scalars and their nullable forms are valid event payloads")]

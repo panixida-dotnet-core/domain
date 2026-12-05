@@ -50,7 +50,7 @@ internal static class DomainProjectConventions
     private static Location? ScalarPayloadLocation(SymbolAnalysisContext context, INamedTypeSymbol type)
     {
         var options = context.Options.AnalyzerConfigOptionsProvider;
-        return type.Locations.FirstOrDefault(location => DomainArchitectureAnalyzer.IsAuthorSource(location)
+        return type.Locations.FirstOrDefault(location => SourceDeclarations.IsAuthored(context, location)
             && (options.GetOptions(location.SourceTree!).TryGetValue(ScalarEventPayloadOption, out var value)
                 ? string.Equals(value, bool.TrueString, StringComparison.OrdinalIgnoreCase)
                 : DomainArchitectureAnalyzer.IsEnabled(options.GlobalOptions, ScalarEventPayloadOption)));
