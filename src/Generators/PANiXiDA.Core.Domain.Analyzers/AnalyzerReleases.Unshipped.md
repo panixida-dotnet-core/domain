@@ -20,3 +20,4 @@ PDOMAIN013 | PDomain | Warning | Value object and enumeration properties must be
 PDOMAIN014 | PDomain | Warning | Strongly typed ID constructors must be private.
 PDOMAIN015 | PDomain | Warning | Strongly typed ID properties must be get-only.
 PDOMAIN016 | PDomain | Warning | Do not create default strongly typed IDs.
+PDOMAIN017 | PDomain | Warning | Strongly typed IDs must use their factories.

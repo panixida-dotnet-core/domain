@@ -72,7 +72,7 @@ With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` and
 ## Domain conventions
 
 Reference the package directly in each project you want to analyze. The domain
-analyzers check state and API conventions at compile time. They report
+analyzers check state, contracts, and identifier creation at compile time. They report
 architecture violations as warnings by default. To treat these diagnostics as
 errors, add this to `.editorconfig`.
 

@@ -29,17 +29,18 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
 
         var model = context.SemanticModel;
         var cancellationToken = context.CancellationToken;
+        var rule = ArchitectureRules.DefaultIdentifier;
         var type = context.Node switch
         {
             BaseObjectCreationExpressionSyntax { ArgumentList.Arguments.Count: > 0 } => null,
             ArrayCreationExpressionSyntax => GetUninitializedArrayElement(model.GetOperation(context.Node, cancellationToken)),
-            InvocationExpressionSyntax => GetDefaultInvocationType(model.GetOperation(context.Node, cancellationToken)),
+            InvocationExpressionSyntax => GetInvocationType(model.GetOperation(context.Node, cancellationToken), out rule),
             _ => model.GetTypeInfo(context.Node, cancellationToken).Type
         };
 
         if (type is not null && types.IsIdentifier(type))
         {
-            context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.DefaultIdentifier, location, type));
+            context.ReportDiagnostic(Diagnostic.Create(rule, location, type));
         }
     }
 
@@ -49,8 +50,10 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
                 ? array.ElementType
                 : null;
 
-    private ITypeSymbol? GetDefaultInvocationType(IOperation? operation)
+    private ITypeSymbol? GetInvocationType(IOperation? operation, out DiagnosticDescriptor rule)
     {
+        rule = ArchitectureRules.DefaultIdentifier;
+
         if (operation is not IInvocationOperation invocation)
         {
             return null;
@@ -78,10 +81,10 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
             return null;
         }
 
-        return GetParameterlessActivationType(invocation);
+        return GetActivationType(invocation, ref rule);
     }
 
-    private static ITypeSymbol? GetParameterlessActivationType(IInvocationOperation invocation)
+    private static ITypeSymbol? GetActivationType(IInvocationOperation invocation, ref DiagnosticDescriptor rule)
     {
         if (!invocation.TargetMethod.TypeArguments.IsEmpty)
         {
@@ -95,12 +98,17 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
 
         var arguments = invocation.Arguments.FirstOrDefault(argument =>
             argument.Parameter!.Name == ActivatorArgumentsParameterName);
-        return arguments is null || IsEmptyArgumentList(arguments.Value) ? type.TypeOperand : null;
+        if (arguments is not null && !IsEmptyArgumentList(arguments.Value))
+        {
+            rule = ArchitectureRules.ReflectiveIdentifierCreation;
+        }
+
+        return type.TypeOperand;
     }
 
     private static bool IsEmptyArgumentList(IOperation operation)
     {
-        while (operation is IConversionOperation conversion)
+        while (operation is IConversionOperation { OperatorMethod: null } conversion)
         {
             operation = conversion.Operand;
         }

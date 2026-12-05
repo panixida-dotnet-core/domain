@@ -14,6 +14,7 @@ internal static class DomainDiagnosticIds
     internal const string IdentifierConstructor = "PDOMAIN014";
     internal const string IdentifierProperty = "PDOMAIN015";
     internal const string DefaultIdentifier = "PDOMAIN016";
+    internal const string ReflectiveIdentifierCreation = "PDOMAIN017";
     internal const string EnumerationPartialRequired = "PDOMAIN101";
     internal const string ValueObjectPartialRequired = "PDOMAIN201";
     internal const string StronglyTypedIdPartialRequired = "PDOMAIN301";

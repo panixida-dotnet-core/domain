@@ -65,4 +65,10 @@ internal static class ArchitectureRules
         "Do not create default strongly typed IDs",
         "Use a factory or an explicit valid fallback for strongly typed ID '{0}'",
         DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ReflectiveIdentifierCreation = new(
+        DomainDiagnosticIds.ReflectiveIdentifierCreation,
+        "Strongly typed IDs must use their factories",
+        "Create strongly typed ID '{0}' through its factory instead of passing constructor arguments to Activator.CreateInstance",
+        DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 }
