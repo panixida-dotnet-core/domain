@@ -18,7 +18,7 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
     internal void Analyze(SymbolAnalysisContext context)
     {
         var type = (INamedTypeSymbol)context.Symbol;
-        var location = type.Locations.FirstOrDefault(candidate => SourceDeclarations.IsAuthored(context, candidate));
+        var location = SourceDeclarations.GetAuthoredLocation(context, type);
         if (location is null)
         {
             return;

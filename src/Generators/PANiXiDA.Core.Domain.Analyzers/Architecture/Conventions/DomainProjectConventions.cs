@@ -33,7 +33,7 @@ internal static class DomainProjectConventions
                 if (constructor.DeclaredAccessibility != Accessibility.Private)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.DomainObjectConstructor,
-                        DeclarationAnalysis.LocationFor(constructor, root), constructor));
+                        SourceDeclarations.GetAuthoredLocation(context, constructor) ?? root, constructor));
                 }
             }
         }

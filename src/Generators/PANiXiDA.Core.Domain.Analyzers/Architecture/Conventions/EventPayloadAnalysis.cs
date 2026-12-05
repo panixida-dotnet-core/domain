@@ -40,7 +40,7 @@ internal static class EventPayloadAnalysis
             if (reported.Add(owner))
             {
                 var location = SymbolEqualityComparer.Default.Equals(ownerType, type)
-                    ? DeclarationAnalysis.LocationFor(owner, root)
+                    ? SourceDeclarations.GetAuthoredLocation(context, owner) ?? root
                     : root;
                 context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ScalarDomainEventPayload,
                     location, type, owner, payloadType));

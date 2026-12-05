@@ -40,7 +40,10 @@ public sealed partial class DomainArchitectureAnalyzerTests
                 public ImmutableArray<int> Values => [];
             }
 
-            public sealed partial record Message : Payload;
+            public sealed partial record Message : Payload
+            {
+                public ImmutableArray<int> GeneratedValues => [];
+            }
             """;
         const string authored = "public sealed partial record Message;";
         var token = TestContext.Current.CancellationToken;
@@ -50,9 +53,11 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(compilation, options: options);
 
-        var issue = Assert.Single(diagnostics, issue => issue.Id == EventPayloadRule);
-        Assert.Contains("Payload.Values", issue.GetMessage(), StringComparison.Ordinal);
-        Assert.Equal("Message.cs", issue.Location.SourceTree!.FilePath);
+        var payload = diagnostics.Where(issue => issue.Id == EventPayloadRule).ToArray();
+        Assert.Equal(2, payload.Length);
+        Assert.Contains(payload, issue => issue.GetMessage().Contains("Payload.Values", StringComparison.Ordinal));
+        Assert.Contains(payload, issue => issue.GetMessage().Contains("Message.GeneratedValues", StringComparison.Ordinal));
+        Assert.All(payload, issue => Assert.Equal("Message.cs", issue.Location.SourceTree!.FilePath));
     }
 
     [Theory(DisplayName = "Only reflection-compatible scalars and their nullable forms are valid event payloads")]
