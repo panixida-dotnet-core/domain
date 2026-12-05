@@ -52,7 +52,7 @@ public sealed class ReadonlyFieldCodeFixProvider : CodeFixProvider
         return new DeclarationEdit(candidate.Declaration, AddReadonly);
     }
 
-    private static SyntaxNode AddReadonly(SyntaxNode node) =>
+    private static FieldDeclarationSyntax AddReadonly(SyntaxNode node) =>
         ((FieldDeclarationSyntax)node).WithoutLeadingTrivia().AddModifiers(SyntaxFactory.Token(SyntaxKind.ReadOnlyKeyword))
             .WithLeadingTrivia(node.GetLeadingTrivia()).WithAdditionalAnnotations(Formatter.Annotation);
 
