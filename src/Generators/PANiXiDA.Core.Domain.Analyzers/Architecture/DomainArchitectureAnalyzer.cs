@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Identifiers;
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Signatures;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture;
 
@@ -26,7 +27,8 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
         ArchitectureRules.ImmutableDomainEvent, ArchitectureRules.ImmutableIdentifier,
         ArchitectureRules.RepositorySignature, ArchitectureRules.EntityParameter,
         ArchitectureRules.DomainValueProperty, ArchitectureRules.IdentifierConstructor,
-        ArchitectureRules.IdentifierProperty, ArchitectureRules.DefaultIdentifier
+        ArchitectureRules.IdentifierProperty, ArchitectureRules.DefaultIdentifier,
+        ArchitectureRules.ReflectiveIdentifierCreation
     ];
 
     /// <inheritdoc />
@@ -48,8 +50,10 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            var declarations = new DeclarationAnalysis((CSharpCompilation)start.Compilation, types);
+            var repositories = new RepositorySignatureAnalysis(start.Compilation, types);
+            var declarations = new DeclarationAnalysis((CSharpCompilation)start.Compilation, types, repositories);
             start.RegisterSymbolAction(declarations.Analyze, SymbolKind.NamedType);
+            start.RegisterCompilationEndAction(repositories.Analyze);
 
             var defaults = new DefaultIdentifierAnalysis(start.Compilation, types);
             start.RegisterSyntaxNodeAction(defaults.Analyze, SyntaxKind.DefaultLiteralExpression, SyntaxKind.DefaultExpression,

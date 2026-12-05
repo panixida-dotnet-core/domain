@@ -8,7 +8,7 @@ using PANiXiDA.Core.Domain.Analyzers.Architecture.Signatures;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture;
 
-internal sealed class DeclarationAnalysis(CSharpCompilation compilation, ArchitectureTypes types)
+internal sealed class DeclarationAnalysis(CSharpCompilation compilation, ArchitectureTypes types, RepositorySignatureAnalysis repositories)
 {
     private readonly Lazy<MetadataAnalysis> fullMetadata = new(() => new MetadataAnalysis(compilation));
 
@@ -37,7 +37,7 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
 
         if (type.TypeKind == TypeKind.Interface && types.IsRepository(type))
         {
-            SignatureAnalysis.AnalyzeRepositoryMethods(context, type, types);
+            repositories.AnalyzeDeclaredMethods(context, type, location);
         }
     }
 

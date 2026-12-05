@@ -44,6 +44,9 @@ internal sealed class ArchitectureTypes(Compilation compilation)
 
     internal bool IsCollectionView(ITypeSymbol type) => stateTypes.IsMemoryView(type);
 
+    internal IEnumerable<INamedTypeSymbol> GetClosedRepositoryContracts(INamedTypeSymbol type) =>
+        type.AllInterfaces.Where(contract => Matches(contract, repository) && !ContainsTypeParameter(contract));
+
     internal IEnumerable<ITypeSymbol> GetSpecifications(ITypeSymbol type) =>
         SelfAndInterfaces(type).Where(item => Matches(item, specification)).Select(item => item.TypeArguments[0]);
 
@@ -64,6 +67,9 @@ internal sealed class ArchitectureTypes(Compilation compilation)
     internal static bool ContainsArgument(ITypeSymbol container, ITypeSymbol candidate) =>
         DomainStateTypes.GetTypeArguments(container).Any(argument =>
             SymbolEqualityComparer.Default.Equals(argument, candidate) || ContainsArgument(argument, candidate));
+
+    private static bool ContainsTypeParameter(ITypeSymbol type) =>
+        type is ITypeParameterSymbol || DomainStateTypes.GetTypeArguments(type).Any(ContainsTypeParameter);
 
     private static bool Implements(ITypeSymbol type, INamedTypeSymbol? contract) =>
         contract is not null && EnumerateConstraints(type)

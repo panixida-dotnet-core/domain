@@ -5,9 +5,6 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Signatures;
 
 internal static class SignatureAnalysis
 {
-    private const string ReturnType = "return type";
-    private const string Parameter = "parameter";
-
     internal static void AnalyzeEntityMethods(SymbolAnalysisContext context, INamedTypeSymbol type, ArchitectureTypes types)
     {
         foreach (var method in type.GetMembers().OfType<IMethodSymbol>()
@@ -21,32 +18,6 @@ internal static class SignatureAnalysis
                     context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.EntityParameter, location,
                         parameter.Name, parameter.Type));
                 }
-            }
-        }
-    }
-
-    internal static void AnalyzeRepositoryMethods(SymbolAnalysisContext context, INamedTypeSymbol type, ArchitectureTypes types)
-    {
-        var contracts = new RepositorySignatureTypes(context.Compilation, types);
-        foreach (var method in type.GetMembers().OfType<IMethodSymbol>()
-            .Where(method => !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public))
-        {
-            var location = DeclarationAnalysis.GetAuthorLocation(method.AssociatedSymbol ?? method);
-            if (location is null)
-            {
-                continue;
-            }
-
-            if (!contracts.IsAllowed(method.ReturnType))
-            {
-                context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.RepositorySignature, location,
-                    method, method.ReturnType, ReturnType));
-            }
-
-            foreach (var parameter in method.Parameters.Where(parameter => !contracts.IsAllowed(parameter.Type)))
-            {
-                context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.RepositorySignature,
-                    DeclarationAnalysis.LocationFor(parameter, location), method, parameter.Type, Parameter));
             }
         }
     }
