@@ -108,7 +108,7 @@ internal sealed class DefaultIdentifierAnalysis(Compilation compilation, Archite
 
     private static bool IsEmptyArgumentList(IOperation operation)
     {
-        while (operation is IConversionOperation conversion)
+        while (operation is IConversionOperation { OperatorMethod: null } conversion)
         {
             operation = conversion.Operand;
         }

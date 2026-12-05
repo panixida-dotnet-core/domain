@@ -4,6 +4,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
 {
     [Theory(DisplayName = "Reflection with arguments reports the factory bypass diagnostic only")]
     [InlineData("Activator.CreateInstance(typeof(Id), args)", "PDOMAIN017")]
+    [InlineData("Activator.CreateInstance(typeof(Id), args: (Arguments?)null)", "PDOMAIN017")]
     [InlineData("RuntimeActivator.CreateInstance(args: args, type: typeof(IdAlias))", "PDOMAIN017")]
     [InlineData("Activator.CreateInstance(typeof(IdAlias), Guid.NewGuid())", "PDOMAIN017")]
     [InlineData("Activator.CreateInstance(typeof(T), args: [Guid.NewGuid()])", "PDOMAIN017")]
@@ -34,6 +35,11 @@ public sealed partial class DomainArchitectureAnalyzerTests
             {
                 public static object? Create<T>(Type type, object?[] args, BindingFlags flags) where T : struct, IStronglyTypedId
                     => {{expression}};
+            }
+
+            public sealed class Arguments
+            {
+                public static implicit operator object?[](Arguments? args) => [Guid.NewGuid()];
             }
 
             public static class LocalActivator

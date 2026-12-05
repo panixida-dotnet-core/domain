@@ -44,6 +44,9 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
     private const string RepositoryConsumer = """
         using System;
+        using System.Collections.Generic;
+        using System.Threading;
+        using System.Threading.Tasks;
         using PANiXiDA.Core.Domain.Abstractions;
         using PANiXiDA.Core.Domain.AggregateRoots;
         using PANiXiDA.Core.Domain.Identifiers;
@@ -163,6 +166,63 @@ public sealed partial class DomainArchitectureAnalyzerTests
         Assert.All(diagnostics, diagnostic => Assert.Equal("Consumer.cs", diagnostic.Location.SourceTree!.FilePath));
     }
 
+    [Fact(DisplayName = "Types with the same qualified name in different assemblies keep distinct signatures")]
+    public async Task RepositorySignatures_Should_ValidateBothContracts_When_ArgumentsUseAssemblyAliases()
+    {
+        var references = GetRepositoryReferences().ToArray();
+        var contracts = EmitReference(RepositoryContracts, references);
+        var good = EmitReference("namespace Sample; public sealed class Model : PANiXiDA.Core.Domain.AggregateRoots.IAggregateRoot;",
+            [.. references, contracts], "AllowedModel").WithAliases(["good"]);
+        var bad = EmitReference("namespace Sample; public sealed class Model;", references, "InvalidModel").WithAliases(["bad"]);
+        const string aliases = "extern alias good; extern alias bad;\n";
+        const string repository = """
+            public interface IRoots : IRepository<Id, good::Sample.Model>, IRepository<Id, bad::Sample.Model>;
+            """;
+        var compilation = CreateCompilation(aliases + RepositoryConsumer + Identifier + "\n" + repository,
+            references: [.. references, contracts, good, bad]);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(3, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("PDOMAIN011", diagnostic.Id));
+    }
+
+    [Fact(DisplayName = "Renaming a method type parameter does not duplicate a redeclared signature")]
+    public async Task RepositorySignatures_Should_MatchGenericParameterOrdinals_When_ARepositoryRedeclaresAMethod()
+    {
+        const string addedMethod = "T Pick<T>(TId id, T value) where T : PANiXiDA.Core.Domain.Identifiers.IStronglyTypedId;";
+        var contract = RepositoryContracts.Replace("private static int InternalMethod", addedMethod + "\n        private static int InternalMethod",
+            StringComparison.Ordinal);
+        var compilation = CompileRepositoryConsumer("""
+            public interface IRoots : IRepository<Guid, Root>
+            {
+                new TValue Pick<TValue>(Guid key, TValue input) where TValue : IStronglyTypedId;
+            }
+            """, contract);
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("PDOMAIN011", diagnostic.Id));
+    }
+
+    [Theory(DisplayName = "Overloaded repository methods leave distinct inherited signatures visible")]
+    [InlineData("ValueTask<IAsyncEnumerable<Root>> Find<T>(Guid id, CancellationToken token);", 2)]
+    [InlineData("ref readonly Root Find(Guid id, CancellationToken token);", 2)]
+    [InlineData("ValueTask<IAsyncEnumerable<Root>> Find(Guid id);", 2)]
+    [InlineData("ValueTask<IAsyncEnumerable<Root>> Find(ref Guid id, CancellationToken token);", 2)]
+    [InlineData("Task<Root> Find(Guid id, CancellationToken token);", 2)]
+    [InlineData("ValueTask<IAsyncEnumerable<Root>> Find(Id id, CancellationToken token);", 1)]
+    public async Task RepositorySignatures_Should_KeepDistinctOverloads_When_ARepositoryHasSimilarMethods(string declaration, int expected)
+    {
+        var compilation = CompileRepositoryConsumer("public interface IRoots : IRepository<Guid, Root> { " + declaration + " }");
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        Assert.Equal(expected, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("PDOMAIN011", diagnostic.Id));
+    }
+
     private static CSharpCompilation CompileSourceRepositoryConsumer(string source, string contracts)
     {
         var tree = CSharpSyntaxTree.ParseText(contracts, path: "DomainContract.cs",
@@ -172,10 +232,10 @@ public sealed partial class DomainArchitectureAnalyzerTests
             .AddSyntaxTrees(tree);
     }
 
-    private static CSharpCompilation CompileRepositoryConsumer(string source)
+    private static CSharpCompilation CompileRepositoryConsumer(string source, string contractSource = RepositoryContracts)
     {
         var references = GetRepositoryReferences().ToArray();
-        var contracts = EmitReference(RepositoryContracts, references);
+        var contracts = EmitReference(contractSource, references);
 
         return CreateCompilation(RepositoryConsumer + Identifier + "\n" + source, references: [.. references, contracts]);
     }

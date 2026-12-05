@@ -10,30 +10,24 @@ internal sealed class RepositorySignatureAnalysis(Compilation compilation, Archi
     private const string ReturnType = "return type";
     private const string Parameter = "parameter";
 
-    private static readonly SymbolDisplayFormat SignatureFormat = new(
-        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
-        genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
-        memberOptions: SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef,
-        parameterOptions: SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeParamsRefOut);
-
-    private readonly ConcurrentDictionary<INamedTypeSymbol, (Location Location, HashSet<string> Signatures)> repositories =
+    private readonly ConcurrentDictionary<INamedTypeSymbol, (Location Location, List<IMethodSymbol> Methods)> repositories =
         new(SymbolEqualityComparer.Default);
     private readonly RepositorySignatureTypes contracts = new(compilation, types);
 
     internal void AnalyzeDeclaredMethods(SymbolAnalysisContext context, INamedTypeSymbol type, Location repositoryLocation)
     {
-        var signatures = new HashSet<string>(StringComparer.Ordinal);
+        var methods = new List<IMethodSymbol>();
         foreach (var method in GetPublicInstanceMethods(type))
         {
             var location = DeclarationAnalysis.GetAuthorLocation(method.AssociatedSymbol ?? method);
             if (location is not null)
             {
-                signatures.Add(method.ToDisplayString(SignatureFormat));
+                methods.Add(method);
                 AnalyzeMethod(context.ReportDiagnostic, method, location, inherited: false);
             }
         }
 
-        repositories.TryAdd(type, (repositoryLocation, signatures));
+        repositories.TryAdd(type, (repositoryLocation, methods));
     }
 
     internal void Analyze(CompilationAnalysisContext context)
@@ -41,27 +35,35 @@ internal sealed class RepositorySignatureAnalysis(Compilation compilation, Archi
         foreach (var repository in repositories)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            AnalyzeInheritedMethods(context.ReportDiagnostic, repository.Key, repository.Value.Location, repository.Value.Signatures);
+            AnalyzeInheritedMethods(context.ReportDiagnostic, repository.Key, repository.Value.Location, repository.Value.Methods);
         }
     }
 
-    private void AnalyzeInheritedMethods(Action<Diagnostic> report, INamedTypeSymbol type, Location repositoryLocation, HashSet<string> signatures)
+    private void AnalyzeInheritedMethods(Action<Diagnostic> report, INamedTypeSymbol type, Location repositoryLocation,
+        List<IMethodSymbol> methods)
     {
-        foreach (var contract in types.GetClosedRepositoryContracts(type))
+        foreach (var contract in types.GetClosedRepositoryContracts(type).Where(contract => !HasSourceRepositoryWithContract(type, contract)))
         {
-            if (HasSourceRepositoryWithContract(type, contract))
+            foreach (var method in GetPublicInstanceMethods(contract).Where(candidate => !methods.Any(method => HasSameSignature(method, candidate))))
             {
-                continue;
-            }
-
-            foreach (var method in GetPublicInstanceMethods(contract))
-            {
-                if (signatures.Add(method.ToDisplayString(SignatureFormat)))
-                {
-                    AnalyzeMethod(report, method, repositoryLocation, inherited: true);
-                }
+                methods.Add(method);
+                AnalyzeMethod(report, method, repositoryLocation, inherited: true);
             }
         }
+    }
+
+    private static bool HasSameSignature(IMethodSymbol left, IMethodSymbol right)
+    {
+        if (left.Name != right.Name || left.Arity != right.Arity || left.RefKind != right.RefKind
+            || left.Parameters.Length != right.Parameters.Length)
+        {
+            return false;
+        }
+
+        var candidate = right.IsGenericMethod ? right.Construct(left.TypeArguments.ToArray()) : right;
+        return SymbolEqualityComparer.Default.Equals(left.ReturnType, candidate.ReturnType)
+            && left.Parameters.Zip(candidate.Parameters, (first, second) =>
+                first.RefKind == second.RefKind && SymbolEqualityComparer.Default.Equals(first.Type, second.Type)).All(equal => equal);
     }
 
     private static IEnumerable<IMethodSymbol> GetPublicInstanceMethods(INamedTypeSymbol type) =>
@@ -87,14 +89,12 @@ internal sealed class RepositorySignatureAnalysis(Compilation compilation, Archi
                 method, method.ReturnType, ReturnType));
         }
 
-        foreach (var parameter in method.Parameters)
+        foreach (var parameter in method.Parameters.Where(parameter =>
+            IsNewViolation(parameter.Type, checkedDeclaration?.Parameters[parameter.Ordinal].Type)))
         {
-            if (IsNewViolation(parameter.Type, checkedDeclaration?.Parameters[parameter.Ordinal].Type))
-            {
-                var parameterLocation = inherited ? location : DeclarationAnalysis.LocationFor(parameter, location);
-                report(Diagnostic.Create(ArchitectureRules.RepositorySignature, parameterLocation,
-                    method, parameter.Type, Parameter));
-            }
+            var parameterLocation = inherited ? location : DeclarationAnalysis.LocationFor(parameter, location);
+            report(Diagnostic.Create(ArchitectureRules.RepositorySignature, parameterLocation,
+                method, parameter.Type, Parameter));
         }
     }
 
