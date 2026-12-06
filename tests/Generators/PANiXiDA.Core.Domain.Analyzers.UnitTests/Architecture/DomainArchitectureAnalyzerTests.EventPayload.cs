@@ -2,37 +2,34 @@ using System.Text;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.Architecture;
 
 public sealed partial class DomainArchitectureAnalyzerTests
 {
     private const string EventPayloadRule = "PDOMAIN019";
-    private const string EventPayloadSetting = "pdomain.require_scalar_event_payload";
     private static readonly string[] HiddenPayloadMembers =
         ["_hidden", "PrivateMetadataValue", "MetadataValue", "PrivateValue", "InternalValue", "Property"];
 
-    [Theory(DisplayName = "Scalar event payload checks can be enabled without changing immutability checks")]
-    [InlineData(DomainAssembly, true, true)]
-    [InlineData(DomainAssembly, false, false)]
-    [InlineData("Sample.Application", true, false)]
-    public async Task EventPayload_Should_RequireAnOptIn_When_AnImmutableCollectionIsUsed(string assembly, bool optIn, bool reports)
+    [Theory(DisplayName = "Scalar event payload checks apply by default in Domain assemblies")]
+    [InlineData(DomainAssembly, true)]
+    [InlineData("Sample.Application", false)]
+    [InlineData("Sample.Domain.Tests", false)]
+    public async Task EventPayload_Should_ReportInDomainAssemblies_When_AnImmutableCollectionIsUsed(string assembly, bool reports)
     {
         const string source = "public sealed record Message(ImmutableArray<int> Values) : DomainEvent;";
         var compilation = CreateCompilation(Imports + "\n" + source, assembly);
-        var options = optIn ? new AnalyzerOptions([], new TestProjectOptions(EventPayloadSetting)) : null;
 
-        var diagnostics = await AnalyzeAsync(compilation, options: options);
+        var diagnostics = await AnalyzeAsync(compilation);
 
         Assert.Equal(reports, diagnostics.Any(issue => issue.Id == EventPayloadRule));
         Assert.DoesNotContain(diagnostics, issue => issue.Id == "PDOMAIN009");
     }
 
-    [Theory(DisplayName = "Scalar payload checks use author declarations and support global configuration")]
+    [Theory(DisplayName = "Scalar payload diagnostics point to the authored partial declaration")]
     [InlineData("Generated/Message.cs")]
     [InlineData("Message.g.cs")]
-    public async Task EventPayload_Should_UseGlobalConfiguration_When_FirstPartialDeclarationIsGenerated(string generatedPath)
+    public async Task EventPayload_Should_ReportOnAuthorSource_When_FirstPartialDeclarationIsGenerated(string generatedPath)
     {
         const string generated = """
             public abstract record Payload : DomainEvent
@@ -49,9 +46,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
         var token = TestContext.Current.CancellationToken;
         var compilation = CreateCompilation(Imports + "\n" + generated, DomainAssembly, generatedPath)
             .AddSyntaxTrees(CSharpSyntaxTree.ParseText(authored, path: "Message.cs", cancellationToken: token));
-        var options = new AnalyzerOptions([], new TestProjectOptions(EventPayloadSetting, globalOnly: true));
 
-        var diagnostics = await AnalyzeAsync(compilation, options: options);
+        var diagnostics = await AnalyzeAsync(compilation);
 
         var payload = diagnostics.Where(issue => issue.Id == EventPayloadRule).ToArray();
         Assert.Equal(2, payload.Length);
@@ -118,9 +114,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
                 public Message({{type}} value) : base(value) { }
             }
             """;
-        var options = new AnalyzerOptions([], new TestProjectOptions(EventPayloadSetting));
 
-        var diagnostics = await AnalyzeAsync(CreateCompilation(source, DomainAssembly), options: options);
+        var diagnostics = await AnalyzeAsync(CreateCompilation(source, DomainAssembly));
 
         var payload = diagnostics.Where(item => item.Id == EventPayloadRule).ToArray();
         if (scalar)
@@ -160,9 +155,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
             """;
         var reference = EmitReference(Imports + "\n" + metadata);
         var compilation = CreateCompilation(Imports + "\n" + source, DomainAssembly, references: References.Add(reference));
-        var options = new AnalyzerOptions([], new TestProjectOptions(EventPayloadSetting));
 
-        var diagnostics = await AnalyzeAsync(compilation, options: options);
+        var diagnostics = await AnalyzeAsync(compilation);
 
         var payload = diagnostics.Where(item => item.Id == EventPayloadRule).ToArray();
         Assert.Equal(6, payload.Length);
@@ -197,9 +191,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
         newName.CopyTo(image.AsSpan(offset, oldName.Length));
         var compilation = CreateCompilation(Imports + "\n" + source, DomainAssembly,
             references: References.Add(MetadataReference.CreateFromImage(image)));
-        var options = new AnalyzerOptions([], new TestProjectOptions(EventPayloadSetting));
 
-        var diagnostics = await AnalyzeAsync(compilation, options: options);
+        var diagnostics = await AnalyzeAsync(compilation);
 
         var payload = diagnostics.Where(item => item.Id == EventPayloadRule).ToArray();
         Assert.Equal(2, payload.Length);

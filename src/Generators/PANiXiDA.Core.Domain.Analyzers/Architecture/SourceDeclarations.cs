@@ -14,7 +14,7 @@ internal static class SourceDeclarations
     internal static Location? GetAuthoredLocation(SymbolAnalysisContext context, ISymbol symbol) =>
         symbol.Locations.FirstOrDefault(location => IsAuthored(context, location));
 
-    internal static bool IsAuthored(SymbolAnalysisContext context, Location location)
+    private static bool IsAuthored(SymbolAnalysisContext context, Location location)
     {
         if (!DomainArchitectureAnalyzer.IsAuthorSource(location))
         {

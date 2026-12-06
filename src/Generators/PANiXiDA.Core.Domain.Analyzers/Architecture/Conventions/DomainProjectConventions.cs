@@ -8,7 +8,6 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 internal static class DomainProjectConventions
 {
     internal const string AssemblySuffix = ".Domain";
-    private const string ScalarEventPayloadOption = "pdomain.require_scalar_event_payload";
 
     internal static void Analyze(SymbolAnalysisContext context, INamedTypeSymbol type, Location root,
         ArchitectureTypes types, ImmutableScalars scalars, DomainValueKinds values)
@@ -38,21 +37,12 @@ internal static class DomainProjectConventions
             }
         }
 
-        if (values.DomainEvent && ScalarPayloadLocation(context, type) is { } payloadLocation)
+        if (values.DomainEvent)
         {
-            EventPayloadAnalysis.Analyze(context, type, payloadLocation, scalars);
+            EventPayloadAnalysis.Analyze(context, type, root, scalars);
         }
     }
 
     private static bool ChecksSealing(INamedTypeSymbol type, ArchitectureTypes types, DomainValueKinds values) =>
         values.HasRules && !types.IsSynchronousCollection(type) && !types.IsCollectionView(type);
-
-    private static Location? ScalarPayloadLocation(SymbolAnalysisContext context, INamedTypeSymbol type)
-    {
-        var options = context.Options.AnalyzerConfigOptionsProvider;
-        return type.Locations.FirstOrDefault(location => SourceDeclarations.IsAuthored(context, location)
-            && (options.GetOptions(location.SourceTree!).TryGetValue(ScalarEventPayloadOption, out var value)
-                ? string.Equals(value, bool.TrueString, StringComparison.OrdinalIgnoreCase)
-                : DomainArchitectureAnalyzer.IsEnabled(options.GlobalOptions, ScalarEventPayloadOption)));
-    }
 }

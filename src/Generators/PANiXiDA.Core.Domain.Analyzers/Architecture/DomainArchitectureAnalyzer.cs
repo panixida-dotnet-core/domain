@@ -64,7 +64,7 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
         });
     }
 
-    internal static bool IsEnabled(AnalyzerConfigOptions options, string key) =>
+    private static bool IsEnabled(AnalyzerConfigOptions options, string key) =>
         options.TryGetValue(key, out var value) && string.Equals(value, bool.TrueString, StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsAuthorSource(Location location) =>

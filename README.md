@@ -82,9 +82,6 @@ default. Project-wide domain conventions apply in assemblies whose names end in
 dotnet_analyzer_diagnostic.category-pdomain.severity = error
 ```
 
-Set `pdomain.require_scalar_event_payload = true` in the C# section if the
-project requires domain event payloads to contain only scalars.
-
 Apply available fixes in the IDE or run `dotnet format analyzers` from the
 solution root. Use `dotnet format analyzers --verify-no-changes` to verify
 formatter changes and `dotnet build` to enforce diagnostics configured as
