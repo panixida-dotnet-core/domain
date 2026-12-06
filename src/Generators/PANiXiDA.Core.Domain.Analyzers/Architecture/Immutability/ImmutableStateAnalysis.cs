@@ -9,8 +9,8 @@ using PANiXiDA.Core.Domain.Shared.Diagnostics;
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
 
 internal sealed class ImmutableStateAnalysis(
-    ArchitectureTypes types, ImmutableScalars scalars, CancellationToken cancellationToken,
-    Action<ISymbol, string, ImmutableDictionary<string, string?>?> report)
+    ArchitectureTypes types, ImmutableScalars scalars,
+    Action<ISymbol, string, ImmutableDictionary<string, string?>?> report, CancellationToken cancellationToken)
 {
     private const string CollectionMessage = "State member '{0}' must use a standard immutable or frozen collection (found '{1}')";
     private const string PolymorphicMessage = "State member '{0}' must use an immutable scalar, value type, or sealed class (found '{1}')";
@@ -31,9 +31,10 @@ internal sealed class ImmutableStateAnalysis(
     internal static void ReportViolations(SymbolAnalysisContext context, INamedTypeSymbol type,
         Location root, DiagnosticDescriptor rule, ArchitectureTypes types, ImmutableScalars scalars)
     {
-        var analysis = new ImmutableStateAnalysis(types, scalars, context.CancellationToken,
+        var analysis = new ImmutableStateAnalysis(types, scalars,
             (member, message, properties) => context.ReportDiagnostic(
-                Diagnostic.Create(rule, DeclarationAnalysis.LocationFor(member, root), properties, message)));
+                Diagnostic.Create(rule, DeclarationAnalysis.LocationFor(member, root), properties, message)),
+            context.CancellationToken);
         analysis.Visit(type, type);
     }
 
