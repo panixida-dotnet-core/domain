@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -10,6 +12,7 @@ internal static class EventPayloadAnalysis
 {
     private const string BackingFieldPrefix = "<";
     private const string BackingFieldSuffix = ">k__BackingField";
+    private const string ByReferenceType = "by-reference {0}";
 
     internal static void Analyze(SymbolAnalysisContext context, INamedTypeSymbol type, Location root, ImmutableScalars scalars)
     {
@@ -31,8 +34,9 @@ internal static class EventPayloadAnalysis
                 IFieldSymbol field => field.Type,
                 _ => null
             };
+            var byReference = member is IPropertySymbol { RefKind: not RefKind.None };
             if (payloadType is null || payloadType.TypeKind == TypeKind.Error
-                || scalars.Contains(ArchitectureTypes.UnwrapNullable(payloadType)))
+                || (!byReference && scalars.Contains(ArchitectureTypes.UnwrapNullable(payloadType))))
             {
                 continue;
             }
@@ -43,8 +47,9 @@ internal static class EventPayloadAnalysis
                 var location = SymbolEqualityComparer.Default.Equals(ownerType, type)
                     ? SourceDeclarations.GetAuthoredLocation(context, owner) ?? root
                     : root;
+                object description = byReference ? string.Format(CultureInfo.InvariantCulture, ByReferenceType, payloadType) : payloadType;
                 context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ScalarDomainEventPayload,
-                    location, type, owner, payloadType));
+                    location, type, owner, description));
             }
         }
     }

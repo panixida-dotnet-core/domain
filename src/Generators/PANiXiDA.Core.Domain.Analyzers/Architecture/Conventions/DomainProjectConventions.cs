@@ -1,46 +1,66 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 
-internal static class DomainProjectConventions
+internal sealed class DomainProjectConventions(CSharpCompilation compilation)
 {
-    internal const string AssemblySuffix = ".Domain";
+    private static readonly ImmutableDictionary<string, string?> GeneratedConstructorProperties =
+        ImmutableDictionary<string, string?>.Empty.Add(ArchitectureDiagnosticProperties.GeneratedConstructor, null);
 
-    internal static void Analyze(SymbolAnalysisContext context, INamedTypeSymbol type, Location root,
-        ArchitectureTypes types, ImmutableScalars scalars, DomainValueKinds values)
+    private readonly ArchitectureMetadata metadata = new(compilation);
+
+    internal void Analyze(SymbolAnalysisContext context)
     {
-        StaticStateAnalysis.Analyze(context, type, types, scalars);
+        var symbol = (INamedTypeSymbol)context.Symbol;
+        var declaration = symbol.DeclaringSyntaxReferences[0];
+        var type = metadata.ResolveType(declaration, context.CancellationToken);
+        var authored = SourceDeclarations.GetEditableLocation(context, type, metadata.Types);
+        var root = authored ?? SourceDeclarations.GetSourceLocation(type)!;
+        StaticStateAnalysis.Analyze(context, type, metadata.Types, metadata.Scalars);
         if (type is not { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false })
         {
             return;
         }
 
-        if (!type.IsSealed && !ChecksSealing(type, types, values))
+        var values = DomainValueKinds.Classify(type, metadata.Types);
+        if (!type.IsSealed && (authored is null || !ChecksSealing(type, metadata.Types, values)))
         {
             context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ConcreteDomainClass, root,
-                ImmutableStateAnalysis.SealFixProperties, type));
+                authored is null ? null : ImmutableStateAnalysis.SealFixProperties, type));
         }
 
-        if (!values.Identifier && (types.IsEntity(type) || types.IsAggregateRoot(type)
-            || types.IsValueObject(type) || types.IsEnumeration(type)))
+        if ((authored is null || !values.Identifier) && IsDomainObject(type))
         {
-            foreach (var constructor in type.InstanceConstructors)
-            {
-                if (constructor.DeclaredAccessibility != Accessibility.Private)
-                {
-                    context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.DomainObjectConstructor,
-                        SourceDeclarations.GetAuthoredLocation(context, constructor) ?? root, constructor));
-                }
-            }
+            ReportConstructors(context, type, authored, root);
         }
 
         if (values.DomainEvent)
         {
-            EventPayloadAnalysis.Analyze(context, type, root, scalars);
+            EventPayloadAnalysis.Analyze(context, type, root, metadata.Scalars);
+        }
+    }
+
+    private bool IsDomainObject(INamedTypeSymbol type) =>
+        metadata.Types.IsEntity(type) || metadata.Types.IsAggregateRoot(type)
+        || metadata.Types.IsValueObject(type) || metadata.Types.IsEnumeration(type);
+
+    private void ReportConstructors(SymbolAnalysisContext context, INamedTypeSymbol type, Location? authored, Location root)
+    {
+        foreach (var constructor in type.InstanceConstructors.Where(constructor => constructor.DeclaredAccessibility != Accessibility.Private))
+        {
+            var editable = SourceDeclarations.GetEditableLocation(context, constructor, metadata.Types);
+            var location = editable ?? root;
+            var generated = editable is null && (!constructor.IsImplicitlyDeclared || authored is null);
+            context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.DomainObjectConstructor, location,
+                generated ? GeneratedConstructorProperties : null, constructor));
         }
     }
 

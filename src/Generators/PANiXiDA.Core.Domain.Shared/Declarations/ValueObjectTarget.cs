@@ -8,8 +8,6 @@ namespace PANiXiDA.Core.Domain.Shared.Declarations;
 
 internal static class ValueObjectTarget
 {
-    private const string GeneratedCodeAttributeMetadataName = "System.CodeDom.Compiler.GeneratedCodeAttribute";
-
     internal static (INamedTypeSymbol Type, INamedTypeSymbol Base, bool GenerateEquality, bool GenerateToString)? Find(
         ClassDeclarationSyntax declaration, SemanticModel model, CancellationToken cancellationToken)
     {
@@ -21,7 +19,7 @@ internal static class ValueObjectTarget
             return null;
         }
 
-        var generatedCodeAttributes = compilation.GetTypesByMetadataName(GeneratedCodeAttributeMetadataName);
+        var generatedCodeAttributes = compilation.GetTypesByMetadataName(TypeMetadataNames.GeneratedCodeAttribute);
         bool generateEquality = !HasMethod(
             type,
             valueObjectType,

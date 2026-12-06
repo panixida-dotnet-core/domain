@@ -2,6 +2,7 @@ using System.Text;
 
 using Microsoft.CodeAnalysis;
 
+using PANiXiDA.Core.Domain.Shared.Declarations;
 using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
 
 namespace PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
@@ -13,6 +14,7 @@ internal static class EnumerationSourceBuilder
     private const string CloseGenericArguments = ">";
     private const string ValuesFieldName = "__enumerationValues";
     private const string ValuesTypeName = "EnumerationValues";
+    private const string GeneratedCacheAttribute = "[global::System.CodeDom.Compiler.GeneratedCode(\"" + EnumerationNames.CacheGenerator + "\", \"1.0\")]";
     private const string LazyValuesFieldPrefix = "private static readonly global::System.Lazy<";
     private const string LazyValuesTypeSuffix = "> ";
     private const string LazyValuesInitializer = " = new(static () =>";
@@ -96,6 +98,7 @@ internal static class EnumerationSourceBuilder
         string valuesTypeName,
         string valuesFieldName)
     {
+        builder.Append(indent).AppendLine(GeneratedCacheAttribute);
         builder.Append(indent).Append(LazyValuesFieldPrefix).Append(valuesTypeName)
             .Append(LazyValuesTypeSuffix).Append(valuesFieldName).AppendLine(LazyValuesInitializer);
         builder.Append(indent).AppendLine(GeneratedSourceFragments.OpenBrace);

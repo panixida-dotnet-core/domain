@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
+using PANiXiDA.Core.Domain.Shared.Declarations;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 
@@ -21,14 +22,14 @@ internal static class StaticStateAnalysis
         foreach (var member in type.GetMembers().Where(member => member.IsStatic))
         {
             var owner = (member as IFieldSymbol)?.AssociatedSymbol ?? member;
-            if (DeclarationAnalysis.GetAuthorLocation(owner) is not { } location)
+            if (SourceDeclarations.GetSourceLocation(owner) is not { } location)
             {
                 continue;
             }
 
             switch (member)
             {
-                case IFieldSymbol { IsConst: false, AssociatedSymbol: not IEventSymbol } field:
+                case IFieldSymbol { IsConst: false, AssociatedSymbol: not IEventSymbol } field when !IsGeneratedEnumerationCache(field, types):
                     CheckField(context, field, owner, location, types, scalars);
                     break;
                 case IPropertySymbol { SetMethod: not null } property:
@@ -57,11 +58,20 @@ internal static class StaticStateAnalysis
 
         if (!field.IsReadOnly && field.AssociatedSymbol is null)
         {
-            var properties = immutable ? ImmutableStateAnalysis.ReadonlyFixProperties : null;
+            var properties = immutable && SourceDeclarations.GetEditableLocation(context, owner, types) is not null
+                ? ImmutableStateAnalysis.ReadonlyFixProperties
+                : null;
             context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ImmutableStaticState, location, properties,
                 string.Format(CultureInfo.InvariantCulture, ReadonlyMessage, field)));
         }
     }
+
+    private static bool IsGeneratedEnumerationCache(IFieldSymbol field, ArchitectureTypes types) =>
+        field is { DeclaredAccessibility: Accessibility.Private, IsReadOnly: true }
+        && types.IsLazy(field.Type)
+        && types.IsEnumeration(field.ContainingType)
+        && field.GetAttributes().Any(attribute => types.IsGeneratedCodeAttribute(attribute)
+            && Equals(attribute.ConstructorArguments.FirstOrDefault().Value, EnumerationNames.CacheGenerator));
 
     private static void Report(SymbolAnalysisContext context, Location location, string message, params object[] arguments) =>
         context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ImmutableStaticState, location,

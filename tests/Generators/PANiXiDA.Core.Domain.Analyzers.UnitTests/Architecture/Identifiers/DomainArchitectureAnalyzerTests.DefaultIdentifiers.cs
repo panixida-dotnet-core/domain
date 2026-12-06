@@ -97,10 +97,10 @@ public sealed partial class DomainArchitectureAnalyzerTests
     {
         var source = Imports + "\n" + Identifier + "\npublic class Consumer { public Id Get() => default; }";
         var options = new AnalyzerOptions([], new TestProjectOptions(testProperty));
-        var unrelated = CreateCompilation("public class Consumer { public int Get() => 0; }",
+        var unrelated = CreateCompilation("public class Consumer { public int Get() => 0; }", DomainAssembly,
             references: References.Where(reference => reference.Display != typeof(IStronglyTypedId).Assembly.Location));
 
-        Assert.Empty(await AnalyzeAsync(CreateCompilation(source), options: options));
+        Assert.Empty(await AnalyzeAsync(CreateCompilation(source, DomainAssembly), options: options));
         Assert.Empty(await AnalyzeAsync(unrelated));
     }
 

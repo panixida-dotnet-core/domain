@@ -73,9 +73,10 @@ With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` and
 
 Reference the package directly in each project you want to analyze. The domain
 analyzers check architecture conventions at compile time and report warnings by
-default. Project-wide domain conventions apply in assemblies whose names end in
-`.Domain`. To treat diagnostics as errors, configure the `PDomain` category in
-`.editorconfig`.
+default. In assemblies whose names end in `.Domain`, the project conventions
+for sealed classes, event payloads, static state, and constructors also cover
+source-generated declarations. To treat diagnostics as errors, configure the
+`PDomain` category in `.editorconfig`.
 
 ```ini
 [*.cs]

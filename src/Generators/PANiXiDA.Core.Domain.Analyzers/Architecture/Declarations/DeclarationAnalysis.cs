@@ -1,9 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-using PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Signatures;
 
@@ -11,9 +9,7 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 
 internal sealed class DeclarationAnalysis(CSharpCompilation compilation, ArchitectureTypes types, RepositorySignatureAnalysis repositories)
 {
-    private readonly Lazy<MetadataAnalysis> fullMetadata = new(() => new MetadataAnalysis(compilation));
-    private readonly bool isDomainProject = compilation.AssemblyName?.EndsWith(DomainProjectConventions.AssemblySuffix,
-        StringComparison.Ordinal) == true;
+    private readonly Lazy<ArchitectureMetadata> fullMetadata = new(() => new ArchitectureMetadata(compilation));
 
     internal void Analyze(SymbolAnalysisContext context)
     {
@@ -25,9 +21,11 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
         }
 
         var values = DomainValueKinds.Classify(type, types);
-        if (values.HasRules || isDomainProject)
+        if (values.HasRules)
         {
-            AnalyzeConventions(context, type, location, values);
+            var declaration = type.DeclaringSyntaxReferences.First(reference => reference.SyntaxTree == location.SourceTree);
+            var metadata = fullMetadata.Value;
+            AnalyzeValues(context, metadata.ResolveType(declaration, context.CancellationToken), location, values, metadata);
         }
 
         if (type is { TypeKind: TypeKind.Class, IsAbstract: false } && types.IsEntity(type))
@@ -46,31 +44,8 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
     internal static Location? GetAuthorLocation(ISymbol member) =>
         member.Locations.FirstOrDefault(DomainArchitectureAnalyzer.IsAuthorSource);
 
-    private void AnalyzeConventions(SymbolAnalysisContext context, INamedTypeSymbol type, Location location, DomainValueKinds values)
-    {
-        var declaration = type.DeclaringSyntaxReferences.First(reference => reference.SyntaxTree == location.SourceTree)
-            .GetSyntax(context.CancellationToken);
-        if (declaration is not TypeDeclarationSyntax typeDeclaration)
-        {
-            return;
-        }
-
-        var metadata = fullMetadata.Value;
-        var resolved = metadata.Compilation.GetSemanticModel(declaration.SyntaxTree)
-            .GetDeclaredSymbol(typeDeclaration, context.CancellationToken)!;
-        if (values.HasRules)
-        {
-            AnalyzeValues(context, resolved, location, values, metadata);
-        }
-
-        if (isDomainProject)
-        {
-            DomainProjectConventions.Analyze(context, resolved, location, metadata.Types, metadata.Scalars, values);
-        }
-    }
-
     private static void AnalyzeValues(SymbolAnalysisContext context, INamedTypeSymbol type, Location location,
-        DomainValueKinds values, MetadataAnalysis metadata)
+        DomainValueKinds values, ArchitectureMetadata metadata)
     {
         if (values.ValueObject || values.Enumeration)
         {
@@ -110,21 +85,5 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
         {
             yield return ArchitectureRules.ImmutableDomainEvent;
         }
-    }
-
-    private sealed class MetadataAnalysis
-    {
-        internal MetadataAnalysis(CSharpCompilation compilation)
-        {
-            Compilation = compilation.WithOptions(compilation.Options.WithMetadataImportOptions(MetadataImportOptions.All));
-            Types = new ArchitectureTypes(Compilation);
-            Scalars = new ImmutableScalars(Compilation);
-        }
-
-        internal CSharpCompilation Compilation { get; }
-
-        internal ArchitectureTypes Types { get; }
-
-        internal ImmutableScalars Scalars { get; }
     }
 }
