@@ -48,11 +48,11 @@ internal static class StaticStateAnalysis
         ArchitectureTypes types, ImmutableScalars scalars)
     {
         var immutable = true;
-        var analysis = new ImmutableStateAnalysis(types, scalars, context.CancellationToken, (_, message, _) =>
+        var analysis = new ImmutableStateAnalysis(types, scalars, (_, message, _) =>
         {
             immutable = false;
             Report(context, location, TypeMessage, owner, message);
-        });
+        }, context.CancellationToken);
         analysis.Visit(field.Type, owner);
 
         if (!field.IsReadOnly && field.AssociatedSymbol is null)
