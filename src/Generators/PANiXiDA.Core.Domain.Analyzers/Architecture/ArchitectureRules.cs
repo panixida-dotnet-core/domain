@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis;
-
-using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture;
 

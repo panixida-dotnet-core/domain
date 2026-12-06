@@ -3,6 +3,7 @@ using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;

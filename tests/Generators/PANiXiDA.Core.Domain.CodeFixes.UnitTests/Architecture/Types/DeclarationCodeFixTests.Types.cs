@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.Text;
 
-using PANiXiDA.Core.Domain.CodeFixes.Architecture;
+using PANiXiDA.Core.Domain.CodeFixes.Architecture.Types;
 
 namespace PANiXiDA.Core.Domain.CodeFixes.UnitTests.Declarations;
 

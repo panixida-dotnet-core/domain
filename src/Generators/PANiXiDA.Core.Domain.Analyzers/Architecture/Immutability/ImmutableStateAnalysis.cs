@@ -3,7 +3,8 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
 

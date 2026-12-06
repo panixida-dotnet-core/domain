@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
+namespace PANiXiDA.Core.Domain.CodeFixes.Architecture.Immutability;
 
 internal static class PrivateMemberAccess
 {

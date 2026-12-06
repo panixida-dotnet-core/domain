@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-namespace PANiXiDA.Core.Domain.Analyzers.Architecture;
+namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 
 internal static class SourceDeclarations
 {

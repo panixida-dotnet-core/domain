@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Identifiers;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Signatures;
 

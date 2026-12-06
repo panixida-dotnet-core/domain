@@ -7,7 +7,9 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Formatting;
 
-using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.CodeFixes.Architecture.Editing;
+using PANiXiDA.Core.Domain.CodeFixes.Architecture.Immutability;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 
 namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
 

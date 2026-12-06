@@ -1,6 +1,8 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
+
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
 
 internal static class ValueDeclarationAnalysis

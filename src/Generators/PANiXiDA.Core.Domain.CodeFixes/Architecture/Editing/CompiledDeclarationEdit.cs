@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 
-namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
+namespace PANiXiDA.Core.Domain.CodeFixes.Architecture.Editing;
 
 internal static class CompiledDeclarationEdit
 {

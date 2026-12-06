@@ -8,9 +8,10 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Formatting;
 
-using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.CodeFixes.Architecture.Editing;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 
-namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
+namespace PANiXiDA.Core.Domain.CodeFixes.Architecture.Types;
 
 /// <summary>
 /// Seals classes whose accessibility and existing uses permit sealing.

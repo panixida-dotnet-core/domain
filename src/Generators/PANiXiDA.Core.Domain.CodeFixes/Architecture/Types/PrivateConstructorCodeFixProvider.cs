@@ -9,9 +9,10 @@ using Microsoft.CodeAnalysis.Editing;
 using Microsoft.CodeAnalysis.Formatting;
 using Microsoft.CodeAnalysis.Text;
 
-using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.CodeFixes.Architecture.Editing;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 
-namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
+namespace PANiXiDA.Core.Domain.CodeFixes.Architecture.Types;
 
 /// <summary>
 /// Makes constructors private when existing construction stays within the type.

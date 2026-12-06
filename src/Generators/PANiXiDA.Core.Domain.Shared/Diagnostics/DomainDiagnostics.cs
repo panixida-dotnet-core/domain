@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis;
 
-namespace PANiXiDA.Core.Domain.Shared;
+namespace PANiXiDA.Core.Domain.Shared.Diagnostics;
 
 internal static class DomainDiagnostics
 {

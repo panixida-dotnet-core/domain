@@ -4,8 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
-
-using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 using PANiXiDA.Core.Domain.Shared.Declarations;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Declarations;

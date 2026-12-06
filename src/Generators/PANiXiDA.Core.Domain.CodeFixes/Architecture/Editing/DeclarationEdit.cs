@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeFixes;
 
-namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
+namespace PANiXiDA.Core.Domain.CodeFixes.Architecture.Editing;
 
 internal sealed class DeclarationEdit(SyntaxNode declaration, Func<SyntaxNode, SyntaxNode> replace)
 {

@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 
 using Microsoft.CodeAnalysis;
 
-namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
+namespace PANiXiDA.Core.Domain.CodeFixes.Architecture.Types;
 
 internal static class ClosedTypeEdit
 {

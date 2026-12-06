@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis;
 
-namespace PANiXiDA.Core.Domain.Analyzers.Architecture;
+namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 
 internal readonly struct DomainValueKinds(bool identifier, bool valueObject, bool enumeration, bool domainEvent)
 {

@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 using PANiXiDA.Core.Domain.Shared;
 
-namespace PANiXiDA.Core.Domain.CodeFixes.Architecture;
+namespace PANiXiDA.Core.Domain.CodeFixes.Architecture.Types;
 
 internal static class ConstructorUses
 {

@@ -7,7 +7,7 @@ using PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Signatures;
 
-namespace PANiXiDA.Core.Domain.Analyzers.Architecture;
+namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 
 internal sealed class DeclarationAnalysis(CSharpCompilation compilation, ArchitectureTypes types, RepositorySignatureAnalysis repositories)
 {

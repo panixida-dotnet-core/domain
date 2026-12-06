@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 using PANiXiDA.Core.Domain.Analyzers.Architecture;
 using PANiXiDA.Core.Domain.CodeFixes.Architecture;
+using PANiXiDA.Core.Domain.CodeFixes.Architecture.Types;
 
 namespace PANiXiDA.Core.Domain.CodeFixes.UnitTests.Declarations;
 
