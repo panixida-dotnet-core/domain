@@ -19,14 +19,17 @@ internal static class StaticStateAnalysis
 
     internal static void Analyze(SymbolAnalysisContext context, INamedTypeSymbol type, ArchitectureTypes types, ImmutableScalars scalars)
     {
-        foreach (var member in type.GetMembers().Where(member => member.IsStatic))
-        {
-            var owner = (member as IFieldSymbol)?.AssociatedSymbol ?? member;
-            if (SourceDeclarations.GetSourceLocation(owner) is not { } location)
+        var declaredMembers = type.GetMembers().Where(member => member.IsStatic)
+            .Select(member =>
             {
-                continue;
-            }
+                var owner = (member as IFieldSymbol)?.AssociatedSymbol ?? member;
+                return (Member: member, Owner: owner, Location: SourceDeclarations.GetSourceLocation(owner));
+            })
+            .Where(item => item.Location is not null);
 
+        foreach (var (member, owner, sourceLocation) in declaredMembers)
+        {
+            var location = sourceLocation!;
             switch (member)
             {
                 case IFieldSymbol { IsConst: false, AssociatedSymbol: not IEventSymbol } field when !IsGeneratedEnumerationCache(field, types):
