@@ -21,3 +21,7 @@ PDOMAIN014 | PDomain | Warning | Strongly typed ID constructors must be private.
 PDOMAIN015 | PDomain | Warning | Strongly typed ID properties must be get-only.
 PDOMAIN016 | PDomain | Warning | Do not create default strongly typed IDs.
 PDOMAIN017 | PDomain | Warning | Strongly typed IDs must use their factories.
+PDOMAIN018 | PDomain | Warning | Concrete domain classes must be sealed.
+PDOMAIN019 | PDomain | Warning | Domain events must use scalar payloads.
+PDOMAIN020 | PDomain | Warning | Domain static state must be immutable.
+PDOMAIN021 | PDomain | Warning | Domain object constructors must be private.

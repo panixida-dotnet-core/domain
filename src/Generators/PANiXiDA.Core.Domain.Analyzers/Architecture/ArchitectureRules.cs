@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis;
-
-using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture;
 
@@ -70,5 +69,29 @@ internal static class ArchitectureRules
         DomainDiagnosticIds.ReflectiveIdentifierCreation,
         "Strongly typed IDs must use their factories",
         "Create strongly typed ID '{0}' through its factory instead of passing constructor arguments to Activator.CreateInstance",
+        DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ConcreteDomainClass = new(
+        DomainDiagnosticIds.ConcreteDomainClass,
+        "Concrete domain classes must be sealed",
+        "Concrete domain class '{0}' must be sealed",
+        DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ScalarDomainEventPayload = new(
+        DomainDiagnosticIds.ScalarDomainEventPayload,
+        "Domain events must use scalar payloads",
+        "Domain event '{0}' member '{1}' must use a scalar type, found '{2}'",
+        DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ImmutableStaticState = new(
+        DomainDiagnosticIds.ImmutableStaticState,
+        "Domain static state must be immutable",
+        "{0}",
+        DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor DomainObjectConstructor = new(
+        DomainDiagnosticIds.DomainObjectConstructor,
+        "Domain object constructors must be private",
+        "Constructor '{0}' must be private; expose creation through a factory",
         DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 }

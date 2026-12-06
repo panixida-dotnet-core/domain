@@ -1,10 +1,8 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
-using PANiXiDA.Core.Domain.Analyzers.Architecture;
 using PANiXiDA.Core.Domain.CodeFixes.Architecture;
 
 namespace PANiXiDA.Core.Domain.CodeFixes.UnitTests.Declarations;
@@ -217,28 +215,4 @@ public sealed partial class DeclarationCodeFixTests
 
     private static CodeFixProvider GetImmutabilityProvider(bool field) =>
         field ? new ReadonlyFieldCodeFixProvider() : new ImmutablePropertyCodeFixProvider();
-
-    private sealed class ArchitectureDiagnostics : FixAllContext.DiagnosticProvider
-    {
-        public override async Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(Document document, CancellationToken cancellationToken)
-        {
-            var tree = await document.GetSyntaxTreeAsync(cancellationToken);
-            return (await AnalyzeProjectAsync(document.Project, cancellationToken)).Where(diagnostic => diagnostic.Location.SourceTree == tree);
-        }
-
-        public override Task<IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(Project project, CancellationToken cancellationToken) =>
-            Task.FromResult<IEnumerable<Diagnostic>>([]);
-
-        public override Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(Project project, CancellationToken cancellationToken) =>
-            AnalyzeProjectAsync(project, cancellationToken);
-
-        internal static async Task<IEnumerable<Diagnostic>> AnalyzeProjectAsync(Project project, CancellationToken cancellationToken)
-        {
-            var compilation = (await project.GetCompilationAsync(cancellationToken))!;
-            var diagnostics = await compilation.WithAnalyzers([new DomainArchitectureAnalyzer()])
-                .GetAnalyzerDiagnosticsAsync(cancellationToken);
-            Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
-            return diagnostics;
-        }
-    }
 }

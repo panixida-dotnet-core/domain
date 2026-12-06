@@ -1,8 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-
-using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 using PANiXiDA.Core.Domain.Shared.Declarations;
 using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
 

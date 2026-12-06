@@ -1,0 +1,73 @@
+using System.Collections.Immutable;
+using System.Composition;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FindSymbols;
+using Microsoft.CodeAnalysis.Formatting;
+
+using PANiXiDA.Core.Domain.CodeFixes.Architecture.Editing;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
+
+namespace PANiXiDA.Core.Domain.CodeFixes.Architecture.Types;
+
+/// <summary>
+/// Seals classes whose accessibility and existing uses permit sealing.
+/// </summary>
+[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(SealClassCodeFixProvider)), Shared]
+public sealed class SealClassCodeFixProvider : CodeFixProvider
+{
+    private const string Title = "Seal the class";
+    private static readonly FixAllProvider FixAll = DeclarationEdit.CreateFixAll(FindEditAsync);
+
+    /// <inheritdoc />
+    public override ImmutableArray<string> FixableDiagnosticIds =>
+    [
+        DomainDiagnosticIds.ConcreteDomainClass, DomainDiagnosticIds.ImmutableValueObject, DomainDiagnosticIds.ImmutableEnumeration,
+        DomainDiagnosticIds.ImmutableDomainEvent, DomainDiagnosticIds.ImmutableIdentifier
+    ];
+
+    /// <inheritdoc />
+    public override FixAllProvider GetFixAllProvider() => FixAll;
+
+    /// <inheritdoc />
+    public override Task RegisterCodeFixesAsync(CodeFixContext context) =>
+        DeclarationEdit.RegisterFixesAsync(context, Title, FindEditAsync);
+
+    private static async Task<DeclarationEdit?> FindEditAsync(Document document, SemanticModel model, SyntaxNode root,
+        Diagnostic diagnostic, CancellationToken token)
+    {
+        var span = diagnostic.Location.SourceSpan;
+        if (!diagnostic.Properties.ContainsKey(ArchitectureDiagnosticProperties.SealClass)
+            || root.FindToken(span.Start).Parent is not TypeDeclarationSyntax declaration
+            || declaration.Identifier.Span != span
+            || model.GetDeclaredSymbol(declaration, token) is not
+            { TypeKind: TypeKind.Class, IsAbstract: false, IsSealed: false, IsStatic: false } type
+            || !ClosedTypeEdit.HasClosedAccessibility(type, model.Compilation)
+            || type.GetMembers().Any(NeedsInheritance)
+            || (await SymbolFinder.FindDerivedClassesAsync(type, document.Project.Solution,
+                cancellationToken: token).ConfigureAwait(false)).Any())
+        {
+            return null;
+        }
+
+        return new DeclarationEdit(declaration, node => AddSealed((TypeDeclarationSyntax)node));
+    }
+
+    private static bool NeedsInheritance(ISymbol member) =>
+        !member.IsImplicitlyDeclared && !member.IsOverride
+        && (member.IsVirtual || member.DeclaredAccessibility is
+            Accessibility.Protected or Accessibility.ProtectedAndInternal or Accessibility.ProtectedOrInternal);
+
+    private static TypeDeclarationSyntax AddSealed(TypeDeclarationSyntax declaration)
+    {
+        var trimmed = declaration.WithoutLeadingTrivia();
+        var partial = trimmed.Modifiers.IndexOf(SyntaxKind.PartialKeyword);
+        var index = partial >= 0 ? partial : trimmed.Modifiers.Count;
+        var modifiers = trimmed.Modifiers.Insert(index, SyntaxFactory.Token(SyntaxKind.SealedKeyword));
+        return trimmed.WithModifiers(modifiers).WithLeadingTrivia(declaration.GetLeadingTrivia())
+            .WithAdditionalAnnotations(Formatter.Annotation);
+    }
+}

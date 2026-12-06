@@ -3,12 +3,14 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-using PANiXiDA.Core.Domain.Shared;
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
+using PANiXiDA.Core.Domain.Shared.Diagnostics;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
 
 internal sealed class ImmutableStateAnalysis(
-    SymbolAnalysisContext context, Location root, DiagnosticDescriptor rule, ArchitectureTypes types, ImmutableScalars scalars)
+    ArchitectureTypes types, ImmutableScalars scalars, CancellationToken cancellationToken,
+    Action<ISymbol, string, ImmutableDictionary<string, string?>?> report)
 {
     private const string CollectionMessage = "State member '{0}' must use a standard immutable or frozen collection (found '{1}')";
     private const string PolymorphicMessage = "State member '{0}' must use an immutable scalar, value type, or sealed class (found '{1}')";
@@ -17,8 +19,11 @@ internal sealed class ImmutableStateAnalysis(
     private const string ReferenceMessage = "State member '{0}' must not return a writable reference";
     private const string ReadonlyMessage = "State field '{0}' must be readonly";
 
-    private static readonly ImmutableDictionary<string, string?> ReadonlyFixProperties =
+    internal static readonly ImmutableDictionary<string, string?> ReadonlyFixProperties =
         ImmutableDictionary<string, string?>.Empty.Add(ArchitectureDiagnosticProperties.ReadonlyField, null);
+
+    internal static readonly ImmutableDictionary<string, string?> SealFixProperties =
+        ImmutableDictionary<string, string?>.Empty.Add(ArchitectureDiagnosticProperties.SealClass, null);
 
     private readonly HashSet<ISymbol> visited = new(SymbolEqualityComparer.Default);
     private readonly ConstructedTypePath path = new();
@@ -26,15 +31,18 @@ internal sealed class ImmutableStateAnalysis(
     internal static void ReportViolations(SymbolAnalysisContext context, INamedTypeSymbol type,
         Location root, DiagnosticDescriptor rule, ArchitectureTypes types, ImmutableScalars scalars)
     {
-        new ImmutableStateAnalysis(context, root, rule, types, scalars).Visit(type, type);
+        var analysis = new ImmutableStateAnalysis(types, scalars, context.CancellationToken,
+            (member, message, properties) => context.ReportDiagnostic(
+                Diagnostic.Create(rule, DeclarationAnalysis.LocationFor(member, root), properties, message)));
+        analysis.Visit(type, type);
     }
 
-    private void Visit(ITypeSymbol type, ISymbol member)
+    internal void Visit(ITypeSymbol type, ISymbol member)
     {
-        context.CancellationToken.ThrowIfCancellationRequested();
+        cancellationToken.ThrowIfCancellationRequested();
         type = ArchitectureTypes.UnwrapNullable(type);
 
-        if (type.TypeKind == TypeKind.Error || IsScalar(type) || !visited.Add(type))
+        if (type.TypeKind == TypeKind.Error || scalars.Contains(type) || !visited.Add(type))
         {
             return;
         }
@@ -64,7 +72,10 @@ internal sealed class ImmutableStateAnalysis(
         }
         else if (type is not INamedTypeSymbol || !type.IsValueType && !type.IsSealed)
         {
-            Report(member, PolymorphicMessage, member, type);
+            var properties = SymbolEqualityComparer.Default.Equals(type, member) && type.TypeKind == TypeKind.Class
+                ? SealFixProperties
+                : null;
+            report(member, Format(PolymorphicMessage, member, type), properties);
         }
         else
         {
@@ -109,26 +120,15 @@ internal sealed class ImmutableStateAnalysis(
         if (!field.IsReadOnly && field.AssociatedSymbol is not IPropertySymbol { SetMethod.IsInitOnly: false })
         {
             var properties = field.IsImplicitlyDeclared ? null : ReadonlyFixProperties;
-            context.ReportDiagnostic(Diagnostic.Create(rule, DeclarationAnalysis.LocationFor(owner, root), properties,
-                string.Format(System.Globalization.CultureInfo.InvariantCulture, ReadonlyMessage, owner)));
+            report(owner, Format(ReadonlyMessage, owner), properties);
         }
 
         Visit(field.Type, owner);
     }
 
-    private void Report(ISymbol member, string message, params object[] arguments)
-    {
-        context.ReportDiagnostic(Diagnostic.Create(rule, DeclarationAnalysis.LocationFor(member, root),
-            string.Format(System.Globalization.CultureInfo.InvariantCulture, message, arguments)));
-    }
+    private void Report(ISymbol member, string message, params object[] arguments) =>
+        report(member, Format(message, arguments), null);
 
-    private bool IsScalar(ITypeSymbol type) =>
-        type.TypeKind == TypeKind.Enum
-        || type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char
-            or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16
-            or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32
-            or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr
-            or SpecialType.System_UIntPtr or SpecialType.System_Single or SpecialType.System_Double
-            or SpecialType.System_Decimal or SpecialType.System_String or SpecialType.System_DateTime
-        || scalars.Contains(type);
+    private static string Format(string message, params object[] arguments) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, message, arguments);
 }

@@ -1,4 +1,4 @@
-namespace PANiXiDA.Core.Domain.Shared;
+namespace PANiXiDA.Core.Domain.Shared.Diagnostics;
 
 internal static class DomainDiagnosticIds
 {
@@ -15,6 +15,10 @@ internal static class DomainDiagnosticIds
     internal const string IdentifierProperty = "PDOMAIN015";
     internal const string DefaultIdentifier = "PDOMAIN016";
     internal const string ReflectiveIdentifierCreation = "PDOMAIN017";
+    internal const string ConcreteDomainClass = "PDOMAIN018";
+    internal const string ScalarDomainEventPayload = "PDOMAIN019";
+    internal const string ImmutableStaticState = "PDOMAIN020";
+    internal const string DomainObjectConstructor = "PDOMAIN021";
     internal const string EnumerationPartialRequired = "PDOMAIN101";
     internal const string ValueObjectPartialRequired = "PDOMAIN201";
     internal const string StronglyTypedIdPartialRequired = "PDOMAIN301";

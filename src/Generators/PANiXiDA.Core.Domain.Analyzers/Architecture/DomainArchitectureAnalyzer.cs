@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Identifiers;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Signatures;
 
@@ -28,7 +29,9 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
         ArchitectureRules.RepositorySignature, ArchitectureRules.EntityParameter,
         ArchitectureRules.DomainValueProperty, ArchitectureRules.IdentifierConstructor,
         ArchitectureRules.IdentifierProperty, ArchitectureRules.DefaultIdentifier,
-        ArchitectureRules.ReflectiveIdentifierCreation
+        ArchitectureRules.ReflectiveIdentifierCreation, ArchitectureRules.ConcreteDomainClass,
+        ArchitectureRules.ScalarDomainEventPayload, ArchitectureRules.ImmutableStaticState,
+        ArchitectureRules.DomainObjectConstructor
     ];
 
     /// <inheritdoc />
