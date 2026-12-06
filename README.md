@@ -79,7 +79,7 @@ default. Project-wide domain conventions apply in assemblies whose names end in
 
 ```ini
 [*.cs]
-dotnet_analyzer_diagnostic.category-PDomain.severity = error
+dotnet_analyzer_diagnostic.category-pdomain.severity = error
 ```
 
 Set `pdomain.require_scalar_event_payload = true` in the C# section if the
