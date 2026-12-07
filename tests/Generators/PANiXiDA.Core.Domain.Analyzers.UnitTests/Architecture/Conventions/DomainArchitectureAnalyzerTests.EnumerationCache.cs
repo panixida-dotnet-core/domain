@@ -58,9 +58,10 @@ public sealed partial class DomainArchitectureAnalyzerTests
             }
             """;
         var compilation = RunGenerator(CreateCompilation(Imports + "\n" + source, DomainAssembly), new EnumerationGenerator());
-        var cache = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(compilation.GetTypeByMetadataName("Status")!.GetMembers(fieldName)));
+        var cache = Assert.IsType<IFieldSymbol>(Assert.Single(compilation.GetTypeByMetadataName("Status")!.GetMembers(fieldName)), exactMatch: false);
+        var lazy = Assert.IsType<INamedTypeSymbol>(cache.Type, exactMatch: false);
 
-        Assert.Equal(holderName, Assert.Single(Assert.IsAssignableFrom<INamedTypeSymbol>(cache.Type).TypeArguments).Name);
+        Assert.Equal(holderName, Assert.Single(lazy.TypeArguments).Name);
         Assert.Empty(await AnalyzeAsync(compilation));
     }
 

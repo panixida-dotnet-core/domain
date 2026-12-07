@@ -39,7 +39,7 @@ internal static class EnumerationCache
 
     private static bool HasLookup(IFieldSymbol field, SyntaxTree tree, CancellationToken token)
     {
-        var access = SyntaxFactory.ParseExpression($"{field.Name}.{nameof(Lazy<object>.Value)}.{EnumerationNames.AllValuesProperty}");
+        var access = SyntaxFactory.ParseExpression($"{field.Name}.{nameof(Lazy<>.Value)}.{EnumerationNames.AllValuesProperty}");
         return field.ContainingType.GetMembers(EnumerationNames.GetAllMethod).OfType<IMethodSymbol>()
             .SelectMany(method => method.DeclaringSyntaxReferences)
             .Where(declaration => declaration.SyntaxTree == tree)
