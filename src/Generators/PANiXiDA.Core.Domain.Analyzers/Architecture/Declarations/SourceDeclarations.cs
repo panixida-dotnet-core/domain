@@ -57,7 +57,7 @@ internal static class SourceDeclarations
             || GeneratedSuffixes.Any(suffix => fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool HasGeneratedHeader(SyntaxTree tree, CancellationToken token) =>
+    internal static bool HasGeneratedHeader(SyntaxTree tree, CancellationToken token) =>
         tree.GetRoot(token).GetLeadingTrivia().Any(trivia =>
             trivia.Kind() is (SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia)
             && GeneratedHeaders.Any(marker => trivia.ToString().IndexOf(marker, StringComparison.Ordinal) >= 0));

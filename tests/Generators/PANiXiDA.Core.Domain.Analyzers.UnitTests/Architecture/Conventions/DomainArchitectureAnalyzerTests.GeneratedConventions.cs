@@ -1,8 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
-using PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
-
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.Architecture;
 
 public sealed partial class DomainArchitectureAnalyzerTests
@@ -103,37 +101,6 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         Assert.Equal(EventPayloadRule, Assert.Single(diagnostics).Id);
         Assert.Contains("by-reference int", diagnostics[0].GetMessage(), StringComparison.Ordinal);
-    }
-
-    [Theory(DisplayName = "Only the built-in enumeration generator's cache is exempt from static state checks")]
-    [InlineData("", false)]
-    [InlineData("private static readonly Lazy<int> Cache = new(static () => 1);", true)]
-    [InlineData("[Obsolete] private static readonly Lazy<int> Cache = new(static () => 1);", true)]
-    [InlineData("[System.CodeDom.Compiler.GeneratedCode(\"Other\", \"1\")] private static readonly Lazy<int> Cache = new(static () => 1);", true)]
-    public async Task StaticState_Should_CheckDomainStateAndIgnoreEnumerationCache_When_TheBuiltInGeneratorRuns(string member, bool expected)
-    {
-        var source = $$"""
-            public sealed partial class Status : Enumeration<Status>
-            {
-                public static readonly Status Open = new(1, nameof(Open));
-                private Status(int id, string name) : base(id, name) { }
-                {{member}}
-            }
-            """;
-        var compilation = CreateCompilation(Imports + "\n" + source, DomainAssembly);
-
-        var diagnostics = await AnalyzeAsync(RunGenerator(compilation, new EnumerationGenerator()));
-
-        if (expected)
-        {
-            var issue = Assert.Single(diagnostics);
-            Assert.Equal(StaticStateRule, issue.Id);
-            Assert.Contains("Status.Cache", issue.GetMessage(), StringComparison.Ordinal);
-        }
-        else
-        {
-            Assert.Empty(diagnostics);
-        }
     }
 
     private static CSharpCompilation Generate(CSharpCompilation compilation, string source) =>

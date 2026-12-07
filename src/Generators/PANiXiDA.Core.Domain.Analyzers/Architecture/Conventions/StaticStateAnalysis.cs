@@ -5,7 +5,6 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Immutability;
-using PANiXiDA.Core.Domain.Shared.Declarations;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 
@@ -32,7 +31,8 @@ internal static class StaticStateAnalysis
             var location = sourceLocation!;
             switch (member)
             {
-                case IFieldSymbol { IsConst: false, AssociatedSymbol: not IEventSymbol } field when !IsGeneratedEnumerationCache(field, types):
+                case IFieldSymbol { IsConst: false, AssociatedSymbol: not IEventSymbol } field
+                    when !EnumerationCache.Matches(field, types, context.CancellationToken):
                     CheckField(context, field, owner, location, types, scalars);
                     break;
                 case IPropertySymbol { SetMethod: not null } property:
@@ -68,13 +68,6 @@ internal static class StaticStateAnalysis
                 string.Format(CultureInfo.InvariantCulture, ReadonlyMessage, field)));
         }
     }
-
-    private static bool IsGeneratedEnumerationCache(IFieldSymbol field, ArchitectureTypes types) =>
-        field is { DeclaredAccessibility: Accessibility.Private, IsReadOnly: true }
-        && types.IsLazy(field.Type)
-        && types.IsEnumeration(field.ContainingType)
-        && field.GetAttributes().Any(attribute => types.IsGeneratedCodeAttribute(attribute)
-            && Equals(attribute.ConstructorArguments.FirstOrDefault().Value, EnumerationNames.CacheGenerator));
 
     private static void Report(SymbolAnalysisContext context, Location location, string message, params object[] arguments) =>
         context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ImmutableStaticState, location,
