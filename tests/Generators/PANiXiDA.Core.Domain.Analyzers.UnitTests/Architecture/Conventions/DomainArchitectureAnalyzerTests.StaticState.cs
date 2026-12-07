@@ -48,8 +48,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
         Assert.Equal(allowed, diagnostics.All(diagnostic => diagnostic.Id != StaticStateRule));
     }
 
-    [Fact(DisplayName = "Static state ignores generated parts and checks private metadata state")]
-    public async Task StaticState_Should_CheckOnlyAuthoredDeclarations_When_PartialAndMetadataMembersExist()
+    [Fact(DisplayName = "Static state checks generated partial members and private metadata state")]
+    public async Task StaticState_Should_CheckAllDeclarations_When_PartialAndMetadataMembersExist()
     {
         const string metadata = """
             public abstract class Base<T> { private readonly T _hidden = default!; }
@@ -69,8 +69,14 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(compilation);
 
-        var issue = Assert.Single(diagnostics, diagnostic => diagnostic.Id == StaticStateRule);
+        var stateIssues = diagnostics.Where(diagnostic => diagnostic.Id == StaticStateRule).ToArray();
+        Assert.Equal(3, stateIssues.Length);
+        var issue = Assert.Single(stateIssues, diagnostic => diagnostic.Location.SourceTree!.FilePath == "Consumer.cs");
         Assert.Contains("Model.Value", issue.GetMessage(), StringComparison.Ordinal);
         Assert.Contains("_hidden", issue.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains(stateIssues, diagnostic => diagnostic.Location.SourceTree!.FilePath == "Model.Generated.cs"
+            && diagnostic.GetMessage().Contains("Cache", StringComparison.Ordinal));
+        Assert.Contains(stateIssues, diagnostic => diagnostic.Location.SourceTree!.FilePath == "Generated/Cache.cs"
+            && diagnostic.GetMessage().Contains("Index", StringComparison.Ordinal));
     }
 }

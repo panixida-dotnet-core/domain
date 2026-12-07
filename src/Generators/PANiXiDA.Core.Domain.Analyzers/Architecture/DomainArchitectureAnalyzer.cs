@@ -29,9 +29,7 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
         ArchitectureRules.RepositorySignature, ArchitectureRules.EntityParameter,
         ArchitectureRules.DomainValueProperty, ArchitectureRules.IdentifierConstructor,
         ArchitectureRules.IdentifierProperty, ArchitectureRules.DefaultIdentifier,
-        ArchitectureRules.ReflectiveIdentifierCreation, ArchitectureRules.ConcreteDomainClass,
-        ArchitectureRules.ScalarDomainEventPayload, ArchitectureRules.ImmutableStaticState,
-        ArchitectureRules.DomainObjectConstructor
+        ArchitectureRules.ReflectiveIdentifierCreation
     ];
 
     /// <inheritdoc />
@@ -42,7 +40,7 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(static start =>
         {
             var options = start.Options.AnalyzerConfigOptionsProvider.GlobalOptions;
-            if (IsEnabled(options, IsTestProjectOption) || IsEnabled(options, IsTestingPlatformApplicationOption))
+            if (IsTestProject(options))
             {
                 return;
             }
@@ -64,6 +62,9 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
                 SyntaxKind.ArrayCreationExpression, SyntaxKind.InvocationExpression);
         });
     }
+
+    internal static bool IsTestProject(AnalyzerConfigOptions options) =>
+        IsEnabled(options, IsTestProjectOption) || IsEnabled(options, IsTestingPlatformApplicationOption);
 
     private static bool IsEnabled(AnalyzerConfigOptions options, string key) =>
         options.TryGetValue(key, out var value) && string.Equals(value, bool.TrueString, StringComparison.OrdinalIgnoreCase);

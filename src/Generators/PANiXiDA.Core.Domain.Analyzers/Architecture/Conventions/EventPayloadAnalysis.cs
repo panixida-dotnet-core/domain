@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -10,6 +12,7 @@ internal static class EventPayloadAnalysis
 {
     private const string BackingFieldPrefix = "<";
     private const string BackingFieldSuffix = ">k__BackingField";
+    private const string ByReferenceType = "by-reference {0}";
 
     internal static void Analyze(SymbolAnalysisContext context, INamedTypeSymbol type, Location root, ImmutableScalars scalars)
     {
@@ -25,14 +28,7 @@ internal static class EventPayloadAnalysis
         var reported = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         foreach (var member in ownerType.GetMembers().Where(member => !member.IsStatic))
         {
-            var payloadType = member switch
-            {
-                IPropertySymbol { DeclaredAccessibility: Accessibility.Public } property => property.Type,
-                IFieldSymbol field => field.Type,
-                _ => null
-            };
-            if (payloadType is null || payloadType.TypeKind == TypeKind.Error
-                || scalars.Contains(ArchitectureTypes.UnwrapNullable(payloadType)))
+            if (DescribeInvalidPayload(member, scalars) is not { } description)
             {
                 continue;
             }
@@ -44,9 +40,30 @@ internal static class EventPayloadAnalysis
                     ? SourceDeclarations.GetAuthoredLocation(context, owner) ?? root
                     : root;
                 context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ScalarDomainEventPayload,
-                    location, type, owner, payloadType));
+                    location, type, owner, description));
             }
         }
+    }
+
+    private static string? DescribeInvalidPayload(ISymbol member, ImmutableScalars scalars)
+    {
+        var payloadType = member switch
+        {
+            IPropertySymbol { DeclaredAccessibility: Accessibility.Public } property => property.Type,
+            IFieldSymbol field => field.Type,
+            _ => null
+        };
+        if (payloadType is null || payloadType.TypeKind == TypeKind.Error)
+        {
+            return null;
+        }
+
+        if (member is IPropertySymbol { RefKind: not RefKind.None })
+        {
+            return string.Format(CultureInfo.InvariantCulture, ByReferenceType, payloadType);
+        }
+
+        return scalars.Contains(ArchitectureTypes.UnwrapNullable(payloadType)) ? null : payloadType.ToDisplayString();
     }
 
     private static ISymbol PayloadOwner(IFieldSymbol field)

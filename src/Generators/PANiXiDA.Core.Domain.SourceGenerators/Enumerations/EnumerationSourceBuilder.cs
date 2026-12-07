@@ -2,6 +2,7 @@ using System.Text;
 
 using Microsoft.CodeAnalysis;
 
+using PANiXiDA.Core.Domain.Shared.Declarations;
 using PANiXiDA.Core.Domain.SourceGenerators.Infrastructure;
 
 namespace PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
@@ -11,8 +12,7 @@ internal static class EnumerationSourceBuilder
     private const string EnumerationTypePrefix = "global::PANiXiDA.Core.Domain.Enumerations.Enumeration<";
     private const string ReadOnlyListTypePrefix = "global::System.Collections.Generic.IReadOnlyList<";
     private const string CloseGenericArguments = ">";
-    private const string ValuesFieldName = "__enumerationValues";
-    private const string ValuesTypeName = "EnumerationValues";
+    private const string GeneratedCacheAttribute = "[global::System.CodeDom.Compiler.GeneratedCode(\"" + EnumerationNames.CacheGenerator + "\", \"1.0\")]";
     private const string LazyValuesFieldPrefix = "private static readonly global::System.Lazy<";
     private const string LazyValuesTypeSuffix = "> ";
     private const string LazyValuesInitializer = " = new(static () =>";
@@ -47,8 +47,8 @@ internal static class EnumerationSourceBuilder
             memberNames.UnionWith(current.TypeParameters.Select(parameter => parameter.Name));
         }
 
-        string valuesFieldName = GetAvailableMemberName(memberNames, ValuesFieldName);
-        string valuesTypeName = GetAvailableMemberName(memberNames, ValuesTypeName);
+        string valuesFieldName = GetAvailableMemberName(memberNames, EnumerationNames.CacheField);
+        string valuesTypeName = GetAvailableMemberName(memberNames, EnumerationNames.CacheType);
         string indent = new(' ', (depth + 1) * 4);
         AppendLookupMethods(
             builder,
@@ -96,6 +96,7 @@ internal static class EnumerationSourceBuilder
         string valuesTypeName,
         string valuesFieldName)
     {
+        builder.Append(indent).AppendLine(GeneratedCacheAttribute);
         builder.Append(indent).Append(LazyValuesFieldPrefix).Append(valuesTypeName)
             .Append(LazyValuesTypeSuffix).Append(valuesFieldName).AppendLine(LazyValuesInitializer);
         builder.Append(indent).AppendLine(GeneratedSourceFragments.OpenBrace);
@@ -132,7 +133,7 @@ internal static class EnumerationSourceBuilder
             /// Gets all declared enumeration values ordered by identifier.
             /// </summary>
             /// <returns>The same immutable list of declared enumeration values on every call.</returns>
-            public static {{listTypeName}} GetAll() => {{valuesFieldName}}.Value.All;
+            public static {{listTypeName}} {{EnumerationNames.GetAllMethod}}() => {{valuesFieldName}}.Value.{{EnumerationNames.AllValuesProperty}};
 
             /// <summary>
             /// Gets an enumeration value by its identifier.
@@ -240,14 +241,14 @@ internal static class EnumerationSourceBuilder
 
                     items.Sort(static (left, right) =>
                         (({{baseTypeName}})left).Id.CompareTo((({{baseTypeName}})right).Id));
-                    All = items.AsReadOnly();
+                    {{EnumerationNames.AllValuesProperty}} = items.AsReadOnly();
                     ById = global::System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(byId);
                     ByName = global::System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(
                         byName,
                         global::System.StringComparer.Ordinal);
                 }
 
-                public {{listTypeName}} All { get; }
+                public {{listTypeName}} {{EnumerationNames.AllValuesProperty}} { get; }
                 public global::System.Collections.Frozen.FrozenDictionary<int, {{typeName}}> ById { get; }
                 public global::System.Collections.Frozen.FrozenDictionary<string, {{typeName}}> ByName { get; }
             }

@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 
 using PANiXiDA.Core.Domain.Analyzers.State.Types;
@@ -17,6 +19,8 @@ internal sealed class ArchitectureTypes(Compilation compilation)
     private readonly INamedTypeSymbol? repository = compilation.GetTypeByMetadataName(TypeMetadataNames.Repository);
     private readonly INamedTypeSymbol? specification = compilation.GetTypeByMetadataName(TypeMetadataNames.Specification);
     private readonly INamedTypeSymbol? asyncEnumerable = compilation.GetTypeByMetadataName(TypeMetadataNames.AsyncEnumerable);
+    private readonly INamedTypeSymbol? lazy = compilation.GetTypeByMetadataName(TypeMetadataNames.Lazy);
+    private readonly ImmutableArray<INamedTypeSymbol> generatedCodeAttributes = compilation.GetTypesByMetadataName(TypeMetadataNames.GeneratedCodeAttribute);
 
     internal bool HasDomainContract => identifier is not null;
 
@@ -33,6 +37,11 @@ internal sealed class ArchitectureTypes(Compilation compilation)
     internal bool IsDomainEvent(ITypeSymbol type) => DerivesFrom(type, domainEvent);
 
     internal bool IsRepository(ITypeSymbol type) => Implements(type, repository);
+
+    internal bool IsLazy(ITypeSymbol type) => Matches(type, lazy);
+
+    internal bool IsGeneratedCodeAttribute(AttributeData attribute) =>
+        generatedCodeAttributes.Any(type => SymbolEqualityComparer.Default.Equals(type, attribute.AttributeClass));
 
     internal bool IsDomainValue(ITypeSymbol type) =>
         IsValueObject(type) || IsEnumeration(type) || IsIdentifier(type);

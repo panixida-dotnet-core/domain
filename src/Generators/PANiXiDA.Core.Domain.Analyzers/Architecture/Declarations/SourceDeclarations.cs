@@ -14,6 +14,24 @@ internal static class SourceDeclarations
     internal static Location? GetAuthoredLocation(SymbolAnalysisContext context, ISymbol symbol) =>
         symbol.Locations.FirstOrDefault(location => IsAuthored(context, location));
 
+    internal static Location? GetEditableLocation(SymbolAnalysisContext context, ISymbol symbol, ArchitectureTypes types) =>
+        HasGeneratedAttribute(symbol, types) ? null : GetAuthoredLocation(context, symbol);
+
+    internal static Location? GetSourceLocation(ISymbol symbol) => symbol.Locations.FirstOrDefault(location => location.IsInSource);
+
+    private static bool HasGeneratedAttribute(ISymbol symbol, ArchitectureTypes types)
+    {
+        for (var current = symbol; current is not null; current = current.ContainingType)
+        {
+            if (current.GetAttributes().Any(types.IsGeneratedCodeAttribute))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsAuthored(SymbolAnalysisContext context, Location location)
     {
         if (!DomainArchitectureAnalyzer.IsAuthorSource(location))
@@ -39,7 +57,7 @@ internal static class SourceDeclarations
             || GeneratedSuffixes.Any(suffix => fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool HasGeneratedHeader(SyntaxTree tree, CancellationToken token) =>
+    internal static bool HasGeneratedHeader(SyntaxTree tree, CancellationToken token) =>
         tree.GetRoot(token).GetLeadingTrivia().Any(trivia =>
             trivia.Kind() is (SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia)
             && GeneratedHeaders.Any(marker => trivia.ToString().IndexOf(marker, StringComparison.Ordinal) >= 0));

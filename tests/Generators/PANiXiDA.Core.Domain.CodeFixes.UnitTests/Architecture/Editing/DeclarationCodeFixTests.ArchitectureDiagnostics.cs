@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 using PANiXiDA.Core.Domain.Analyzers.Architecture;
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 using PANiXiDA.Core.Domain.CodeFixes.Architecture;
 using PANiXiDA.Core.Domain.CodeFixes.Architecture.Types;
 
@@ -63,7 +64,7 @@ public sealed partial class DeclarationCodeFixTests
         internal static async Task<IEnumerable<Diagnostic>> AnalyzeProjectAsync(Project project, CancellationToken cancellationToken)
         {
             var compilation = (await project.GetCompilationAsync(cancellationToken))!;
-            var diagnostics = await compilation.WithAnalyzers([new DomainArchitectureAnalyzer()])
+            var diagnostics = await compilation.WithAnalyzers([new DomainArchitectureAnalyzer(), new DomainProjectConventionAnalyzer()], project.AnalyzerOptions)
                 .GetAnalyzerDiagnosticsAsync(cancellationToken);
             Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
             return diagnostics;

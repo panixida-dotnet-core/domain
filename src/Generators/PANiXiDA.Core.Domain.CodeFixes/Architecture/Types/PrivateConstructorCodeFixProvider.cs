@@ -39,7 +39,8 @@ public sealed class PrivateConstructorCodeFixProvider : CodeFixProvider
         var span = diagnostic.Location.SourceSpan;
         var declaration = root.FindToken(span.Start).Parent;
         var constructor = FindConstructor(model, declaration, span, token);
-        if (constructor is not { DeclaredAccessibility: not Accessibility.Private, ContainingType: { IsSealed: true } type }
+        if (diagnostic.Properties.ContainsKey(ArchitectureDiagnosticProperties.GeneratedConstructor)
+            || constructor is not { DeclaredAccessibility: not Accessibility.Private, ContainingType: { IsSealed: true } type }
             || !constructor.GetAttributes().IsEmpty || !type.GetAttributes().IsEmpty
             || !ClosedTypeEdit.HasClosedAccessibility(type, model.Compilation)
             || !await ConstructorUses.ArePreservedByPrivacyAsync(constructor, document.Project, token).ConfigureAwait(false))

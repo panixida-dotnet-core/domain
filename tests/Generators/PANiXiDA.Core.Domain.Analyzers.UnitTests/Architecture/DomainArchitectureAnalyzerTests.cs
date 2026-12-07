@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 using PANiXiDA.Core.Domain.Analyzers.Architecture;
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 using PANiXiDA.Core.Domain.Identifiers;
 
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.Architecture;
@@ -66,7 +67,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
             Assert.DoesNotContain(compilation.GetDiagnostics(token), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         }
 
-        var analysis = await compilation.WithAnalyzers([new DomainArchitectureAnalyzer()], options).GetAnalyzerDiagnosticsAsync(token);
+        var analysis = await compilation.WithAnalyzers([new DomainArchitectureAnalyzer(), new DomainProjectConventionAnalyzer()], options)
+            .GetAnalyzerDiagnosticsAsync(token);
         Assert.All(analysis, diagnostic => Assert.Equal("PDomain", diagnostic.Descriptor.Category));
         return analysis;
     }

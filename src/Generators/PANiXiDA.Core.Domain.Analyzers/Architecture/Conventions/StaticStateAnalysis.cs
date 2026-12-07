@@ -18,17 +18,21 @@ internal static class StaticStateAnalysis
 
     internal static void Analyze(SymbolAnalysisContext context, INamedTypeSymbol type, ArchitectureTypes types, ImmutableScalars scalars)
     {
-        foreach (var member in type.GetMembers().Where(member => member.IsStatic))
-        {
-            var owner = (member as IFieldSymbol)?.AssociatedSymbol ?? member;
-            if (DeclarationAnalysis.GetAuthorLocation(owner) is not { } location)
+        var declaredMembers = type.GetMembers().Where(member => member.IsStatic)
+            .Select(member =>
             {
-                continue;
-            }
+                var owner = (member as IFieldSymbol)?.AssociatedSymbol ?? member;
+                return (Member: member, Owner: owner, Location: SourceDeclarations.GetSourceLocation(owner));
+            })
+            .Where(item => item.Location is not null);
 
+        foreach (var (member, owner, sourceLocation) in declaredMembers)
+        {
+            var location = sourceLocation!;
             switch (member)
             {
-                case IFieldSymbol { IsConst: false, AssociatedSymbol: not IEventSymbol } field:
+                case IFieldSymbol { IsConst: false, AssociatedSymbol: not IEventSymbol } field
+                    when !EnumerationCache.Matches(field, types, context.CancellationToken):
                     CheckField(context, field, owner, location, types, scalars);
                     break;
                 case IPropertySymbol { SetMethod: not null } property:
@@ -57,7 +61,9 @@ internal static class StaticStateAnalysis
 
         if (!field.IsReadOnly && field.AssociatedSymbol is null)
         {
-            var properties = immutable ? ImmutableStateAnalysis.ReadonlyFixProperties : null;
+            var properties = immutable && SourceDeclarations.GetEditableLocation(context, owner, types) is not null
+                ? ImmutableStateAnalysis.ReadonlyFixProperties
+                : null;
             context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ImmutableStaticState, location, properties,
                 string.Format(CultureInfo.InvariantCulture, ReadonlyMessage, field)));
         }
