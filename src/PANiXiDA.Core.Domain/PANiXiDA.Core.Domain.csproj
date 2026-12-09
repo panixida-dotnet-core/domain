@@ -28,6 +28,7 @@
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
         <ProjectReference Include="../Generators/PANiXiDA.Core.Domain.CodeFixes/PANiXiDA.Core.Domain.CodeFixes.csproj"
                           ReferenceOutputAssembly="false" PrivateAssets="all" />
+        <None Include="../../THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" Visible="false" />
         <None Include="../Generators/PANiXiDA.Core.Domain.SourceGenerators/bin/$(Configuration)/netstandard2.0/PANiXiDA.Core.Domain.SourceGenerators.dll"
               Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
         <None Include="../Generators/PANiXiDA.Core.Domain.Analyzers/bin/$(Configuration)/netstandard2.0/PANiXiDA.Core.Domain.Analyzers.dll"

@@ -75,8 +75,9 @@ Reference the package directly in each project you want to analyze. The domain
 analyzers check architecture conventions at compile time and report warnings by
 default. In assemblies whose names end in `.Domain`, the project conventions
 for sealed classes, event payloads, static state, and constructors also cover
-source-generated declarations. To treat diagnostics as errors, configure the
-`PDomain` category in `.editorconfig`.
+source-generated declarations. Type location diagnostics check names, namespaces,
+and the corresponding source files relative to the project directory. To treat
+diagnostics as errors, configure the `PDomain` category in `.editorconfig`.
 
 ```ini
 [*.cs]

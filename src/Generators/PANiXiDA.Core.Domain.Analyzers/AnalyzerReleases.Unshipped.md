@@ -25,3 +25,7 @@ PDOMAIN018 | PDomain | Warning | Concrete domain classes must be sealed.
 PDOMAIN019 | PDomain | Warning | Domain events must use scalar payloads.
 PDOMAIN020 | PDomain | Warning | Domain static state must be immutable.
 PDOMAIN021 | PDomain | Warning | Domain object constructors must be private.
+PDOMAIN022 | PDomain | Warning | Entities must follow their owner's layout.
+PDOMAIN023 | PDomain | Warning | Value objects must be located under their owner.
+PDOMAIN024 | PDomain | Warning | Enumerations must be located under their owner or in Common.
+PDOMAIN025 | PDomain | Warning | Domain events must be located in an Events folder and namespace.

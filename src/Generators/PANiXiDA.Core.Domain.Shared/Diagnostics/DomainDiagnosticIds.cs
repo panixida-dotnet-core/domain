@@ -19,6 +19,10 @@ internal static class DomainDiagnosticIds
     internal const string ScalarDomainEventPayload = "PDOMAIN019";
     internal const string ImmutableStaticState = "PDOMAIN020";
     internal const string DomainObjectConstructor = "PDOMAIN021";
+    internal const string EntityLocation = "PDOMAIN022";
+    internal const string ValueObjectLocation = "PDOMAIN023";
+    internal const string EnumerationLocation = "PDOMAIN024";
+    internal const string DomainEventLocation = "PDOMAIN025";
     internal const string EnumerationPartialRequired = "PDOMAIN101";
     internal const string ValueObjectPartialRequired = "PDOMAIN201";
     internal const string StronglyTypedIdPartialRequired = "PDOMAIN301";
