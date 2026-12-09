@@ -22,7 +22,7 @@ internal sealed class DomainTypeLocationAnalysis(Compilation compilation, Archit
     private const string NamespacePrefixMessage = "Namespace '{0}' for '{1}' must start with '{2}'.";
     private const string FileMessage = "Type '{0}' must be declared in '{1}'.";
 
-    private readonly string projectPath = NormalizePath(projectDirectory).TrimEnd('/');
+    private readonly string projectPath = NormalizePath(projectDirectory);
     private readonly HashSet<string> sourcePaths = new(compilation.SyntaxTrees.Select(tree => NormalizePath(tree.FilePath)), StringComparer.Ordinal);
     private readonly string namespacePrefix = assemblyName + ".";
 
@@ -119,15 +119,16 @@ internal sealed class DomainTypeLocationAnalysis(Compilation compilation, Archit
             return;
         }
 
-        var relativePath = actualNamespace.Substring(namespacePrefix.Length).Replace('.', '/') + "/" + type.Name + SourceExtension;
-        var expectedPath = projectPath + "/" + relativePath;
+        var directory = actualNamespace.Substring(namespacePrefix.Length).Replace('.', Path.DirectorySeparatorChar);
+        var relativePath = Path.Combine(directory, type.Name + SourceExtension);
+        var expectedPath = Path.Combine(projectPath, relativePath);
         if (!sourcePaths.Contains(expectedPath))
         {
             Report(context, type, rule, FileMessage, type, relativePath);
         }
     }
 
-    private static string NormalizePath(string path) => path.Replace('\\', '/');
+    private static string NormalizePath(string path) => path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
 
     private static void Report(SymbolAnalysisContext context, INamedTypeSymbol type, DiagnosticDescriptor rule, string message, params object[] arguments)
     {

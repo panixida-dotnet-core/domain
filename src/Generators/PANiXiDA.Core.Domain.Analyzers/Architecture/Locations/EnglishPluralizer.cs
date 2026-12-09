@@ -5,7 +5,8 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Locations;
 internal static class EnglishPluralizer
 {
     private const string Suffix = "s";
-    private static readonly Regex LetterS = new("^([sS])[sS]*$");
+    private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
+    private static readonly Regex LetterS = new("^([sS])[sS]*$", RegexOptions.None, MatchTimeout);
 
     private static readonly HashSet<string> Uncountable = new(
     [
@@ -81,23 +82,21 @@ internal static class EnglishPluralizer
             return name;
         }
 
-        foreach (var rule in Rules)
+        var rule = Rules.FirstOrDefault(candidate => candidate.Pattern.IsMatch(name));
+        if (rule is null)
         {
-            if (rule.Pattern.IsMatch(name))
-            {
-                var result = rule.Pattern.Replace(name, rule.Replacement);
-                return char.IsUpper(name[0]) && char.IsLower(result[0])
-                    ? char.ToUpperInvariant(result[0]) + result.Substring(1)
-                    : result;
-            }
+            return name + Suffix;
         }
 
-        return name + Suffix;
+        var result = rule.Pattern.Replace(name, rule.Replacement);
+        return char.IsUpper(name[0]) && char.IsLower(result[0])
+            ? char.ToUpperInvariant(result[0]) + result.Substring(1)
+            : result;
     }
 
     private sealed class PluralRule(string pattern, string replacement)
     {
-        internal Regex Pattern { get; } = new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        internal Regex Pattern { get; } = new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeout);
         internal string Replacement { get; } = replacement;
     }
 }

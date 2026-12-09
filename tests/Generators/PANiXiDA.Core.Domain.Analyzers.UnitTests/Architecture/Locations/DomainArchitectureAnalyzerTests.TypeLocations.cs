@@ -180,7 +180,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
     {
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal(rule, diagnostic.Id);
-        Assert.Contains(message, diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains(message, diagnostic.GetMessage().Replace('\\', '/'), StringComparison.Ordinal);
     }
 
     private sealed class LocationOptionsProvider : AnalyzerConfigOptionsProvider
