@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 06e9f832fc1db6556435447cc1639f347029b875
+          ref: 9d67c52978a8a0b0fe7f7f51e34d0ecff65c3330
           fetch-depth: 0
           path: domain
           persist-credentials: false
@@ -110,7 +110,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 06e9f832fc1db6556435447cc1639f347029b875
+          ref: 9d67c52978a8a0b0fe7f7f51e34d0ecff65c3330
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
