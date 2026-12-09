@@ -24,7 +24,9 @@ public sealed class DomainProjectConventionAnalyzer : DiagnosticAnalyzer
         ArchitectureRules.ConcreteDomainClass, ArchitectureRules.ScalarDomainEventPayload,
         ArchitectureRules.ImmutableStaticState, ArchitectureRules.DomainObjectConstructor,
         DomainTypeLocationRules.Entity, DomainTypeLocationRules.ValueObject,
-        DomainTypeLocationRules.Enumeration, DomainTypeLocationRules.DomainEvent
+        DomainTypeLocationRules.Enumeration, DomainTypeLocationRules.DomainEvent,
+        DomainTypeLocationRules.RepositoryLocation, DomainTypeLocationRules.RepositoryName,
+        DomainTypeLocationRules.AggregateRoot, DomainTypeLocationRules.Identifier
     ];
 
     /// <inheritdoc />
@@ -36,7 +38,7 @@ public sealed class DomainProjectConventionAnalyzer : DiagnosticAnalyzer
         {
             var assemblyName = start.Compilation.AssemblyName;
             var options = start.Options.AnalyzerConfigOptionsProvider.GlobalOptions;
-            if (!IsDomainAssembly(assemblyName) || DomainArchitectureAnalyzer.IsTestProject(options))
+            if (DomainArchitectureAnalyzer.IsTestProject(options))
             {
                 return;
             }
@@ -47,16 +49,39 @@ public sealed class DomainProjectConventionAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            var conventions = new DomainProjectConventions((CSharpCompilation)start.Compilation);
-            start.RegisterSymbolAction(conventions.Analyze, SymbolKind.NamedType);
-
-            if (assemblyName != CoreAssemblyName && options.TryGetValue(ProjectDirectoryOption, out var projectDirectory))
+            var isDomain = IsDomainAssembly(assemblyName);
+            if (isDomain)
             {
-                var locations = new DomainTypeLocationAnalysis(start.Compilation, types, projectDirectory, assemblyName!);
-                start.RegisterSymbolAction(locations.Analyze, SymbolKind.NamedType);
+                var conventions = new DomainProjectConventions((CSharpCompilation)start.Compilation);
+                start.RegisterSymbolAction(conventions.Analyze, SymbolKind.NamedType);
+            }
+
+            if (assemblyName is not null && assemblyName != CoreAssemblyName
+                && options.TryGetValue(ProjectDirectoryOption, out var projectDirectory))
+            {
+                RegisterLocationRules(start, types, projectDirectory, assemblyName, isDomain);
             }
         });
     }
 
     internal static bool IsDomainAssembly(string? name) => name?.EndsWith(AssemblySuffix, StringComparison.Ordinal) == true;
+
+    private static void RegisterLocationRules(CompilationStartAnalysisContext start, ArchitectureTypes types,
+        string projectDirectory, string assemblyName, bool isDomain)
+    {
+        var layout = new ProjectTypeLayout(assemblyName, projectDirectory);
+        var repositories = new RepositoryLocationAnalysis(types, layout, isDomain);
+        start.RegisterSymbolAction(repositories.Analyze, SymbolKind.NamedType);
+
+        if (isDomain)
+        {
+            var locations = new DomainTypeLocationAnalysis(start.Compilation, types, projectDirectory, assemblyName);
+            var aggregateRoots = new AggregateRootLocationAnalysis(types, layout);
+            var identifiers = new IdentifierLocationAnalysis(types, layout);
+            start.RegisterSymbolAction(locations.Analyze, SymbolKind.NamedType);
+            start.RegisterSymbolAction(aggregateRoots.Analyze, SymbolKind.NamedType);
+            start.RegisterSymbolAction(identifiers.Collect, SymbolKind.NamedType);
+            start.RegisterCompilationEndAction(identifiers.Analyze);
+        }
+    }
 }

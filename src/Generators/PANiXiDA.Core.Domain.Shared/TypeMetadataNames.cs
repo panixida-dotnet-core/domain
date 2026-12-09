@@ -4,6 +4,7 @@ internal static class TypeMetadataNames
 {
     internal const string AggregateRoot = "PANiXiDA.Core.Domain.AggregateRoots.IAggregateRoot";
     internal const string Entity = "PANiXiDA.Core.Domain.Entities.IEntity";
+    internal const string EntityBase = "PANiXiDA.Core.Domain.Entities.Entity`1";
     internal const string DomainEvent = "PANiXiDA.Core.Domain.DomainEvents.DomainEvent";
     internal const string Repository = "PANiXiDA.Core.Domain.Abstractions.IRepository`2";
     internal const string Specification = "PANiXiDA.Core.SpecificationPattern.Abstractions.ISpecification`1";

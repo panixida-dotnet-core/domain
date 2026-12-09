@@ -12,6 +12,7 @@ internal sealed class ArchitectureTypes(Compilation compilation)
     private readonly DomainStateTypes stateTypes = new(compilation);
     private readonly INamedTypeSymbol? identifier = compilation.GetTypeByMetadataName(TypeMetadataNames.StronglyTypedId);
     private readonly INamedTypeSymbol? entity = compilation.GetTypeByMetadataName(TypeMetadataNames.Entity);
+    private readonly INamedTypeSymbol? entityBase = compilation.GetTypeByMetadataName(TypeMetadataNames.EntityBase);
     private readonly INamedTypeSymbol? aggregateRoot = compilation.GetTypeByMetadataName(TypeMetadataNames.AggregateRoot);
     private readonly INamedTypeSymbol? valueObject = compilation.GetTypeByMetadataName(TypeMetadataNames.ValueObject);
     private readonly INamedTypeSymbol? enumeration = compilation.GetTypeByMetadataName(TypeMetadataNames.Enumeration);
@@ -54,7 +55,23 @@ internal sealed class ArchitectureTypes(Compilation compilation)
     internal bool IsCollectionView(ITypeSymbol type) => stateTypes.IsMemoryView(type);
 
     internal IEnumerable<INamedTypeSymbol> GetClosedRepositoryContracts(INamedTypeSymbol type) =>
-        type.AllInterfaces.Where(contract => Matches(contract, repository) && !ContainsTypeParameter(contract));
+        GetRepositoryContracts(type).Where(contract => !ContainsTypeParameter(contract));
+
+    internal IEnumerable<INamedTypeSymbol> GetRepositoryContracts(INamedTypeSymbol type) =>
+        type.AllInterfaces.Where(contract => Matches(contract, repository));
+
+    internal ITypeSymbol? GetOwnerIdentifier(INamedTypeSymbol type)
+    {
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            if (Matches(current, entityBase))
+            {
+                return current.TypeArguments[0];
+            }
+        }
+
+        return null;
+    }
 
     internal IEnumerable<ITypeSymbol> GetSpecifications(ITypeSymbol type) =>
         SelfAndInterfaces(type).Where(item => Matches(item, specification)).Select(item => item.TypeArguments[0]);

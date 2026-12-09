@@ -75,9 +75,13 @@ Reference the package directly in each project you want to analyze. The domain
 analyzers check architecture conventions at compile time and report warnings by
 default. In assemblies whose names end in `.Domain`, the project conventions
 for sealed classes, event payloads, static state, and constructors also cover
-source-generated declarations. Type location diagnostics check names, namespaces,
-and the corresponding source files relative to the project directory. To treat
-diagnostics as errors, configure the `PDomain` category in `.editorconfig`.
+source-generated declarations. Location rules check names, namespaces, and
+declaration files relative to the project directory. Repository placement is
+checked in any project that loads the analyzer. Identifiers for owners in other
+modules are checked for local name, placement, and usage. Verifying that the
+external owner exists requires a separate check across the modules.
+
+To treat diagnostics as errors, configure the `PDomain` category in `.editorconfig`.
 
 ```ini
 [*.cs]
@@ -92,9 +96,14 @@ errors.
 ## Strongly Typed Identifier
 
 Use `IStronglyTypedId` to distinguish domain identifiers from raw `Guid` values while keeping the underlying value type consistent.
+The examples use a project named `Shop.Domain`.
+
+**`Orders/Entities/Customers/CustomerId.cs`**
 
 ```csharp
 using PANiXiDA.Core.Domain.Identifiers;
+
+namespace Shop.Domain.Orders.Entities.Customers;
 
 public readonly partial record struct CustomerId : IStronglyTypedId
 {
@@ -121,24 +130,39 @@ Use `Entity<TId>` for domain objects identified by a stable value.
 The identifier type must be a value type that implements `IStronglyTypedId`.
 The `IEntity` contract is intentionally non-generic and does not expose identifiers; `Id` remains available on `Entity<TId>` implementations.
 
+**`Orders/Entities/Customers/ValueObjects/CustomerName.cs`**
+
 ```csharp
-using PANiXiDA.Core.Domain.Entities;
 using PANiXiDA.Core.Domain.ValueObjects;
+
+namespace Shop.Domain.Orders.Entities.Customers.ValueObjects;
 
 public sealed partial class CustomerName : ValueObject
 {
-    public CustomerName(string value)
+    private CustomerName(string value)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         Value = value;
     }
 
     public string Value { get; }
+
+    public static CustomerName Create(string value) => new(value);
 }
+```
+
+**`Orders/Entities/Customers/Customer.cs`**
+
+```csharp
+using PANiXiDA.Core.Domain.Entities;
+
+using Shop.Domain.Orders.Entities.Customers.ValueObjects;
+
+namespace Shop.Domain.Orders.Entities.Customers;
 
 public sealed class Customer : Entity<CustomerId>
 {
-    public Customer(CustomerId id, CustomerName name)
+    private Customer(CustomerId id, CustomerName name)
         : base(id)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -147,6 +171,8 @@ public sealed class Customer : Entity<CustomerId>
     }
 
     public CustomerName Name { get; private set; }
+
+    public static Customer Create(CustomerId id, CustomerName name) => new(id, name);
 
     public void Rename(CustomerName name)
     {
@@ -163,11 +189,12 @@ Use `AggregateRoot<TId>` when an entity is the consistency boundary for a domain
 Its identifier type must be a value type that implements `IStronglyTypedId`.
 The `IAggregateRoot` contract is intentionally non-generic and does not expose identifiers; `Id` remains available on `AggregateRoot<TId>` implementations.
 
+**`Orders/OrderId.cs`**
+
 ```csharp
-using PANiXiDA.Core.Domain.AggregateRoots;
-using PANiXiDA.Core.Domain.DomainEvents;
 using PANiXiDA.Core.Domain.Identifiers;
-using PANiXiDA.Core.Domain.ValueObjects;
+
+namespace Shop.Domain.Orders;
 
 public readonly partial record struct OrderId : IStronglyTypedId
 {
@@ -183,17 +210,30 @@ public readonly partial record struct OrderId : IStronglyTypedId
         return new OrderId(Guid.CreateVersion7());
     }
 }
+```
+
+**`Orders/Order.cs`**
+
+```csharp
+using PANiXiDA.Core.Domain.AggregateRoots;
+
+using Shop.Domain.Orders.Events;
+using Shop.Domain.Orders.ValueObjects;
+
+namespace Shop.Domain.Orders;
 
 public sealed class Order : AggregateRoot<OrderId>
 {
-    private OrderStartState _startState = new(false);
+    private OrderStartState _startState = OrderStartState.Create(false);
 
-    public Order(OrderId id)
+    private Order(OrderId id)
         : base(id)
     {
     }
 
     public bool IsStarted => _startState.Value;
+
+    public static Order Create(OrderId id) => new(id);
 
     public void Start()
     {
@@ -202,29 +242,47 @@ public sealed class Order : AggregateRoot<OrderId>
             return;
         }
 
-        _startState = new OrderStartState(true);
+        _startState = OrderStartState.Create(true);
 
-        AddDomainEvent(new OrderStarted(Id));
+        AddDomainEvent(new OrderStarted(Id.Value));
     }
 }
+```
+
+**`Orders/ValueObjects/OrderStartState.cs`**
+
+```csharp
+using PANiXiDA.Core.Domain.ValueObjects;
+
+namespace Shop.Domain.Orders.ValueObjects;
 
 public sealed partial class OrderStartState : ValueObject
 {
-    public OrderStartState(bool value)
+    private OrderStartState(bool value)
     {
         Value = value;
     }
 
     public bool Value { get; }
-}
 
-public sealed record OrderStarted(OrderId OrderId) : DomainEvent;
+    public static OrderStartState Create(bool value) => new(value);
+}
+```
+
+**`Orders/Events/OrderStarted.cs`**
+
+```csharp
+using PANiXiDA.Core.Domain.DomainEvents;
+
+namespace Shop.Domain.Orders.Events;
+
+public sealed record OrderStarted(Guid OrderId) : DomainEvent;
 ```
 
 Domain events are stored inside the aggregate root until the application layer reads and clears them.
 
 ```csharp
-Order order = new(OrderId.New());
+Order order = Order.Create(OrderId.New());
 order.Start();
 
 IReadOnlyCollection<DomainEvent> domainEvents = order.GetDomainEvents();
@@ -244,10 +302,14 @@ The package only stores domain events. It does not dispatch, publish, persist, o
 Use `IRepository<TId, TAggregateRoot>` as the base contract for a repository that works with an aggregate root.
 The identifier type must be a value type that implements `IStronglyTypedId`.
 
+**`Orders/Abstractions/IOrdersRepository.cs`**
+
 ```csharp
 using PANiXiDA.Core.Domain.Abstractions;
 
-public interface IOrderRepository : IRepository<OrderId, Order>
+namespace Shop.Domain.Orders.Abstractions;
+
+public interface IOrdersRepository : IRepository<OrderId, Order>
 {
 }
 ```
@@ -260,20 +322,32 @@ The persistence adapter is responsible for saving registered changes.
 
 Use `ValueObject` for immutable concepts where equality is based on values instead of identity.
 
+**`Orders/ValueObjects/Money.cs`**
+
 ```csharp
 using PANiXiDA.Core.Domain.ValueObjects;
 
-public sealed partial class Money(decimal amount, string currency) : ValueObject
-{
-    public decimal Amount { get; } = amount;
+namespace Shop.Domain.Orders.ValueObjects;
 
-    public string Currency { get; } = currency;
+public sealed partial class Money : ValueObject
+{
+    private Money(decimal amount, string currency)
+    {
+        Amount = amount;
+        Currency = currency;
+    }
+
+    public decimal Amount { get; }
+
+    public string Currency { get; }
+
+    public static Money Create(decimal amount, string currency) => new(amount, currency);
 }
 ```
 
 ```csharp
-Money first = new(10m, "USD");
-Money second = new(10m, "USD");
+Money first = Money.Create(10m, "USD");
+Money second = Money.Create(10m, "USD");
 
 bool areEqual = first == second;
 string text = first.ToString();
@@ -294,10 +368,23 @@ Fields, indexers, mutable properties, and computed getters are excluded.
 Override either method to customize it independently; manual overrides, including
 inherited ones, take precedence. For example, generate equality with custom text:
 
+**`Orders/ValueObjects/Email.cs`**
+
 ```csharp
-public sealed partial class Email(string value) : ValueObject
+using PANiXiDA.Core.Domain.ValueObjects;
+
+namespace Shop.Domain.Orders.ValueObjects;
+
+public sealed partial class Email : ValueObject
 {
-    public string Value { get; } = value;
+    private Email(string value)
+    {
+        Value = value;
+    }
+
+    public string Value { get; }
+
+    public static Email Create(string value) => new(value);
 
     public override string ToString() => Value;
 }
@@ -311,8 +398,12 @@ If there are no eligible auto-properties, implement `GetEqualityComponents()` ex
 
 Use `Enumeration<TEnumeration>` for stable, named domain values that need behavior and lookup methods.
 
+**`Orders/Enumerations/OrderStatus.cs`**
+
 ```csharp
 using PANiXiDA.Core.Domain.Enumerations;
+
+namespace Shop.Domain.Orders.Enumerations;
 
 public sealed partial class OrderStatus : Enumeration<OrderStatus>
 {

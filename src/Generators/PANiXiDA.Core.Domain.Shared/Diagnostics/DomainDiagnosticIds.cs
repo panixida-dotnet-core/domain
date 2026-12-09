@@ -23,6 +23,10 @@ internal static class DomainDiagnosticIds
     internal const string ValueObjectLocation = "PDOMAIN023";
     internal const string EnumerationLocation = "PDOMAIN024";
     internal const string DomainEventLocation = "PDOMAIN025";
+    internal const string RepositoryLocation = "PDOMAIN026";
+    internal const string RepositoryName = "PDOMAIN027";
+    internal const string AggregateRootLocation = "PDOMAIN028";
+    internal const string IdentifierLocation = "PDOMAIN029";
     internal const string EnumerationPartialRequired = "PDOMAIN101";
     internal const string ValueObjectPartialRequired = "PDOMAIN201";
     internal const string StronglyTypedIdPartialRequired = "PDOMAIN301";
