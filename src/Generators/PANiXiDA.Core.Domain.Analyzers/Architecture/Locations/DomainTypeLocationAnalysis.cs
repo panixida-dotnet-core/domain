@@ -28,7 +28,8 @@ internal sealed class DomainTypeLocationAnalysis(Compilation compilation, Archit
 
     internal void Analyze(SymbolAnalysisContext context)
     {
-        if (context.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class } type)
+        var type = (INamedTypeSymbol)context.Symbol;
+        if (type.TypeKind != TypeKind.Class)
         {
             return;
         }
