@@ -77,6 +77,19 @@ public sealed partial class DomainArchitectureAnalyzerTests
         AssertLocation(await AnalyzeLocationsAsync(compilation), EntityLocationRule, "Entities.Peoples");
     }
 
+    [Fact(DisplayName = "Generic entity naming follows the name exposed by reflection")]
+    public async Task EntityLocation_Should_UseTheReflectedName_When_TheTypeIsGeneric()
+    {
+        const string source = """
+            namespace Sample.Domain.Purchases.Entities.Lines;
+            public sealed class Line<T> : IEntity { private Line() { } }
+            """;
+        var compilation = AddLocationSource(CreateLocationCompilation(source, "Purchases/Entities/Lines/Line.cs"),
+            LocationOwner, "Purchases/Purchase.cs");
+
+        AssertLocation(await AnalyzeLocationsAsync(compilation), EntityLocationRule, "Entities.Line`1s");
+    }
+
     [Fact(DisplayName = "An owner namespace with only an abstract entity or interface does not qualify")]
     public async Task EntityLocation_Should_RequireAConcreteOwner_When_NamespaceContainsOtherTypes()
     {
