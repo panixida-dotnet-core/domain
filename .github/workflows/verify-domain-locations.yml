@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 9d67c52978a8a0b0fe7f7f51e34d0ecff65c3330
+          ref: e3e08169dae389e6a5928a7dd1b3989d2b368f03
           fetch-depth: 0
           path: domain
           persist-credentials: false
@@ -46,6 +46,17 @@ jobs:
           PY
           cd api
           dotnet restore -p:RestoreAdditionalProjectSources="$feed"
+          python3 - <<'PY'
+          import json
+          import pathlib
+          projects = sorted(pathlib.Path("src/Modules").rglob("*.Domain.csproj"))
+          assert projects, "No Domain projects were discovered"
+          for project in projects:
+              assets = json.loads((project.parent / "obj/project.assets.json").read_text())
+              package, = [key for key in assets["libraries"] if key.startswith("PANiXiDA.Core.Domain/")]
+              assert "analyzers/dotnet/cs/PANiXiDA.Core.Domain.Analyzers.dll" in assets["libraries"][package]["files"]
+              print(f"{project.stem}: {package} resolves the analyzer assembly")
+          PY
           dotnet build -c Release --no-restore -p:RunAnalyzers=true
           dotnet format --verify-no-changes --severity warn --no-restore
       - name: Validate location diagnostics through consumer builds
@@ -110,7 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 9d67c52978a8a0b0fe7f7f51e34d0ecff65c3330
+          ref: e3e08169dae389e6a5928a7dd1b3989d2b368f03
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-dotnet@v6
