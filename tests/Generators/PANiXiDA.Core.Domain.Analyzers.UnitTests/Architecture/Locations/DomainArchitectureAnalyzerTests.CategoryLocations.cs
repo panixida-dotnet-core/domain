@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.Architecture;
 
 public sealed partial class DomainArchitectureAnalyzerTests
