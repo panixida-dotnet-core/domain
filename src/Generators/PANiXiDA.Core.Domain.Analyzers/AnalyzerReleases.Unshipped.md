@@ -29,3 +29,7 @@ PDOMAIN022 | PDomain | Warning | Entities must follow their owner's layout.
 PDOMAIN023 | PDomain | Warning | Value objects must be located under their owner.
 PDOMAIN024 | PDomain | Warning | Enumerations must be located under their owner or in Common.
 PDOMAIN025 | PDomain | Warning | Domain events must be located in an Events folder and namespace.
+PDOMAIN026 | PDomain | Warning | Repositories must be located in Domain abstractions.
+PDOMAIN027 | PDomain | Warning | Repositories must match the plural name of the aggregate root.
+PDOMAIN028 | PDomain | Warning | Aggregate roots must be located in their plural folder and namespace.
+PDOMAIN029 | PDomain | Warning | Strongly typed IDs must match their owner and its layout.
