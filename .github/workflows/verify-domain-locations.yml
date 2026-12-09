@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: e3e08169dae389e6a5928a7dd1b3989d2b368f03
+          ref: 19455f6000e62ba31fa0dfaf00f9a711824564a8
           fetch-depth: 0
           path: domain
           persist-credentials: false
@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: e3e08169dae389e6a5928a7dd1b3989d2b368f03
+          ref: 19455f6000e62ba31fa0dfaf00f9a711824564a8
           fetch-depth: 0
           path: domain
           persist-credentials: false
