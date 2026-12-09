@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Locations;
@@ -16,7 +15,7 @@ internal static class EnglishPluralizer
         "grass", "hair", "mud", "elk", "luggage", "moose", "offspring", "salmon",
         "shrimp", "someone", "swine", "trout", "tuna", "corps", "scissors", "means",
         "mail", "pliers", "sheers", "clothes", "apparatus", "chassis", "debris", "metadata",
-    ], StringComparer.CurrentCultureIgnoreCase);
+    ], StringComparer.OrdinalIgnoreCase);
 
     private static readonly PluralRule[] Rules =
     [
@@ -88,7 +87,7 @@ internal static class EnglishPluralizer
             {
                 var result = rule.Pattern.Replace(name, rule.Replacement);
                 return char.IsUpper(name[0]) && char.IsLower(result[0])
-                    ? char.ToUpper(result[0], CultureInfo.CurrentCulture) + result.Substring(1)
+                    ? char.ToUpperInvariant(result[0]) + result.Substring(1)
                     : result;
             }
         }
@@ -98,7 +97,7 @@ internal static class EnglishPluralizer
 
     private sealed class PluralRule(string pattern, string replacement)
     {
-        internal Regex Pattern { get; } = new(pattern, RegexOptions.IgnoreCase);
+        internal Regex Pattern { get; } = new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         internal string Replacement { get; } = replacement;
     }
 }

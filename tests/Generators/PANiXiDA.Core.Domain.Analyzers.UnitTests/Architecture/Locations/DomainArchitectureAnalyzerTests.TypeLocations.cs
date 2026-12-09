@@ -64,6 +64,19 @@ public sealed partial class DomainArchitectureAnalyzerTests
         AssertLocation(await AnalyzeLocationsAsync(compilation), EntityLocationRule, message);
     }
 
+    [Fact(DisplayName = "An entity with a plural name does not match the singular naming convention")]
+    public async Task EntityLocation_Should_ReportTheName_When_APluralTypeUsesItsMatchingFolder()
+    {
+        const string source = """
+            namespace Sample.Domain.Purchases.Entities.People;
+            public sealed class People : IEntity { private People() { } }
+            """;
+        var compilation = AddLocationSource(CreateLocationCompilation(source, "Purchases/Entities/People/People.cs"),
+            LocationOwner, "Purchases/Purchase.cs");
+
+        AssertLocation(await AnalyzeLocationsAsync(compilation), EntityLocationRule, "Entities.Peoples");
+    }
+
     [Fact(DisplayName = "An owner namespace with only an abstract entity or interface does not qualify")]
     public async Task EntityLocation_Should_RequireAConcreteOwner_When_NamespaceContainsOtherTypes()
     {
