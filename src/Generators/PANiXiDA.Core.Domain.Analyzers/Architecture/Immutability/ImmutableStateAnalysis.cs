@@ -28,12 +28,47 @@ internal sealed class ImmutableStateAnalysis(
     private readonly HashSet<ISymbol> visited = new(SymbolEqualityComparer.Default);
     private readonly ConstructedTypePath path = new();
 
-    internal static void ReportViolations(SymbolAnalysisContext context, INamedTypeSymbol type,
+    internal static void Analyze(SymbolAnalysisContext context, INamedTypeSymbol type, Location root,
+        DomainValueKinds values, ArchitectureMetadata metadata)
+    {
+        foreach (var rule in GetRules(type, values))
+        {
+            ReportViolations(context, type, root, rule, metadata.Types, metadata.Scalars);
+        }
+    }
+
+    private static IEnumerable<DiagnosticDescriptor> GetRules(INamedTypeSymbol type, DomainValueKinds values)
+    {
+        if (values.Identifier)
+        {
+            yield return ArchitectureRules.ImmutableIdentifier;
+        }
+
+        if (!type.IsAbstract && values.ValueObject)
+        {
+            yield return ArchitectureRules.ImmutableValueObject;
+        }
+
+        if (!type.IsAbstract && values.Enumeration)
+        {
+            yield return ArchitectureRules.ImmutableEnumeration;
+        }
+
+        if (values.DomainEvent)
+        {
+            yield return ArchitectureRules.ImmutableDomainEvent;
+        }
+    }
+
+    private static void ReportViolations(SymbolAnalysisContext context, INamedTypeSymbol type,
         Location root, DiagnosticDescriptor rule, ArchitectureTypes types, ImmutableScalars scalars)
     {
         var analysis = new ImmutableStateAnalysis(types, scalars,
-            (member, message, properties) => context.ReportDiagnostic(
-                Diagnostic.Create(rule, DeclarationAnalysis.LocationFor(member, root), properties, message)),
+            (member, message, properties) =>
+            {
+                var authored = SourceDeclarations.GetEditableLocation(context, member, types);
+                context.ReportDiagnostic(Diagnostic.Create(rule, authored ?? root, authored is null ? null : properties, message));
+            },
             context.CancellationToken);
         analysis.Visit(type, type);
     }

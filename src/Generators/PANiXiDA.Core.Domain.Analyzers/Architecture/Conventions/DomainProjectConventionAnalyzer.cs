@@ -21,6 +21,8 @@ public sealed class DomainProjectConventionAnalyzer : DiagnosticAnalyzer
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
     [
+        ArchitectureRules.ImmutableValueObject, ArchitectureRules.ImmutableEnumeration,
+        ArchitectureRules.ImmutableDomainEvent, ArchitectureRules.ImmutableIdentifier,
         ArchitectureRules.ConcreteDomainClass, ArchitectureRules.ScalarDomainEventPayload,
         ArchitectureRules.ImmutableStaticState, ArchitectureRules.DomainObjectConstructor,
         DomainTypeLocationRules.Entity, DomainTypeLocationRules.ValueObject,

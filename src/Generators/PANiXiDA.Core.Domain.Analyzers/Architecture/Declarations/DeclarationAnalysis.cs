@@ -57,33 +57,6 @@ internal sealed class DeclarationAnalysis(CSharpCompilation compilation, Archite
             ValueDeclarationAnalysis.CheckIdentifier(context, type, location);
         }
 
-        var rules = GetImmutabilityRules(type, values);
-        foreach (var rule in rules)
-        {
-            ImmutableStateAnalysis.ReportViolations(context, type, location, rule, metadata.Types, metadata.Scalars);
-        }
-    }
-
-    private static IEnumerable<DiagnosticDescriptor> GetImmutabilityRules(INamedTypeSymbol type, DomainValueKinds values)
-    {
-        if (values.Identifier)
-        {
-            yield return ArchitectureRules.ImmutableIdentifier;
-        }
-
-        if (!type.IsAbstract && values.ValueObject)
-        {
-            yield return ArchitectureRules.ImmutableValueObject;
-        }
-
-        if (!type.IsAbstract && values.Enumeration)
-        {
-            yield return ArchitectureRules.ImmutableEnumeration;
-        }
-
-        if (values.DomainEvent)
-        {
-            yield return ArchitectureRules.ImmutableDomainEvent;
-        }
+        ImmutableStateAnalysis.Analyze(context, type, location, values, metadata);
     }
 }

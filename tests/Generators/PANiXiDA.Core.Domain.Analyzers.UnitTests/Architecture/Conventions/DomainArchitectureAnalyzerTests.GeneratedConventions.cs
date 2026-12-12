@@ -9,7 +9,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
     [InlineData(DomainAssembly, true, "public WithConstructor() { }")]
     [InlineData(DomainAssembly, true, "")]
     [InlineData("Sample.Application", false, "public WithConstructor() { }")]
-    public async Task DomainConventions_Should_ReportOnlyDomainRules_When_SourceGeneratorAddsViolations(
+    public async Task DomainConventions_Should_ReportOnlyInDomainProjects_When_SourceGeneratorAddsViolations(
         string assembly, bool expected, string constructor)
     {
         var source = $$"""
@@ -29,7 +29,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(Generate(CreateCompilation("", assembly), Imports + "\n" + source));
 
-        Assert.Equal(expected ? [DomainClassRule, EventPayloadRule, StaticStateRule, DomainConstructorRule] : [],
+        Assert.Equal(expected ? [EventImmutabilityRule, EventImmutabilityRule, DomainClassRule, EventPayloadRule, StaticStateRule, DomainConstructorRule] : [],
             diagnostics.Select(diagnostic => diagnostic.Id).Order());
         Assert.All(diagnostics, diagnostic => Assert.EndsWith("ConventionOutput.cs", diagnostic.Location.SourceTree!.FilePath));
     }
@@ -65,8 +65,9 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         Assert.Collection(diagnostics.OrderBy(diagnostic => diagnostic.Id),
             diagnostic => Assert.Contains("_hidden", diagnostic.GetMessage(), StringComparison.Ordinal),
+            diagnostic => Assert.Contains("_hidden", diagnostic.GetMessage(), StringComparison.Ordinal),
             diagnostic => Assert.Contains("State.Values", diagnostic.GetMessage(), StringComparison.Ordinal));
-        Assert.Equal([EventPayloadRule, StaticStateRule], diagnostics.Select(diagnostic => diagnostic.Id).Order());
+        Assert.Equal([EventImmutabilityRule, EventPayloadRule, StaticStateRule], diagnostics.Select(diagnostic => diagnostic.Id).Order());
     }
 
     [Fact(DisplayName = "A generated-code attribute does not hide a domain convention violation")]

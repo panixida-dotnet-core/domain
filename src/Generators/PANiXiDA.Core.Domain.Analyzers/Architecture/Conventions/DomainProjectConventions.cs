@@ -25,12 +25,18 @@ internal sealed class DomainProjectConventions(CSharpCompilation compilation)
         var authored = SourceDeclarations.GetEditableLocation(context, type, metadata.Types);
         var root = authored ?? SourceDeclarations.GetSourceLocation(type)!;
         StaticStateAnalysis.Analyze(context, type, metadata.Types, metadata.Scalars);
-        if (type is not { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false })
+        var concreteClass = type is { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false };
+        var values = authored is null || concreteClass ? DomainValueKinds.Classify(type, metadata.Types) : default;
+        if (authored is null && values.HasRules)
+        {
+            ImmutableStateAnalysis.Analyze(context, type, root, values, metadata);
+        }
+
+        if (!concreteClass)
         {
             return;
         }
 
-        var values = DomainValueKinds.Classify(type, metadata.Types);
         if (!type.IsSealed && (authored is null || !ChecksSealing(type, metadata.Types, values)))
         {
             context.ReportDiagnostic(Diagnostic.Create(ArchitectureRules.ConcreteDomainClass, root,
