@@ -84,7 +84,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(CreateCompilation(Imports + "\n" + source, DomainAssembly));
 
-        Assert.Equal([DomainClassRule, DomainClassRule, StaticStateRule], diagnostics.Select(diagnostic => diagnostic.Id).Order());
+        Assert.Equal([EventImmutabilityRule, DomainClassRule, DomainClassRule, StaticStateRule],
+            diagnostics.Select(diagnostic => diagnostic.Id).Order());
     }
 
     [Fact(DisplayName = "An event cannot expose a scalar by reference")]
