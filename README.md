@@ -74,9 +74,11 @@ With project references, reference `PANiXiDA.Core.Domain.SourceGenerators` and
 Reference the package directly in each project you want to analyze. The domain
 analyzers check architecture conventions at compile time and report warnings by
 default. In assemblies whose names end in `.Domain`, the project conventions
-for sealed classes, event payloads, static state, and constructors also cover
-source-generated declarations. Location rules check names, namespaces, and
-declaration files relative to the project directory. Repository placement is
+for immutable domain state, sealed classes, event payloads, static state, and
+constructors also cover source-generated declarations. Domain event payloads
+must be scalar, so an immutable collection can still violate the payload rule.
+Location rules check names, namespaces, and declaration files relative to the
+project directory. Repository placement is
 checked in any project that loads the analyzer. Identifiers for owners in other
 modules are checked for local name, placement, and usage. Verifying that the
 external owner exists requires a separate check across the modules.
