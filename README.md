@@ -83,14 +83,6 @@ checked in any project that loads the analyzer. Identifiers for owners in other
 modules are checked for local name, placement, and usage. Verifying that the
 external owner exists requires a separate check across the modules.
 
-In `.Domain` projects, interfaces, abstract classes, and delegates in an
-`Abstractions` namespace must use the corresponding folder and a file named
-after the type. A compiled file under `Abstractions` must contain matching
-declarations. Each authored declaration with a physical, absolute source path
-is checked, including each partial part. The rule skips generated source trees,
-`bin`, and `obj`. Files left
-out of `Compile` need a separate filesystem check.
-
 To treat diagnostics as errors, configure the `PDomain` category in `.editorconfig`.
 
 ```ini
