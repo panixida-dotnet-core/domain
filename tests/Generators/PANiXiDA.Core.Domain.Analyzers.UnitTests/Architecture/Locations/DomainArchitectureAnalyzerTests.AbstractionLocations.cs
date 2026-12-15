@@ -98,11 +98,13 @@ public sealed partial class DomainArchitectureAnalyzerTests
         Assert.Empty(await AnalyzeAbstractionsAsync(compilation));
     }
 
-    [Fact(DisplayName = "Virtual generated files do not participate in the source layout")]
-    public async Task Abstractions_Should_SkipGeneratedSources_When_AGeneratorAddsTypes()
+    [Theory(DisplayName = "Virtual generated files do not participate in the source layout")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Abstractions_Should_SkipGeneratedSources_When_AGeneratorAddsTypes(bool includeHeader)
     {
         const string generated = AbstractionsNamespace + "\npublic sealed class Generated;";
-        var compilation = Generate(CreateLocationCompilation("", "Outside.cs"), generated);
+        var compilation = RunGenerator(CreateLocationCompilation("", "Outside.cs"), new ConventionGenerator(generated, includeHeader));
 
         Assert.Empty(await AnalyzeAbstractionsAsync(compilation));
     }

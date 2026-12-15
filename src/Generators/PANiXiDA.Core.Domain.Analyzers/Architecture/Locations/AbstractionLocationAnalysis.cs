@@ -20,7 +20,8 @@ internal sealed class AbstractionLocationAnalysis(ProjectTypeLayout layout)
     {
         var tree = context.SemanticModel.SyntaxTree;
         var filePath = tree.FilePath;
-        if (!string.Equals(Path.GetExtension(filePath), ProjectTypeLayout.SourceExtension, StringComparison.OrdinalIgnoreCase))
+        if (!Path.IsPathRooted(filePath)
+            || !string.Equals(Path.GetExtension(filePath), ProjectTypeLayout.SourceExtension, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -69,7 +70,7 @@ internal sealed class AbstractionLocationAnalysis(ProjectTypeLayout layout)
             : ((DelegateDeclarationSyntax)declaration).Identifier.GetLocation();
 
         if (type is not ({ TypeKind: TypeKind.Interface or TypeKind.Delegate }
-            or { TypeKind: TypeKind.Class, IsAbstract: true, IsStatic: false }))
+            or { TypeKind: TypeKind.Class, IsAbstract: true }))
         {
             Report(context, location, KindMessage, type);
         }
