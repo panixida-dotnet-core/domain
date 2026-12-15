@@ -33,3 +33,4 @@ PDOMAIN026 | PDomain | Warning | Repositories must be located in Domain abstract
 PDOMAIN027 | PDomain | Warning | Repositories must match the plural name of the aggregate root.
 PDOMAIN028 | PDomain | Warning | Aggregate roots must be located in their plural folder and namespace.
 PDOMAIN029 | PDomain | Warning | Strongly typed IDs must match their owner and its layout.
+PDOMAIN030 | PDomain | Warning | Domain abstractions must match their namespace and source file.

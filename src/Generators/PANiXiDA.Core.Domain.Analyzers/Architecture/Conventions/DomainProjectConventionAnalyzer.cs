@@ -16,7 +16,6 @@ public sealed class DomainProjectConventionAnalyzer : DiagnosticAnalyzer
 {
     private const string AssemblySuffix = ".Domain";
     private const string CoreAssemblyName = "PANiXiDA.Core.Domain";
-    private const string ProjectDirectoryOption = "build_property.ProjectDir";
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
@@ -59,7 +58,7 @@ public sealed class DomainProjectConventionAnalyzer : DiagnosticAnalyzer
             }
 
             if (assemblyName is not null && assemblyName != CoreAssemblyName
-                && options.TryGetValue(ProjectDirectoryOption, out var projectDirectory))
+                && options.TryGetValue(ProjectTypeLayout.ProjectDirectoryOption, out var projectDirectory))
             {
                 RegisterLocationRules(start, types, projectDirectory, assemblyName, isDomain);
             }

@@ -8,10 +8,13 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Locations;
 
 internal sealed class ProjectTypeLayout(string assemblyName, string projectDirectory)
 {
+    internal const string ProjectDirectoryOption = "build_property.ProjectDir";
+    internal const string AbstractionsSegment = "Abstractions";
+    internal const string SourceExtension = ".cs";
     internal const string NamespaceMessage = "Type '{0}' must reside in namespace '{1}'.";
     internal const string FileMessage = "Type '{0}' must be declared in '{1}'.";
 
-    private const string SourceExtension = ".cs";
+    private readonly string directoryPrefix = Normalize(projectDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
     internal string NamespacePrefix { get; } = assemblyName + ".";
 
@@ -25,6 +28,14 @@ internal sealed class ProjectTypeLayout(string assemblyName, string projectDirec
     {
         var expectedPath = Normalize(Path.Combine(projectDirectory, relativeFile));
         return type.DeclaringSyntaxReferences.Any(reference => Normalize(reference.SyntaxTree.FilePath) == expectedPath);
+    }
+
+    internal string? GetProjectRelativePath(string sourcePath)
+    {
+        var path = Normalize(sourcePath);
+        return path.StartsWith(directoryPrefix, StringComparison.Ordinal)
+            ? path.Substring(directoryPrefix.Length)
+            : null;
     }
 
     internal static Diagnostic CreateDiagnostic(DiagnosticDescriptor rule, ISymbol symbol, string message, params object[] arguments) =>

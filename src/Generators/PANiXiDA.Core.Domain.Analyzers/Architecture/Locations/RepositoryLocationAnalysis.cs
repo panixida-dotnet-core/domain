@@ -5,7 +5,6 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Locations;
 
 internal sealed class RepositoryLocationAnalysis(ArchitectureTypes types, ProjectTypeLayout layout, bool isDomain)
 {
-    private const string Abstractions = "Abstractions";
     private const string InterfacePrefix = "I";
     private const string RepositorySuffix = "Repository";
     private const string AssemblyMessage = "Repository '{0}' inherits IRepository<,> and must be declared in a Domain assembly.";
@@ -28,7 +27,7 @@ internal sealed class RepositoryLocationAnalysis(ArchitectureTypes types, Projec
 
         var typeNamespace = type.ContainingNamespace!.ToDisplayString();
         var segments = typeNamespace.Split('.');
-        var abstractionsIndex = Array.LastIndexOf(segments, Abstractions);
+        var abstractionsIndex = Array.LastIndexOf(segments, ProjectTypeLayout.AbstractionsSegment);
         var feature = abstractionsIndex > 0 ? segments[abstractionsIndex - 1] : null;
 
         CheckLocation(context, type, typeNamespace, feature);
