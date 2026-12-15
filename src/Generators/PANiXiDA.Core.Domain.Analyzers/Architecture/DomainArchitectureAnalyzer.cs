@@ -4,14 +4,16 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Conventions;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Identifiers;
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Locations;
 using PANiXiDA.Core.Domain.Analyzers.Architecture.Signatures;
 
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture;
 
 /// <summary>
-/// Checks domain immutability, identifier creation, and the types used in domain contracts.
+/// Checks domain immutability, identifier creation, contract types, and abstraction layout.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
@@ -29,7 +31,7 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
         ArchitectureRules.RepositorySignature, ArchitectureRules.EntityParameter,
         ArchitectureRules.DomainValueProperty, ArchitectureRules.IdentifierConstructor,
         ArchitectureRules.IdentifierProperty, ArchitectureRules.DefaultIdentifier,
-        ArchitectureRules.ReflectiveIdentifierCreation
+        ArchitectureRules.ReflectiveIdentifierCreation, DomainTypeLocationRules.Abstraction
     ];
 
     /// <inheritdoc />
@@ -49,6 +51,13 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
             if (!types.HasDomainContract)
             {
                 return;
+            }
+
+            if (start.Compilation.AssemblyName is { } assemblyName && DomainProjectConventionAnalyzer.IsDomainAssembly(assemblyName)
+                && options.TryGetValue(ProjectTypeLayout.ProjectDirectoryOption, out var projectDirectory))
+            {
+                var abstractions = new AbstractionLocationAnalysis(new ProjectTypeLayout(assemblyName, projectDirectory));
+                start.RegisterSemanticModelAction(abstractions.Analyze);
             }
 
             var repositories = new RepositorySignatureAnalysis(start.Compilation, types);

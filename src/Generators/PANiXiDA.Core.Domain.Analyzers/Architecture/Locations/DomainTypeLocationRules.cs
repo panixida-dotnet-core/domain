@@ -38,4 +38,8 @@ internal static class DomainTypeLocationRules
     internal static readonly DiagnosticDescriptor Identifier = new(
         DomainDiagnosticIds.IdentifierLocation, "Strongly typed IDs must match their owner and its layout", "{0}",
         DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor Abstraction = new(
+        DomainDiagnosticIds.AbstractionLocation, "Domain abstractions must match their namespace and source file", "{0}",
+        DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 }
