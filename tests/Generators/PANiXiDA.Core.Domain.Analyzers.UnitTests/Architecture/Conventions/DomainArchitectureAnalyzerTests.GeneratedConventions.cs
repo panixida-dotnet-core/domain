@@ -108,9 +108,10 @@ public sealed partial class DomainArchitectureAnalyzerTests
     private static CSharpCompilation Generate(CSharpCompilation compilation, string source) =>
         RunGenerator(compilation, new ConventionGenerator(source));
 
-    private static CSharpCompilation RunGenerator(CSharpCompilation compilation, IIncrementalGenerator generator)
+    private static CSharpCompilation RunGenerator(CSharpCompilation compilation, IIncrementalGenerator generator,
+        GeneratorDriverOptions driverOptions = default)
     {
-        var driver = CSharpGeneratorDriver.Create(generator.AsSourceGenerator());
+        var driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()], driverOptions: driverOptions);
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var diagnostics, TestContext.Current.CancellationToken);
         Assert.Empty(diagnostics);
         return (CSharpCompilation)updated;

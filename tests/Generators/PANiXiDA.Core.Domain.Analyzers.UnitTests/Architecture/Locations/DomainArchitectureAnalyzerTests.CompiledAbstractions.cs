@@ -1,11 +1,15 @@
+using Microsoft.CodeAnalysis;
+
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.Architecture;
 
 public sealed partial class DomainArchitectureAnalyzerTests
 {
     [Theory(DisplayName = "Source generated abstractions are checked without imposing a file layout")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Abstractions_Should_CheckTypeKind_When_AnIncrementalGeneratorAddsTypes(bool includeHeader)
+    [InlineData(true, null)]
+    [InlineData(true, LocationProject + "custom-output")]
+    [InlineData(false, null)]
+    [InlineData(false, LocationProject + "custom-output/generated")]
+    public async Task Abstractions_Should_CheckTypeKind_When_AnIncrementalGeneratorAddsTypes(bool includeHeader, string? baseDirectory)
     {
         const string source = """
             namespace Sample.Domain.Abstractions.Time;
@@ -18,7 +22,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
             public static class ClockDefaults;
             public delegate void Tick();
             """;
-        var compilation = RunGenerator(CreateLocationCompilation("", "Outside.cs"), new ConventionGenerator(source, includeHeader));
+        var driverOptions = new GeneratorDriverOptions(default, trackIncrementalGeneratorSteps: false, baseDirectory);
+        var compilation = RunGenerator(CreateLocationCompilation("", "Outside.cs"), new ConventionGenerator(source, includeHeader), driverOptions);
 
         var diagnostic = Assert.Single(await AnalyzeAbstractionsAsync(compilation));
 
@@ -28,6 +33,7 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
     [Theory(DisplayName = "Compiled generated files are checked by their namespace segment")]
     [InlineData("Sample.Domain.Abstractions", "Generated/Clock.g.cs", true)]
+    [InlineData("Sample.Domain.Abstractions", "Generated/Clock.cs", true)]
     [InlineData("Sample.Domain.Abstractions", "obj/Clock.g.cs", true)]
     [InlineData("Sample.Domain.Abstractions", "bin/Clock.g.cs", true)]
     [InlineData("Sample.Domain.AbstractionsArchive", "Generated/Clock.g.cs", false)]

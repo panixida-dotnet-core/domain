@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
+
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Locations;
 
 internal sealed class AbstractionLocationAnalysis(ProjectTypeLayout layout)
@@ -28,7 +30,8 @@ internal sealed class AbstractionLocationAnalysis(ProjectTypeLayout layout)
         var relativeFile = layout.GetProjectRelativePath(filePath);
         var directories = GetDirectories(relativeFile ?? filePath);
         if (directories.Contains(BuildOutputDirectory, StringComparer.OrdinalIgnoreCase)
-            || directories.Contains(IntermediateOutputDirectory, StringComparer.OrdinalIgnoreCase))
+            || directories.Contains(IntermediateOutputDirectory, StringComparer.OrdinalIgnoreCase)
+            || directories.Contains(SourceDeclarations.GeneratedDirectory, StringComparer.OrdinalIgnoreCase))
         {
             return;
         }
