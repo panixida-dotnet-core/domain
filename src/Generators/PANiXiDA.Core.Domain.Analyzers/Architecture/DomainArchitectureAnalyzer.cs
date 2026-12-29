@@ -20,7 +20,6 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
 {
     private const string IsTestProjectOption = "build_property.IsTestProject";
     private const string IsTestingPlatformApplicationOption = "build_property.IsTestingPlatformApplication";
-    private const string GeneratedDirectory = "Generated";
     private const string MigrationsDirectory = "Migrations";
 
     /// <inheritdoc />
@@ -80,6 +79,6 @@ public sealed class DomainArchitectureAnalyzer : DiagnosticAnalyzer
 
     internal static bool IsAuthorSource(Location location) =>
         location.IsInSource && !location.SourceTree.FilePath.Split('/', '\\')
-            .Any(segment => string.Equals(segment, GeneratedDirectory, StringComparison.OrdinalIgnoreCase)
+            .Any(segment => string.Equals(segment, SourceDeclarations.GeneratedDirectory, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(segment, MigrationsDirectory, StringComparison.OrdinalIgnoreCase));
 }

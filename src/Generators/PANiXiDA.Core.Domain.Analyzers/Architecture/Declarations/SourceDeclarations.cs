@@ -6,6 +6,8 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
 
 internal static class SourceDeclarations
 {
+    internal const string GeneratedDirectory = "Generated";
+
     private const string GeneratedCodeOption = "generated_code";
     private const string TemporaryGeneratedPrefix = "TemporaryGeneratedFile_";
     private static readonly string[] GeneratedSuffixes = [".designer", ".generated", ".g", ".g.i"];

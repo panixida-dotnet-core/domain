@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
+using PANiXiDA.Core.Domain.Analyzers.Architecture.Declarations;
+
 namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Locations;
 
 internal sealed class AbstractionLocationAnalysis(ProjectTypeLayout layout)
@@ -12,7 +14,6 @@ internal sealed class AbstractionLocationAnalysis(ProjectTypeLayout layout)
     private const string BuildOutputDirectory = "bin";
     private const string IntermediateOutputDirectory = "obj";
     private const string NamespaceMessage = "Type '{0}' in an Abstractions folder must use an Abstractions namespace";
-    private const string KindMessage = "Type '{0}' must be an interface, abstract class, or delegate in Abstractions";
     private const string NamespacePrefixMessage = "Namespace '{0}' for '{1}' must start with '{2}'";
     private const string EmptyFileMessage = "Source file '{0}' must declare an abstraction";
 
@@ -29,7 +30,8 @@ internal sealed class AbstractionLocationAnalysis(ProjectTypeLayout layout)
         var relativeFile = layout.GetProjectRelativePath(filePath);
         var directories = GetDirectories(relativeFile ?? filePath);
         if (directories.Contains(BuildOutputDirectory, StringComparer.OrdinalIgnoreCase)
-            || directories.Contains(IntermediateOutputDirectory, StringComparer.OrdinalIgnoreCase))
+            || directories.Contains(IntermediateOutputDirectory, StringComparer.OrdinalIgnoreCase)
+            || directories.Contains(SourceDeclarations.GeneratedDirectory, StringComparer.OrdinalIgnoreCase))
         {
             return;
         }
@@ -69,14 +71,13 @@ internal sealed class AbstractionLocationAnalysis(ProjectTypeLayout layout)
             ? named.Identifier.GetLocation()
             : ((DelegateDeclarationSyntax)declaration).Identifier.GetLocation();
 
-        if (type is not ({ TypeKind: TypeKind.Interface or TypeKind.Delegate }
-            or { TypeKind: TypeKind.Class, IsAbstract: true }))
-        {
-            Report(context, location, KindMessage, type);
-        }
-
         if (!inAbstractionsNamespace)
         {
+            if (!AbstractionKindAnalysis.IsAllowed(type))
+            {
+                context.ReportDiagnostic(AbstractionKindAnalysis.CreateDiagnostic(type, location));
+            }
+
             Report(context, location, NamespaceMessage, type);
             return;
         }
