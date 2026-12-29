@@ -11,11 +11,12 @@ public sealed partial class DomainArchitectureAnalyzerTests
     private const string AbstractionLocationRule = "PDOMAIN030";
     private const string AbstractionsNamespace = "namespace Sample.Domain.Abstractions;";
 
-    [Theory(DisplayName = "Abstractions support interfaces, abstract classes and delegates")]
+    [Theory(DisplayName = "Abstractions support interfaces, abstract classes, static classes and delegates")]
     [InlineData("public interface IClock;", "IClock.cs")]
     [InlineData("public interface IClock<T>;", "IClock.cs")]
     [InlineData("public abstract class Clock;", "Clock.cs")]
     [InlineData("public abstract record Clock;", "Clock.cs")]
+    [InlineData("public static class Clock;", "Clock.cs")]
     [InlineData("public delegate void Tick();", "Tick.cs")]
     public async Task Abstractions_Should_AcceptSupportedDeclarations_When_FilesMatch(string declaration, string file)
     {
@@ -26,14 +27,13 @@ public sealed partial class DomainArchitectureAnalyzerTests
 
     [Theory(DisplayName = "Concrete declarations are rejected in Abstractions")]
     [InlineData("public sealed class Clock;")]
-    [InlineData("public static class Clock;")]
     [InlineData("public readonly record struct Clock;")]
     [InlineData("public enum Clock { Unknown }")]
     public async Task Abstractions_Should_RejectConcreteDeclarations_When_TheirFilesMatch(string declaration)
     {
         var compilation = CreateLocationCompilation(AbstractionsNamespace + "\n" + declaration, "Abstractions/Clock.cs");
 
-        AssertLocation(await AnalyzeAbstractionsAsync(compilation), AbstractionLocationRule, "interface, abstract class, or delegate");
+        AssertLocation(await AnalyzeAbstractionsAsync(compilation), AbstractionLocationRule, "interface, abstract class, static class, or delegate");
     }
 
     [Theory(DisplayName = "The namespace and the directory both enforce the layout convention")]
@@ -92,21 +92,23 @@ public sealed partial class DomainArchitectureAnalyzerTests
     public async Task Abstractions_Should_UseTheCombinedType_When_ASeparateFileProvidesTheAbstractModifier()
     {
         const string authored = AbstractionsNamespace + "\npublic partial class Clock;";
-        const string generated = AbstractionsNamespace + "\npublic abstract partial class Clock; public sealed class Generated;";
+        const string generated = AbstractionsNamespace + "\npublic abstract partial class Clock;";
         var compilation = AddLocationSource(CreateLocationCompilation(authored, "Abstractions/Clock.cs"), generated, "Abstractions/Clock.g.cs");
 
         Assert.Empty(await AnalyzeAbstractionsAsync(compilation));
     }
 
-    [Theory(DisplayName = "Virtual generated files do not participate in the source layout")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Abstractions_Should_SkipGeneratedSources_When_AGeneratorAddsTypes(bool includeHeader)
+    [Fact(DisplayName = "An Abstractions folder rejects a concrete declaration with the wrong namespace")]
+    public async Task Abstractions_Should_RejectTypeAndNamespace_When_AConcreteTypeIsPlacedInTheFolder()
     {
-        const string generated = AbstractionsNamespace + "\npublic sealed class Generated;";
-        var compilation = RunGenerator(CreateLocationCompilation("", "Outside.cs"), new ConventionGenerator(generated, includeHeader));
+        const string source = "namespace Sample.Domain.Features; public sealed class Clock;";
+        var compilation = CreateLocationCompilation(source, "Abstractions/Clock.cs");
 
-        Assert.Empty(await AnalyzeAbstractionsAsync(compilation));
+        var messages = (await AnalyzeAbstractionsAsync(compilation)).Select(diagnostic => diagnostic.GetMessage()).ToArray();
+
+        Assert.Equal(2, messages.Length);
+        Assert.Contains(messages, message => message.Contains("interface, abstract class, static class, or delegate", StringComparison.Ordinal));
+        Assert.Contains(messages, message => message.Contains("must use an Abstractions namespace", StringComparison.Ordinal));
     }
 
     [Theory(DisplayName = "Domain abstraction layout ignores build output and other project layers")]

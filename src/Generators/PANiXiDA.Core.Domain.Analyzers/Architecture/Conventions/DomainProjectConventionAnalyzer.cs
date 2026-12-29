@@ -27,7 +27,7 @@ public sealed class DomainProjectConventionAnalyzer : DiagnosticAnalyzer
         DomainTypeLocationRules.Entity, DomainTypeLocationRules.ValueObject,
         DomainTypeLocationRules.Enumeration, DomainTypeLocationRules.DomainEvent,
         DomainTypeLocationRules.RepositoryLocation, DomainTypeLocationRules.RepositoryName,
-        DomainTypeLocationRules.AggregateRoot, DomainTypeLocationRules.Identifier
+        DomainTypeLocationRules.AggregateRoot, DomainTypeLocationRules.Identifier, DomainTypeLocationRules.Abstraction
     ];
 
     /// <inheritdoc />
@@ -55,6 +55,7 @@ public sealed class DomainProjectConventionAnalyzer : DiagnosticAnalyzer
             {
                 var conventions = new DomainProjectConventions((CSharpCompilation)start.Compilation);
                 start.RegisterSymbolAction(conventions.Analyze, SymbolKind.NamedType);
+                start.RegisterSymbolAction(AbstractionKindAnalysis.Analyze, SymbolKind.NamedType);
             }
 
             if (assemblyName is not null && assemblyName != CoreAssemblyName
