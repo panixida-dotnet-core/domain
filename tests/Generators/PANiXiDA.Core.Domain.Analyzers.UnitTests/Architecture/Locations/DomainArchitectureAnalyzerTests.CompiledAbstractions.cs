@@ -22,7 +22,8 @@ public sealed partial class DomainArchitectureAnalyzerTests
             public static class ClockDefaults;
             public delegate void Tick();
             """;
-        var driverOptions = new GeneratorDriverOptions(default, trackIncrementalGeneratorSteps: false, baseDirectory);
+        var outputPath = baseDirectory is null ? null : Path.GetFullPath(baseDirectory);
+        var driverOptions = new GeneratorDriverOptions(baseDirectory: outputPath);
         var compilation = RunGenerator(CreateLocationCompilation("", "Outside.cs"), new ConventionGenerator(source, includeHeader), driverOptions);
 
         var diagnostic = Assert.Single(await AnalyzeAbstractionsAsync(compilation));
