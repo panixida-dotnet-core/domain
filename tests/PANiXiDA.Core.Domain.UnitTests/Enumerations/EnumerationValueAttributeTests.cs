@@ -10,9 +10,9 @@ public sealed class EnumerationValueAttributeTests
     [InlineData(" ")]
     public void Constructor_WithInvalidMemberName_Throws(string? memberName)
     {
-        Action act = () => new EnumerationValueAttribute(memberName!, "Active");
+        Func<EnumerationValueAttribute> act = () => new(memberName!, "Active");
 
-        act.Should().Throw<ArgumentException>().WithParameterName("memberName");
+        act.Should().Throw<ArgumentException>().WithParameterName(nameof(memberName));
     }
 
     [Fact(DisplayName = "Enumeration value metadata distinguishes zero from an unspecified rank")]
