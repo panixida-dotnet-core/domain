@@ -446,6 +446,7 @@ Enumeration behavior:
 - `TryFromName` returns `false` for null, empty, whitespace, or unknown names; `FromName` throws `InvalidOperationException` in each of these cases.
 - Names are compared with `StringComparer.Ordinal`.
 - Duplicate identifiers or names throw `InvalidOperationException` on first use.
+- The generator adds `EnumerationValueAttribute` to the class for each public static readonly field of the enumeration type whose direct constructor call supplies a constant `displayName` (string) or `rank` (int or nullable int). Consumers can read the field name and available arguments from the compiled assembly. Computed arguments are omitted.
 - `Rank` is optional sort metadata for consumers. It defaults to `null`, and multiple values can share the same rank.
 - Equality and ordering are based on identifiers within the concrete enumeration type.
 

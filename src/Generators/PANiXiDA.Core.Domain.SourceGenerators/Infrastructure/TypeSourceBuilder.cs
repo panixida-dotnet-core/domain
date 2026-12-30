@@ -20,7 +20,7 @@ internal static class TypeSourceBuilder
     private const string InterfaceDeclarationPrefix = "interface @";
     private const string ClassDeclarationPrefix = "class @";
 
-    public static (StringBuilder Builder, int Depth) Begin(INamedTypeSymbol type)
+    public static (StringBuilder Builder, int Depth) Begin(INamedTypeSymbol type, IEnumerable<string>? attributes = null)
     {
         var builder = new StringBuilder(GeneratedHeader);
         if (!type.ContainingNamespace.IsGlobalNamespace)
@@ -40,6 +40,14 @@ internal static class TypeSourceBuilder
         {
             AppendType(builder, container, depth++);
             builder.AppendLine().Append(' ', (depth - 1) * 4).AppendLine(GeneratedSourceFragments.OpenBrace);
+        }
+
+        if (attributes is not null)
+        {
+            foreach (string attribute in attributes)
+            {
+                builder.Append(' ', depth * 4).AppendLine(attribute);
+            }
         }
 
         AppendType(builder, type, depth);
