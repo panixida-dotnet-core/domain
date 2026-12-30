@@ -10,6 +10,9 @@ internal sealed class ProjectTypeLayout(string assemblyName, string projectDirec
 {
     internal const string ProjectDirectoryOption = "build_property.ProjectDir";
     internal const string AbstractionsSegment = "Abstractions";
+    internal const string ValueObjectsSegment = "ValueObjects";
+    internal const string PoliciesSegment = "Policies";
+    internal const string SpecificationsSegment = "Specifications";
     internal const string SourceExtension = ".cs";
     internal const string NamespaceMessage = "Type '{0}' must reside in namespace '{1}'.";
     internal const string FileMessage = "Type '{0}' must be declared in '{1}'.";

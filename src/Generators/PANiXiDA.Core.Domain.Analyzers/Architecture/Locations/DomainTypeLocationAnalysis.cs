@@ -11,7 +11,6 @@ namespace PANiXiDA.Core.Domain.Analyzers.Architecture.Locations;
 internal sealed class DomainTypeLocationAnalysis(Compilation compilation, ArchitectureTypes types, string projectDirectory, string assemblyName)
 {
     private const string Entities = "Entities";
-    private const string ValueObjects = "ValueObjects";
     private const string Enumerations = "Enumerations";
     private const string Events = "Events";
     private const string Common = "Common";
@@ -54,7 +53,7 @@ internal sealed class DomainTypeLocationAnalysis(Compilation compilation, Archit
 
         if (types.IsValueObject(type))
         {
-            CheckCategory(context, type, ValueObjects, DomainTypeLocationRules.ValueObject);
+            CheckCategory(context, type, ProjectTypeLayout.ValueObjectsSegment, DomainTypeLocationRules.ValueObject);
         }
 
         if (types.IsDomainEvent(type))

@@ -77,6 +77,8 @@ default. In assemblies whose names end in `.Domain`, the project conventions
 for immutable domain state, sealed classes, event payloads, static state, and
 constructors also cover source-generated declarations. Domain event payloads
 must be scalar, so an immutable collection can still violate the payload rule.
+`PDOMAIN031` requires public classes in the `ValueObjects`, `Policies` and
+`Specifications` namespaces and their subnamespaces in each `.Domain` assembly.
 Location rules check names, namespaces, and declaration files relative to the
 project directory. Repository placement is checked in production projects
 that load the analyzer. Identifiers for owners in other

@@ -21,6 +21,7 @@ internal sealed class ArchitectureTypes(Compilation compilation)
     private readonly INamedTypeSymbol? specification = compilation.GetTypeByMetadataName(TypeMetadataNames.Specification);
     private readonly INamedTypeSymbol? asyncEnumerable = compilation.GetTypeByMetadataName(TypeMetadataNames.AsyncEnumerable);
     private readonly INamedTypeSymbol? lazy = compilation.GetTypeByMetadataName(TypeMetadataNames.Lazy);
+    private readonly INamedTypeSymbol? compilerGeneratedAttribute = compilation.GetTypeByMetadataName(TypeMetadataNames.CompilerGeneratedAttribute);
     private readonly ImmutableArray<INamedTypeSymbol> generatedCodeAttributes = compilation.GetTypesByMetadataName(TypeMetadataNames.GeneratedCodeAttribute);
 
     internal bool HasDomainContract => identifier is not null;
@@ -40,6 +41,9 @@ internal sealed class ArchitectureTypes(Compilation compilation)
     internal bool IsRepository(ITypeSymbol type) => Implements(type, repository);
 
     internal bool IsLazy(ITypeSymbol type) => Matches(type, lazy);
+
+    internal bool IsCompilerGeneratedAttribute(AttributeData attribute) =>
+        attribute.AttributeClass is { } type && Matches(type, compilerGeneratedAttribute);
 
     internal bool IsGeneratedCodeAttribute(AttributeData attribute) =>
         generatedCodeAttributes.Any(type => SymbolEqualityComparer.Default.Equals(type, attribute.AttributeClass));
