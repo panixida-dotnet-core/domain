@@ -6,6 +6,8 @@ namespace PANiXiDA.Core.Domain.Enumerations;
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 public sealed class EnumerationValueAttribute : Attribute
 {
+    private readonly int? _id;
+
     /// <summary>Describes a field without a known rank.</summary>
     /// <param name="memberName">The name of the static field declaring the value.</param>
     /// <param name="displayName">The display label, if known.</param>
@@ -28,6 +30,16 @@ public sealed class EnumerationValueAttribute : Attribute
 
     /// <summary>Gets the declared field name, independent of the runtime enumeration name.</summary>
     public string MemberName { get; }
+
+    /// <summary>Gets whether the constructor supplied a constant identifier, including zero.</summary>
+    public bool HasId => _id.HasValue;
+
+    /// <summary>Gets the identifier, or zero when <see cref="HasId"/> is false.</summary>
+    public int Id
+    {
+        get => _id.GetValueOrDefault();
+        init => _id = value;
+    }
 
     /// <summary>Gets the display label, or <see langword="null"/> if unavailable.</summary>
     public string? DisplayName { get; }

@@ -15,6 +15,21 @@ public sealed class EnumerationValueAttributeTests
         act.Should().Throw<ArgumentException>().WithParameterName(nameof(memberName));
     }
 
+    [Theory(DisplayName = "Enumeration value metadata distinguishes a constant ID from an unknown ID")]
+    [InlineData(0)]
+    [InlineData(-42)]
+    [InlineData(int.MaxValue)]
+    public void Constructor_WithId_PreservesIdentifier(int id)
+    {
+        var unknown = new EnumerationValueAttribute("Unknown", "Unknown");
+        var known = new EnumerationValueAttribute("Known", null) { Id = id };
+
+        unknown.HasId.Should().BeFalse();
+        unknown.Id.Should().Be(0);
+        known.HasId.Should().BeTrue();
+        known.Id.Should().Be(id);
+    }
+
     [Fact(DisplayName = "Enumeration value metadata distinguishes zero from an unspecified rank")]
     public void Constructor_WithOptionalMetadata_PreservesValues()
     {
