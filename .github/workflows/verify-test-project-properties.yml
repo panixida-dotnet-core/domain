@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: c45696a33cfef8540b350979ce6cc4e0e92da3b1
+          ref: bc583ccbf8c6a92c25fcbbc8f4169f5841f4f466
           path: domain
           fetch-depth: 0
           persist-credentials: false
@@ -29,6 +29,20 @@ jobs:
           path: ef
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: panixida-dotnet-core/infrastructure-messaging-wolverine
+          ref: f0c14c298348a924779c2ca726204e91587e3d64
+          path: wolverine
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          repository: panixida-dotnet-core/architecture-tests
+          ref: f943cd08778bb584d477da147ef7965f6da0d6b6
+          path: architecture
+          persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: domain/global.json
@@ -146,7 +160,44 @@ jobs:
           assert count==2
           PY
           dotnet restore -s "$GITHUB_WORKSPACE/feed" -s https://api.nuget.org/v3/index.json -v:q
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          version=Path("../version.txt").read_text().strip()
+          for p in Path("tests").glob("*/*.csproj"):
+              libs=json.loads((p.parent/"obj/project.assets.json").read_text())["libraries"]
+              assert "PANiXiDA.Core.Domain/"+version in libs
+              assert "PANiXiDA.Core.Application/7.0.11" in libs
+              print("EF RESOLVED",p.name,version)
+          PY
           dotnet build --no-restore -v:q
           dotnet format --verify-no-changes --no-restore --severity warn
           dotnet build --no-restore -c Release -v:q
           dotnet test --no-restore --no-build -c Release
+      - name: Compile Wolverine and ArchitectureTests without consumer declarations
+        run: |
+          set -euo pipefail
+          python3 -u - <<'PY'
+          from pathlib import Path
+          import subprocess, json
+          version=Path("version.txt").read_text().strip()
+          for root in [Path("wolverine"), Path("architecture")]:
+              props=root/"Directory.Packages.props"
+              old=props.read_text()
+              if 'Include="PANiXiDA.Core.Domain"' in old:
+                  new=old.replace('Include="PANiXiDA.Core.Domain" Version="5.0.7"', f'Include="PANiXiDA.Core.Domain" Version="{version}"')
+              else:
+                  token='<PackageVersion Include="PANiXiDA.Core.Application"'
+                  new=old.replace(token,f'<PackageVersion Include="PANiXiDA.Core.Domain" Version="{version}" />\n        '+token)
+              assert new!=old
+              props.write_text(new)
+              projects=[p for p in root.glob("tests/*/*.csproj") if 'CompilerVisibleProperty Include="IsTestingPlatformApplication"' in p.read_text()]
+              assert len(projects)==1,projects
+              project=projects[0]
+              project.write_text(''.join(l for l in project.read_text().splitlines(True) if "CompilerVisibleProperty" not in l))
+              subprocess.run(["dotnet","restore",str(project),"-s",str(Path("feed").resolve()),"-s","https://api.nuget.org/v3/index.json","-v:q"],check=True)
+              libs=json.loads((project.parent/"obj/project.assets.json").read_text())["libraries"]
+              assert "PANiXiDA.Core.Domain/"+version in libs
+              subprocess.run(["dotnet","build",str(project),"--no-restore","-v:q"],check=True)
+              print("VERIFIED",project.name,version)
+          PY
