@@ -1,0 +1,152 @@
+name: Check test project detection
+on:
+  push:
+    branches: [validation/test-project-properties]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: c45696a33cfef8540b350979ce6cc4e0e92da3b1
+          path: domain
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: panixida-dotnet-core/application
+          ref: bc81a3749fc2659f2cc943d89ad46ddd26fc1159
+          path: application
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: panixida-dotnet-core/infrastructure-persistence-ef
+          ref: a83eafe0f67699adfbe854c664e6f870e35e3ed3
+          path: ef
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: domain/global.json
+      - name: Pack Domain and restore it directly and through Application
+        run: |
+          set -euo pipefail
+          mkdir feed
+          cp domain/global.json .
+          python3 -u - <<'PY'
+          import json, re, subprocess, zipfile, xml.etree.ElementTree as ET
+          from pathlib import Path
+          feed=Path("feed").resolve()
+          source=["-s",str(feed),"-s","https://api.nuget.org/v3/index.json"]
+          def run(args, path, expected=()):
+              p=subprocess.run(["dotnet",*args],cwd=path,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+              if not expected:
+                  if p.returncode:
+                      print(p.stdout[-3900:])
+                      raise AssertionError((path,args,p.returncode))
+                  return p.stdout
+              errors=set(re.findall(r'error ([A-Z]+[0-9]+):',p.stdout))
+              print("EXPECTED NEGATIVE",path,sorted(errors))
+              if not p.returncode or not set(expected).issubset(errors) or any(not e.startswith(("PDOMAIN","PAPPLICATION")) for e in errors):
+                  print(p.stdout[-3200:])
+                  raise AssertionError((args,p.returncode,errors))
+          def pack(folder,name):
+              project="src/PANiXiDA.Core."+name
+              run(["restore",project,*source,"-v:q"],folder)
+              run(["pack",project,"--no-restore","-o",str(feed),"-c","Release","-v:q"],folder)
+              pkg=next(feed.glob("PANiXiDA.Core."+name+".*.nupkg"))
+              with zipfile.ZipFile(pkg) as f:
+                  meta=ET.fromstring(f.read(next(n for n in f.namelist() if n.endswith(".nuspec"))))
+                  v=meta.find(".//{*}metadata/{*}version").text
+                  print("PACKED",name,v)
+                  if name=="Domain":
+                      assert f.namelist().count("buildTransitive/PANiXiDA.Core.Domain.targets")==1
+                  else:
+                      assert any(n.attrib["id"]=="PANiXiDA.Core.Domain" and domain in n.attrib["version"] for n in meta.iter() if "id" in n.attrib)
+              return v
+          domain=pack("domain","Domain")
+          props=Path("application/Directory.Packages.props")
+          contents,count=re.subn(r'(Include="PANiXiDA.Core.Domain" Version=")[^"]+',lambda m:m[1]+domain,props.read_text())
+          assert count==1
+          props.write_text(contents)
+          app=pack("application","Application")
+          Path("version.txt").write_text(domain)
+          def consume(name,transitive=False,xunit=False,flag="",existing=False,invalid=False):
+              path=Path(name)
+              path.mkdir()
+              pkg,version=("Application",app) if transitive else ("Domain",domain)
+              reference=f'<PackageReference Include="PANiXiDA.Core.{pkg}" Version="{version}" />'
+              if xunit:
+                  reference+='<PackageReference Include="xunit.v3" Version="3.2.2" />'
+              if existing:
+                  reference+='<CompilerVisibleProperty Include="IsTestingPlatformApplication" />'
+              props=("<OutputType>Exe</OutputType>" if xunit else "")+(f"<IsTestProject>{flag}</IsTestProject>" if flag else "")
+              (path/"Check.csproj").write_text(f'<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>Shop.Tests</AssemblyName><TreatWarningsAsErrors>true</TreatWarningsAsErrors>{props}</PropertyGroup><ItemGroup>{reference}</ItemGroup></Project>')
+              cs="""using PANiXiDA.Core.Domain.AggregateRoots;
+          using PANiXiDA.Core.Domain.Identifiers;
+          public readonly record struct Id(System.Guid Value) : IStronglyTypedId;
+          public sealed class Order(Id id) : AggregateRoot<Id>(id)
+          {
+              public string Name { get; set; } = string.Empty;
+          }
+          """
+              if transitive:
+                  cs+="public interface IOrders : PANiXiDA.Core.Application.Persistence.IReadRepository<int> {}\n"
+              if xunit:
+                  cs+="public class Tests { [Xunit.Fact] public void VerifyName() => Xunit.Assert.Empty(new Order(new Id(System.Guid.NewGuid())).Name); }\n"
+              (path/"Model.cs").write_text(cs)
+              run(["restore",*source,"-v:q"],path)
+              assets=json.loads((path/"obj/project.assets.json").read_text())["libraries"]
+              assert "PANiXiDA.Core.Domain/"+domain in assets
+              expect=["PDOMAIN001","PDOMAIN003","PDOMAIN014","PDOMAIN015"]
+              if transitive:
+                  expect.append("PAPPLICATION023")
+              run(["build","-c","Release","--no-restore","-v:q"],path,expect if invalid else ())
+              config=next((path/"obj").rglob("*.GeneratedMSBuildEditorConfig.editorconfig")).read_text(encoding="utf-8-sig")
+              for key in ("IsTestProject","IsTestingPlatformApplication"):
+                  vals=[l.split("=",1)[1].strip().lower() for l in config.splitlines() if l.startswith("build_property."+key+" ")]
+                  assert len(vals)==1,(name,key,vals)
+                  if xunit and key=="IsTestingPlatformApplication" or flag=="true" and key=="IsTestProject":
+                      assert vals==["true"],(name,key,vals)
+              if xunit:
+                  output=run(["test","--project","Check.csproj","-c","Release","--no-build","--no-restore"],path)
+                  assert re.search(r'succeeded:\s+1\b',output),output
+              print("VERIFIED",name)
+          consume("ProductionNamedTests",invalid=True)
+          consume("MarkedBySdk",flag="true")
+          consume("XunitDirect",xunit=True)
+          consume("XunitExistingFlag",xunit=True,existing=True)
+          consume("XunitTransitive",transitive=True,xunit=True)
+          consume("TransitiveProduction",transitive=True,flag="false",invalid=True)
+          PY
+      - name: Check EF without the local exceptions and compiler flags
+        working-directory: ef
+        run: |
+          set -euo pipefail
+          python3 -u - <<'PY'
+          from pathlib import Path
+          version=Path("../version.txt").read_text().strip()
+          p=Path("Directory.Packages.props")
+          marker='<PackageVersion Include="PANiXiDA.Core.Application"'
+          assert marker in p.read_text()
+          p.write_text(p.read_text().replace(marker,f'<PackageVersion Include="PANiXiDA.Core.Domain" Version="{version}" />\n    '+marker))
+          p=Path(".editorconfig")
+          assert "[tests/PANiXiDA.Core.Infrastructure.Persistence.Ef." in p.read_text()
+          p.write_text(p.read_text().split("[tests/PANiXiDA.Core.Infrastructure.Persistence.Ef.")[0].rstrip()+"\n")
+          count=0
+          for p in Path("tests").glob("*/*.csproj"):
+              old=p.read_text()
+              if "CompilerVisibleProperty" in old:
+                  p.write_text("".join(l for l in old.splitlines(keepends=True) if "CompilerVisibleProperty" not in l))
+                  count+=1
+          assert count==2
+          PY
+          dotnet restore -s "$GITHUB_WORKSPACE/feed" -s https://api.nuget.org/v3/index.json -v:q
+          dotnet build --no-restore -v:q
+          dotnet format --verify-no-changes --no-restore --severity warn
+          dotnet build --no-restore -c Release -v:q
+          dotnet test --no-restore --no-build -c Release
