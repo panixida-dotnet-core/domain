@@ -9,10 +9,19 @@ namespace PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
 
 internal static class EnumerationValueMetadata
 {
-    private const string AttributeName = "global::PANiXiDA.Core.Domain.Enumerations.EnumerationValueAttribute";
+    private const string AttributeName = "PANiXiDA.Core.Domain.Enumerations.EnumerationValueAttribute";
 
     internal static IEnumerable<string> GetAttributes(INamedTypeSymbol type, SemanticModel model, CancellationToken cancellationToken)
     {
+        var attributeType = model.Compilation.GetTypeByMetadataName(AttributeName);
+        if (attributeType is null)
+        {
+            yield break;
+        }
+
+        bool supportsId = attributeType.GetMembers("Id").OfType<IPropertySymbol>()
+            .Any(property => property.Type.SpecialType == SpecialType.System_Int32
+                && property.SetMethod?.DeclaredAccessibility == Accessibility.Public);
         var declarations = type.GetMembers().OfType<IFieldSymbol>()
             .Where(field => field is { IsStatic: true, IsReadOnly: true, DeclaredAccessibility: Accessibility.Public }
                 && SymbolEqualityComparer.Default.Equals(field.Type, type))
@@ -37,21 +46,25 @@ internal static class EnumerationValueMetadata
 
             if (model.GetOperation(initializer, cancellationToken) is IObjectCreationOperation creation
                 && SymbolEqualityComparer.Default.Equals(creation.Type, type)
-                && CreateAttribute(variable.Identifier.ValueText, creation) is { } attribute)
+                && CreateAttribute(variable.Identifier.ValueText, creation, supportsId) is { } attribute)
             {
                 yield return attribute;
             }
         }
     }
 
-    private static string? CreateAttribute(string memberName, IObjectCreationOperation creation)
+    private static string? CreateAttribute(string memberName, IObjectCreationOperation creation, bool supportsId)
     {
+        int? id = null;
         string? displayName = null;
         int? rank = null;
         foreach (var argument in creation.Arguments)
         {
             switch (argument.Parameter)
             {
+                case { Name: "id", Type.SpecialType: SpecialType.System_Int32 } when supportsId:
+                    id = argument.Value.ConstantValue.Value as int?;
+                    break;
                 case { Name: "displayName", Type.SpecialType: SpecialType.System_String }:
                     displayName = argument.Value.ConstantValue.Value as string;
                     break;
@@ -61,14 +74,15 @@ internal static class EnumerationValueMetadata
             }
         }
 
-        if (displayName is null && rank is null)
+        if (id is null && displayName is null && rank is null)
         {
             return null;
         }
 
         string label = displayName is null ? "null" : SymbolDisplay.FormatLiteral(displayName, quote: true);
         string order = rank.HasValue ? ", " + rank.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;
-        return $"[{AttributeName}({SymbolDisplay.FormatLiteral(memberName, quote: true)}, {label}{order})]";
+        string identifier = id.HasValue ? ", Id = " + id.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        return $"[global::{AttributeName}({SymbolDisplay.FormatLiteral(memberName, quote: true)}, {label}{order}{identifier})]";
     }
 
     private static int? GetRank(ITypeSymbol parameterType, IOperation value)

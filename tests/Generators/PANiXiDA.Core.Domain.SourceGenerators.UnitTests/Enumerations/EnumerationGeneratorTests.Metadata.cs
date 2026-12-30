@@ -7,14 +7,14 @@ namespace PANiXiDA.Core.Domain.SourceGenerators.UnitTests.Enumerations;
 
 public sealed partial class EnumerationGeneratorTests
 {
-    [Fact(DisplayName = "A referenced enumeration exposes constant labels and ranks without executing domain code")]
+    [Fact(DisplayName = "A referenced enumeration exposes constant IDs, labels and ranks without executing domain code")]
     public void Generate_WithPartialDeclarations_ExportsMetadataInReferenceAssembly()
     {
         var compilation = CreateCompilation("""
             namespace Example;
             public sealed partial class Status : PANiXiDA.Core.Domain.Enumerations.Enumeration<Status>
             {
-                public static readonly Status First = new(1, nameof(First), Label, -2);
+                public static readonly Status First = new(42, nameof(First), Label, -2);
                 public static readonly Status Second = new Status(2, nameof(Second), rank: 0);
                 private Status(int id, string name, string? displayName = null, int? rank = null)
                     : base(id, name, rank) => DisplayName = displayName;
@@ -26,8 +26,8 @@ public sealed partial class EnumerationGeneratorTests
             {
                 private const string Label = "Первый \"статус\"\n";
                 public static readonly Status @class = new(displayName: nameof(First), name: "Other", id: 3);
-                public static readonly Status Last = new(4, nameof(Last));
-                public static readonly Status Small = (new Status(5, nameof(Small), rank: (short)6));
+                public static readonly Status Last = new(0, nameof(Last));
+                public static readonly Status Small = (new Status(-5, nameof(Small), rank: (short)6));
             }
             """);
 
@@ -40,12 +40,13 @@ public sealed partial class EnumerationGeneratorTests
             .AddReferences(MetadataReference.CreateFromImage(stream.ToArray()));
 
         var metadata = ReadMetadata(consumer);
-        metadata.Should().BeEquivalentTo(new Dictionary<string, (string?, int?)>
+        metadata.Should().BeEquivalentTo(new Dictionary<string, (int?, string?, int?)>
         {
-            ["First"] = ("Первый \"статус\"\n", -2),
-            ["Second"] = (null, 0),
-            ["class"] = ("First", null),
-            ["Small"] = (null, 6)
+            ["First"] = (42, "Первый \"статус\"\n", -2),
+            ["Second"] = (2, null, 0),
+            ["class"] = (3, "First", null),
+            ["Last"] = (0, null, null),
+            ["Small"] = (-5, null, 6)
         });
     }
 
@@ -58,9 +59,11 @@ public sealed partial class EnumerationGeneratorTests
                 : PANiXiDA.Core.Domain.Enumerations.Enumeration<Status>(id, name, rank)
             {
                 public string DisplayName { get; } = displayName;
-                public static readonly Status Label = new(1, "Label", "Known", System.Environment.TickCount);
-                public static readonly Status RankOnly = new(2, "RankOnly", System.Environment.MachineName, 4 + 5);
-                public static readonly Status Unknown = new(3, "Unknown", System.Environment.MachineName, null);
+                public static readonly Status Label = new(System.Environment.TickCount, "Label", "Known", null);
+                public static readonly Status RankOnly = new(
+                    System.Environment.TickCount, "RankOnly", System.Environment.MachineName, 4 + 5);
+                public static readonly Status Unknown = new(
+                    System.Environment.TickCount, "Unknown", System.Environment.MachineName, System.Environment.TickCount);
                 public static readonly Status Alias = Label;
                 public static readonly Status Late;
                 public static Status Mutable = new(4, "Mutable", "Mutable", 1);
@@ -73,10 +76,10 @@ public sealed partial class EnumerationGeneratorTests
         var (_, output) = Generate(compilation);
 
         AssertCompiles(output);
-        ReadMetadata(output).Should().BeEquivalentTo(new Dictionary<string, (string?, int?)>
+        ReadMetadata(output).Should().BeEquivalentTo(new Dictionary<string, (int?, string?, int?)>
         {
-            ["Label"] = ("Known", null),
-            ["RankOnly"] = (null, 9)
+            ["Label"] = (null, "Known", null),
+            ["RankOnly"] = (null, null, 9)
         });
     }
 
@@ -91,29 +94,83 @@ public sealed partial class EnumerationGeneratorTests
                 public static readonly Status Second = new(2, "Label");
                 public static readonly Status Third = new(3, 12L);
                 public static readonly Status Fourth = new(4, displayName: true);
-                private Status(int id, int rank = 7) : base(id, "A", rank) { }
+                public static readonly Status Fifth = new(5L, "Other");
+                public static readonly Status Default = new();
+                private Status(int id = 20 + 1, int rank = 7) : base(id, "A", rank) { }
                 private Status(int id, string displayName, int? rank = 1) : base(id, "B", rank) { }
                 private Status(int id, long rank) : base(id, "C") { }
                 private Status(int id, bool displayName) : base(id, "D") { }
+                private Status(long id, string displayName) : base((int)id, "E") { }
             }
             """);
 
         var (_, output) = Generate(compilation);
 
         AssertCompiles(output);
-        ReadMetadata(output).Should().BeEquivalentTo(new Dictionary<string, (string?, int?)>
+        ReadMetadata(output).Should().BeEquivalentTo(new Dictionary<string, (int?, string?, int?)>
         {
-            ["First"] = (null, 7),
-            ["Second"] = ("Label", 1)
+            ["First"] = (1, null, 7),
+            ["Second"] = (2, "Label", 1),
+            ["Third"] = (3, null, null),
+            ["Fourth"] = (4, null, null),
+            ["Fifth"] = (null, "Other", null),
+            ["Default"] = (21, null, 7)
         });
     }
 
-    private static Dictionary<string, (string?, int?)> ReadMetadata(Compilation compilation)
+    [Theory(DisplayName = "The generator preserves display metadata when the attribute cannot accept an ID")]
+    [InlineData("")]
+    [InlineData("public string? Id { get; set; }")]
+    [InlineData("public int Id { get; }")]
+    [InlineData("public int Id { get; private set; }")]
+    public void Generate_WithUnsupportedIdProperty_OmitsId(string idProperty)
+    {
+        var compilation = CreateCompilation($$"""
+            namespace PANiXiDA.Core.Domain.Enumerations
+            {
+                public abstract class Enumeration<T>(int id, string name)
+                {
+                    public int Id { get; } = id;
+                    public string Name { get; } = name;
+                }
+
+                public sealed class EnumerationValueAttribute(string memberName, string? displayName)
+                    : System.Attribute
+                {
+                    {{idProperty}}
+                }
+            }
+
+            namespace Example
+            {
+                public sealed partial class Status(int id, string? displayName = null)
+                    : PANiXiDA.Core.Domain.Enumerations.Enumeration<Status>(id, "Status")
+                {
+                    public static readonly Status First = new(1, "Label");
+                    public static readonly Status Second = new(2);
+                }
+            }
+            """).WithReferences(References.Where(reference => reference.Display != typeof(Enumeration<>).Assembly.Location));
+
+        var (_, output) = Generate(compilation);
+
+        AssertCompiles(output);
+        ReadMetadata(output).Should().BeEquivalentTo(new Dictionary<string, (int?, string?, int?)>
+        {
+            ["First"] = (null, "Label", null)
+        });
+    }
+
+    private static Dictionary<string, (int? Id, string? DisplayName, int? Rank)> ReadMetadata(Compilation compilation)
     {
         return compilation.GetTypeByMetadataName("Example.Status")!.GetAttributes()
             .Where(attribute => attribute.AttributeClass?.ToDisplayString() == typeof(EnumerationValueAttribute).FullName)
-            .Select(attribute => attribute.ConstructorArguments)
-            .ToDictionary(args => (string)args[0].Value!,
-                args => ((string?)args[1].Value, args.Length == 3 ? (int?)args[2].Value : null));
+            .ToDictionary(attribute => (string)attribute.ConstructorArguments[0].Value!, attribute =>
+            {
+                var args = attribute.ConstructorArguments;
+                var id = attribute.NamedArguments.Where(pair => pair.Key == nameof(EnumerationValueAttribute.Id))
+                    .Select(pair => (int?)pair.Value.Value).SingleOrDefault();
+                return (id, (string?)args[1].Value, args.Length == 3 ? (int?)args[2].Value : null);
+            });
     }
 }
