@@ -29,9 +29,9 @@ internal static class EnumerationSourceBuilder
     private const string ReturnValuesSuffix = "(items);";
     private const string EndLazyInitializer = "});";
 
-    public static string Build(INamedTypeSymbol type)
+    public static string Build(INamedTypeSymbol type, IEnumerable<string> attributes)
     {
-        var (builder, depth) = TypeSourceBuilder.Begin(type);
+        var (builder, depth) = TypeSourceBuilder.Begin(type, attributes);
         string typeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         string baseTypeName = EnumerationTypePrefix + typeName + CloseGenericArguments;
         string listTypeName = ReadOnlyListTypePrefix + typeName + CloseGenericArguments;

@@ -58,7 +58,8 @@ public sealed class EnumerationGenerator : IIncrementalGenerator
             return GenerationResult.Error(error.TypeName, descriptor.Id, error.Location);
         }
 
-        string source = EnumerationSourceBuilder.Build(type);
+        var attributes = EnumerationValueMetadata.GetAttributes(type, context.SemanticModel, cancellationToken);
+        string source = EnumerationSourceBuilder.Build(type, attributes);
         return GenerationResult.Success(TypeSourceBuilder.GetHintName(type, EnumerationHintSuffix), source);
     }
 }
