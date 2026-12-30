@@ -78,10 +78,14 @@ for immutable domain state, sealed classes, event payloads, static state, and
 constructors also cover source-generated declarations. Domain event payloads
 must be scalar, so an immutable collection can still violate the payload rule.
 Location rules check names, namespaces, and declaration files relative to the
-project directory. Repository placement is
-checked in any project that loads the analyzer. Identifiers for owners in other
+project directory. Repository placement is checked in production projects
+that load the analyzer. Identifiers for owners in other
 modules are checked for local name, placement, and usage. Verifying that the
 external owner exists requires a separate check across the modules.
+
+The package exposes `IsTestProject` and `IsTestingPlatformApplication` to Roslyn.
+When either is `true`, state, architecture, and project convention checks are
+skipped. Source generation and partial declaration checks still run.
 
 To treat diagnostics as errors, configure the `PDomain` category in `.editorconfig`.
 
