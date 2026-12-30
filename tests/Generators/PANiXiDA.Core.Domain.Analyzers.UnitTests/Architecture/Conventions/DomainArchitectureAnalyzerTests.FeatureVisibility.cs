@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis.CSharp;
 
 using PANiXiDA.Core.Domain.Analyzers.UnitTests.Configuration;
+using PANiXiDA.Core.Domain.SourceGenerators.Enumerations;
 
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.Architecture;
 
@@ -54,6 +55,57 @@ public sealed partial class DomainArchitectureAnalyzerTests
         var diagnostics = await AnalyzeAsync(compilation);
 
         Assert.Empty(diagnostics);
+    }
+
+    [Fact(DisplayName = "An unrelated CompilerGenerated attribute cannot hide a Domain class")]
+    public async Task FeatureVisibility_Should_ReportHiddenClass_When_AttributeOnlySharesTheCompilerGeneratedName()
+    {
+        const string source = """
+            namespace Sample
+            {
+                public sealed class CompilerGeneratedAttribute : System.Attribute;
+            }
+            namespace Sample.Domain.Users.Policies
+            {
+                [Sample.CompilerGenerated]
+                internal sealed class AccessPolicy;
+            }
+            """;
+
+        var issue = Assert.Single(await AnalyzeAsync(CreateCompilation(source, DomainAssembly)));
+
+        Assert.Equal(FeatureVisibilityRule, issue.Id);
+        Assert.Contains("AccessPolicy", issue.GetMessage());
+    }
+
+    [Theory(DisplayName = "Only the generated enumeration cache is exempt from feature visibility checks")]
+    [InlineData("", false)]
+    [InlineData("private sealed class EnumerationValues;", true)]
+    public async Task FeatureVisibility_Should_IgnoreOnlyGeneratedCache_When_EnumerationIsInFeatureNamespace(string member, bool hasHiddenClass)
+    {
+        var source = Imports + "\n" + $$"""
+            namespace Sample.Domain.Policies.Orders.Enumerations;
+            public sealed partial class Status : Enumeration<Status>
+            {
+                public static readonly Status Open = new(1, nameof(Open));
+                private Status(int id, string name) : base(id, name) { }
+                {{member}}
+            }
+            """;
+        var compilation = RunGenerator(CreateCompilation(source, DomainAssembly), new EnumerationGenerator());
+
+        var diagnostics = await AnalyzeAsync(compilation);
+
+        if (hasHiddenClass)
+        {
+            var issue = Assert.Single(diagnostics);
+            Assert.Equal(FeatureVisibilityRule, issue.Id);
+            Assert.Equal("Consumer.cs", issue.Location.SourceTree!.FilePath);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+        }
     }
 
     [Fact(DisplayName = "Partial value objects report one visibility diagnostic on the authored declaration")]
