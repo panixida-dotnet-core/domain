@@ -23,7 +23,7 @@ public sealed class DomainProjectConventionAnalyzer : DiagnosticAnalyzer
         ArchitectureRules.ImmutableValueObject, ArchitectureRules.ImmutableEnumeration,
         ArchitectureRules.ImmutableDomainEvent, ArchitectureRules.ImmutableIdentifier,
         ArchitectureRules.ConcreteDomainClass, ArchitectureRules.ScalarDomainEventPayload,
-        ArchitectureRules.ImmutableStaticState, ArchitectureRules.DomainObjectConstructor,
+        ArchitectureRules.ImmutableStaticState, ArchitectureRules.DomainObjectConstructor, ArchitectureRules.FeatureVisibility,
         DomainTypeLocationRules.Entity, DomainTypeLocationRules.ValueObject,
         DomainTypeLocationRules.Enumeration, DomainTypeLocationRules.DomainEvent,
         DomainTypeLocationRules.RepositoryLocation, DomainTypeLocationRules.RepositoryName,

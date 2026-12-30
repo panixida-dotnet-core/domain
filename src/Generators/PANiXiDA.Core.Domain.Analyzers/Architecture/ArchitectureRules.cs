@@ -71,6 +71,12 @@ internal static class ArchitectureRules
         "Create strongly typed ID '{0}' through its factory instead of passing constructor arguments to Activator.CreateInstance",
         DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
+    internal static readonly DiagnosticDescriptor FeatureVisibility = new(
+        DomainDiagnosticIds.FeatureVisibility,
+        "Expose Domain feature classes",
+        "Domain feature class '{0}' must be public and visible from outside the assembly",
+        DomainDiagnostics.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
     internal static readonly DiagnosticDescriptor ConcreteDomainClass = new(
         DomainDiagnosticIds.ConcreteDomainClass,
         "Concrete domain classes must be sealed",

@@ -24,6 +24,7 @@ internal sealed class DomainProjectConventions(CSharpCompilation compilation)
         var type = metadata.ResolveType(declaration, context.CancellationToken);
         var authored = SourceDeclarations.GetEditableLocation(context, type, metadata.Types);
         var root = authored ?? SourceDeclarations.GetSourceLocation(type)!;
+        FeatureVisibility.Analyze(context, type, root, metadata.Types);
         StaticStateAnalysis.Analyze(context, type, metadata.Types, metadata.Scalars);
         var concreteClass = type is { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false };
         var values = authored is null || concreteClass ? DomainValueKinds.Classify(type, metadata.Types) : default;

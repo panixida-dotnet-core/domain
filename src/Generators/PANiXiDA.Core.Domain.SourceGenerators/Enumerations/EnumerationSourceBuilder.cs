@@ -215,6 +215,7 @@ internal static class EnumerationSourceBuilder
         string valuesTypeName)
     {
         string source = $$"""
+            [global::System.Runtime.CompilerServices.CompilerGenerated]
             private sealed class {{valuesTypeName}}
             {
                 public {{valuesTypeName}}(global::System.Collections.Generic.List<{{typeName}}> items)

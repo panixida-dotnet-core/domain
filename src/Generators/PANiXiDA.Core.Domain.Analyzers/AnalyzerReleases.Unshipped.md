@@ -34,3 +34,4 @@ PDOMAIN027 | PDomain | Warning | Repositories must match the plural name of the 
 PDOMAIN028 | PDomain | Warning | Aggregate roots must be located in their plural folder and namespace.
 PDOMAIN029 | PDomain | Warning | Strongly typed IDs must match their owner and its layout.
 PDOMAIN030 | PDomain | Warning | Checks compiled Domain abstraction types and their authored source layout.
+PDOMAIN031 | PDomain | Warning | Classes in ValueObjects, Policies and Specifications must be public.
