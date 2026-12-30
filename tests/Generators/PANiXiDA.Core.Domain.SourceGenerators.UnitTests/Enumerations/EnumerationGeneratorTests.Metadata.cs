@@ -90,9 +90,11 @@ public sealed partial class EnumerationGeneratorTests
                 public static readonly Status First = new(1);
                 public static readonly Status Second = new(2, "Label");
                 public static readonly Status Third = new(3, 12L);
+                public static readonly Status Fourth = new(4, displayName: true);
                 private Status(int id, int rank = 7) : base(id, "A", rank) { }
                 private Status(int id, string displayName, int? rank = 1) : base(id, "B", rank) { }
                 private Status(int id, long rank) : base(id, "C") { }
+                private Status(int id, bool displayName) : base(id, "D") { }
             }
             """);
 
