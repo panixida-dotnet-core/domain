@@ -184,11 +184,11 @@ public sealed partial class DomainStateAnalyzerTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(CSharpCompilation compilation)
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(CSharpCompilation compilation, AnalyzerOptions? options = null)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         Assert.DoesNotContain(compilation.GetDiagnostics(cancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-        var diagnostics = await compilation.WithAnalyzers([new DomainStateAnalyzer()])
+        var diagnostics = await compilation.WithAnalyzers([new DomainStateAnalyzer()], options)
             .GetAnalyzerDiagnosticsAsync(cancellationToken);
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
         Assert.All(diagnostics, diagnostic => Assert.Equal("PDomain", diagnostic.Descriptor.Category));

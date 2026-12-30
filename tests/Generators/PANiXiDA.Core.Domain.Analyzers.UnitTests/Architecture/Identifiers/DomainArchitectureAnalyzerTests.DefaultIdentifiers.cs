@@ -1,6 +1,4 @@
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Diagnostics;
-
+using PANiXiDA.Core.Domain.Analyzers.UnitTests.Configuration;
 using PANiXiDA.Core.Domain.Identifiers;
 
 namespace PANiXiDA.Core.Domain.Analyzers.UnitTests.Architecture;
@@ -91,12 +89,12 @@ public sealed partial class DomainArchitectureAnalyzerTests
     }
 
     [Theory(DisplayName = "Test projects and projects without the Domain contract are ignored")]
-    [InlineData("build_property.IsTestProject")]
-    [InlineData("build_property.IsTestingPlatformApplication")]
+    [InlineData(TestProjectOptions.TestProject)]
+    [InlineData(TestProjectOptions.TestingPlatformApplication)]
     public async Task Analyzer_Should_IgnoreTestProjectsAndUnrelatedProjects_When_Configured(string testProperty)
     {
         var source = Imports + "\n" + Identifier + "\npublic class Consumer { public Id Get() => default; }";
-        var options = new AnalyzerOptions([], new TestProjectOptions(testProperty));
+        var options = TestProjectOptions.Create(testProperty, bool.TrueString);
         var unrelated = CreateCompilation("public class Consumer { public int Get() => 0; }", DomainAssembly,
             references: References.Where(reference => reference.Display != typeof(IStronglyTypedId).Assembly.Location));
 
@@ -122,23 +120,5 @@ public sealed partial class DomainArchitectureAnalyzerTests
         var diagnostics = await AnalyzeAsync(CreateCompilation(source, references: references));
 
         Assert.Equal("PDOMAIN016", Assert.Single(diagnostics).Id);
-    }
-
-    private sealed class TestProjectOptions(string testProperty) : AnalyzerConfigOptionsProvider
-    {
-        public override AnalyzerConfigOptions GlobalOptions { get; } = new TestProjectProperties(testProperty);
-
-        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;
-
-        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
-    }
-
-    private sealed class TestProjectProperties(string testProperty) : AnalyzerConfigOptions
-    {
-        public override bool TryGetValue(string key, out string value)
-        {
-            value = bool.TrueString;
-            return key == testProperty;
-        }
     }
 }
