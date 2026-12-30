@@ -118,10 +118,14 @@ public sealed partial class EnumerationGeneratorTests
         });
     }
 
-    [Fact(DisplayName = "The generator preserves display metadata with an older attribute without ID support")]
-    public void Generate_WithLegacyAttribute_OmitsId()
+    [Theory(DisplayName = "The generator preserves display metadata when the attribute cannot accept an ID")]
+    [InlineData("")]
+    [InlineData("public string? Id { get; set; }")]
+    [InlineData("public int Id { get; }")]
+    [InlineData("public int Id { get; private set; }")]
+    public void Generate_WithUnsupportedIdProperty_OmitsId(string idProperty)
     {
-        var compilation = CreateCompilation("""
+        var compilation = CreateCompilation($$"""
             namespace PANiXiDA.Core.Domain.Enumerations
             {
                 public abstract class Enumeration<T>(int id, string name)
@@ -131,7 +135,10 @@ public sealed partial class EnumerationGeneratorTests
                 }
 
                 public sealed class EnumerationValueAttribute(string memberName, string? displayName)
-                    : System.Attribute;
+                    : System.Attribute
+                {
+                    {{idProperty}}
+                }
             }
 
             namespace Example
