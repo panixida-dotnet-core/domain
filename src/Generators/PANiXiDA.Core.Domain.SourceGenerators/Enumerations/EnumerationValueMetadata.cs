@@ -13,12 +13,14 @@ internal static class EnumerationValueMetadata
 
     internal static IEnumerable<string> GetAttributes(INamedTypeSymbol type, SemanticModel model, CancellationToken cancellationToken)
     {
-        foreach (var field in type.GetMembers().OfType<IFieldSymbol>())
+        var declarations = type.GetMembers().OfType<IFieldSymbol>()
+            .Where(field => field is { IsStatic: true, IsReadOnly: true, DeclaredAccessibility: Accessibility.Public }
+                && SymbolEqualityComparer.Default.Equals(field.Type, type))
+            .SelectMany(field => field.DeclaringSyntaxReferences);
+
+        foreach (var declaration in declarations)
         {
-            if (field is not { IsStatic: true, IsReadOnly: true, DeclaredAccessibility: Accessibility.Public }
-                || !SymbolEqualityComparer.Default.Equals(field.Type, type)
-                || field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
-                    is not VariableDeclaratorSyntax { Initializer.Value: { } initializer })
+            if (declaration.GetSyntax(cancellationToken) is not VariableDeclaratorSyntax { Initializer.Value: { } initializer } variable)
             {
                 continue;
             }
@@ -35,7 +37,7 @@ internal static class EnumerationValueMetadata
 
             if (model.GetOperation(initializer, cancellationToken) is IObjectCreationOperation creation
                 && SymbolEqualityComparer.Default.Equals(creation.Type, type)
-                && CreateAttribute(field.Name, creation) is { } attribute)
+                && CreateAttribute(variable.Identifier.ValueText, creation) is { } attribute)
             {
                 yield return attribute;
             }
@@ -53,8 +55,8 @@ internal static class EnumerationValueMetadata
                 case { Name: "displayName", Type.SpecialType: SpecialType.System_String }:
                     displayName = argument.Value.ConstantValue.Value as string;
                     break;
-                case { Name: "rank" }:
-                    rank = GetRank(argument.Value);
+                case { Name: "rank" } parameter:
+                    rank = GetRank(parameter.Type, argument.Value);
                     break;
             }
         }
@@ -69,9 +71,9 @@ internal static class EnumerationValueMetadata
         return $"[{AttributeName}({SymbolDisplay.FormatLiteral(memberName, quote: true)}, {label}{order})]";
     }
 
-    private static int? GetRank(IOperation value)
+    private static int? GetRank(ITypeSymbol parameterType, IOperation value)
     {
-        if (value.Type?.SpecialType == SpecialType.System_Int32)
+        if (parameterType.SpecialType == SpecialType.System_Int32)
         {
             return value.ConstantValue.Value as int?;
         }
