@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Domain.Analyzers.Architecture;
 using PANiXiDA.Core.Domain.Analyzers.State.Types;
 using PANiXiDA.Core.Domain.Shared.Diagnostics;
 
@@ -78,6 +79,11 @@ public sealed partial class DomainStateAnalyzer : DiagnosticAnalyzer
         context.EnableConcurrentExecution();
         context.RegisterCompilationStartAction(static start =>
         {
+            if (DomainArchitectureAnalyzer.IsTestProject(start.Options.AnalyzerConfigOptionsProvider.GlobalOptions))
+            {
+                return;
+            }
+
             var types = new DomainStateTypes(start.Compilation);
             if (!types.HasEntityContract)
             {

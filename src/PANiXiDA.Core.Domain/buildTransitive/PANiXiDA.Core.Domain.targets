@@ -1,0 +1,5 @@
+<Project>
+    <ItemGroup Condition="'$(Language)' == 'C#'">
+        <CompilerVisibleProperty Include="IsTestProject;IsTestingPlatformApplication" Exclude="@(CompilerVisibleProperty)" />
+    </ItemGroup>
+</Project>
